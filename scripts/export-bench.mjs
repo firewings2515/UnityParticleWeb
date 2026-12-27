@@ -1,0 +1,35 @@
+// Writes unity-bench/Bench/cases.json and its textures from src/bench/cases.ts.
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createServer } from 'vite';
+
+const out = new URL('../unity-bench/Bench/', import.meta.url);
+mkdirSync(new URL('textures/', out), { recursive: true });
+
+// The package is read through the same code the page uses, from disk instead of the dev server.
+globalThis.fetch = async url => new Response(readFileSync(new URL('..' + url, import.meta.url)));
+const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+try {
+  const { buildCases, pixelfxCases, PIXELFX_CASES, SIZE, FOV, SORTING_LAYERS, LIGHT } = await vite.ssrLoadModule('/src/bench/cases.ts');
+  const lib = await vite.ssrLoadModule('/src/pixelfx/library.ts'), { builtin } = await vite.ssrLoadModule('/src/render/textures.ts'), { encodePNG } = await vite.ssrLoadModule('/src/core/png.ts');
+  const cases = buildCases();
+  for (const id of PIXELFX_CASES) { const { fx, layout } = await lib.loadEffect(id); cases.push(...pixelfxCases(id, () => lib.effectSystem(fx, layout))); }
+  const files = new Map();
+  for (const c of cases) for (const s of c.systems) for (const ref of [s.renderer.material, s.renderer.trailMaterial].flatMap(m => [m.baseMap, m.emissionMap, m.normalMap, m.specularMap]).concat(s.shape.texture)) {
+    if (!ref) continue;
+    if (!files.has(ref)) {
+      const name = createHash('md5').update(ref).digest('hex').slice(0, 12) + (ref.startsWith('pixelfx:') ? '.point' : '') + '.png';
+      let bytes;
+      if (ref.startsWith('data:')) bytes = Buffer.from(ref.split(',')[1], 'base64');
+      else if (ref.startsWith('builtin:')) { const p = builtin(ref.slice(8)); bytes = await encodePNG(p.size, p.size, p.data); }
+      else { const { w, h, data } = await lib.loadSheet(ref.slice(8)); bytes = await encodePNG(w, h, data); }
+      writeFileSync(new URL('textures/' + name, out), bytes);
+      files.set(ref, name);
+    }
+  }
+  // JsonUtility has no null: a stepped tangent travels as a huge number.
+  const { packMeshes } = await vite.ssrLoadModule('/src/unity/exportUnity.ts');
+  const json = JSON.stringify({ meshes: packMeshes(cases.flatMap(c => c.systems)), sortingLayers: SORTING_LAYERS, size: SIZE, fov: FOV, light: LIGHT, cases }, (k, v) => (k === 'baseMap' || k === 'emissionMap' || k === 'normalMap' || k === 'specularMap' || k === 'texture' ? files.get(v) ?? '' : v === null ? 1e30 : v));
+  writeFileSync(new URL('cases.json', out), json);
+  console.log(`${cases.length} 個案例，${files.size} 張貼圖`);
+} finally { await vite.close(); }

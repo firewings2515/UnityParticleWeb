@@ -1,0 +1,135 @@
+# Unity 一致性測試
+
+同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
+
+目前結果（2026-12-27，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**556 個案例中 553 個一致**，其餘 3 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+
+## 執行
+
+```powershell
+npm run bench:unity
+```
+
+需要關閉已開啟的 `unity-bench` 專案。第一次執行要匯入專案，會花幾分鐘。`vite.config.ts` 讓開發伺服器不監看 `unity-bench`，否則 Windows 會鎖住資料夾，Unity 裝套件時會出現 `EPERM`。預設用 Unity Hub 裡最新的 Unity 6；用其他版本時設定 `UNITY_EXE`。完成後執行 `npm run dev`，開 `/bench.html`，網址加 `?only=stretch` 可只看部分案例。
+
+| 位置 | 內容 |
+|---|---|
+| `src/bench/cases.ts` | 案例定義，兩邊共用 |
+| `scripts/export-bench.mjs` | 匯出案例與貼圖給 Unity |
+| `unity-bench/Assets/Editor/Bench.cs` | 在 Unity 建立粒子系統、截圖、匯出粒子數值 |
+| `src/bench/` | 網頁端的渲染與比對 |
+
+有 Prewarm 或 Simulation Speed 不是 1 的案例在 Unity 的 Play 模式裡執行，其他案例用 `ParticleSystem.Simulate()`。兩者的粒子數值比對過，只有 Prewarm 和高速（10 倍）時不同，以 Play 模式為準。
+
+## 判定標準
+
+- **固定案例**：粒子數相同；位置、速度、大小差 ≤ 0.002，旋轉 ≤ 0.05°，顏色 ≤ 0.006；畫面上差超過 8/255 的像素 ≤ 2%。
+- **亂數案例**（發射形狀、範例）：亂數序列不同，不可能逐點相同，只比各數值的分布（Kolmogorov–Smirnov），不比畫面。Noise 屬於這一類。
+- **放寬的案例**：包圍盒中心一般差 ≤ 0.01，有拖尾時 ≤ 0.05，有 Sub Emitters 時 ≤ 0.1；使用內建球體網格的案例，像素標準放寬為 6%。煙火範例由少數幾顆火箭決定所有火花的位置，統計沒有意義，所以不列入，改由 `sub-*` 案例驗證。
+- 「一致」是指通過以上標準，不是每個像素都相同。
+
+## 依 Unity 實測修正的地方
+
+| 項目 | Unity 的行為 |
+|---|---|
+| Stretched Billboard | 貼圖的 +U 方向與運動方向相反 |
+| Horizontal／Vertical Billboard | 邊長是粒子大小的 √½ 倍 |
+| Vertical Billboard | 水平軸不是相機右方向，而是 `(f.z, 0, −f.x / √(f.x²+f.z²))`，`f` 是相機前方向；俯仰越大偏越多。公式由 6 組畫面反推 |
+| 發射時間 | 32 位元浮點時鐘，每個循環歸零；落在步邊界的 Burst 算在該步內 |
+| Burst | 第一次 Burst 從精確時間開始；重複的 Burst 和新循環第 0 秒的 Burst 從該步開頭開始。剛好落在步邊界時，第一次算在下一步，重複的算在前一步 |
+| 隨時間變化的 Start 屬性 | Start Speed 用粒子的出生時刻取值；Lifetime、Size、Rotation、Color 與 Rate 用該步結束的時刻 |
+| Rotation over Lifetime | 曲線用該步開始時的年齡取值 |
+| Simulation Speed | 每步超過 0.03 秒時平均切成小步 |
+| Prewarm | 只往回模擬「最長的 Start Lifetime」，不是一個週期。Local 空間每步 0.02 秒並用精確軌跡，不足一步的時間留到第一格；World 空間或重力是曲線時用一般切步。沒有循環時不作用 |
+| Max Particles | 名額不足時，留下該步中最晚出生的粒子；沒發射的不會補發 |
+| Sort Mode None 的順序 | 每 4 顆一組：出生時由後往前填，死亡時由最後一顆補位 |
+| Oldest／Youngest in Front | 比較剩餘壽命，不是出生先後 |
+| By Distance／By Depth | 前者比較到相機的直線距離，後者比較沿相機前方向的深度 |
+| 系統之間的先後 | 先畫 Opaque；其餘依序比較 Sorting Layer、Order in Layer、材質 Render Queue，最後比較「相機到包圍盒中心的直線距離＋Sorting Fudge」，遠的先畫 |
+| 縮放（Scaling Mode） | Hierarchy 用完整的父子矩陣；Local 只用自己的 Scale，但位置仍受父物件影響；Shape 只縮放出生位置。Local 空間的重力會除以縮放，所以落下的實際速度不變 |
+| 不等比縮放的 Billboard | 粒子先旋轉，再沿**世界座標軸**縮放，與相機方向無關。Min／Max Particle Size 只看 X 縮放。Stretch 的長度乘 X 縮放，速度部分不乘 |
+| 拉伸粒子的寬度方向 | 永遠與畫面平行 |
+| 3D 旋轉 | 三個角度都反向，先繞 z，再繞 x，最後繞 y。Flip Rotation 同時反轉三軸 |
+| 分軸的亂數 | Start Size／Rotation 三軸各抽一次；over Lifetime 三軸共用一次 |
+| Size 的 z | 對任何 Billboard 都沒有作用，Pivot 的 z 也是乘 x 大小 |
+| Render Alignment | Velocity 以模擬空間的 z 軸為「上」；速度剛好沿著該軸時改用世界 x 軸，粒子會被壓扁。Velocity 與 Facing 沿粒子自己的軸縮放，其他沿世界軸 |
+| Allow Roll 關閉 | 改用不側傾的相機「上」方向 |
+| Pivot | 不受 Max Particle Size 限制。Stretch 的 y 是沿運動方向移動 2 倍高度；Horizontal／Vertical 的 x、y 分別乘 cos、sin(旋轉＋45°)，兩者看來都是 Unity 的特殊行為 |
+| Horizontal／Vertical 的 3D 大小 | 先旋轉再乘大小，旋轉後會變形 |
+| 靜止的 Stretched Billboard | 完全不顯示 |
+| Align To Direction | 出生時加上朝向飛行方向的角度，並把 Render Alignment 換成 Local；原本是 World 時維持 World |
+| Arc／Edge 的 Loop、Ping-Pong | 位置由播放時間決定，跨週期與 Start Delay 都不歸零。Speed 是每秒幾圈，與 Arc 大小無關，隨機值固定用上限。Spread 對累計圈數取整 |
+| Arc 與 Burst | 同一步出生的 Rate 與 Burst 粒子算同一批；Burst Spread 平均分配整批。Loop 模式的 Burst 落在該步開頭的位置，只有一顆在結尾 |
+| Donut | 管內半徑均勻分布，不是體積均勻 |
+| 背面剔除 | 負的縮放會讓粒子翻面，Render Face 為 Front 時就看不到；從下方看 Horizontal Billboard 也是 |
+| 包圍盒中心 | Local 空間、重力是單一常數、Arc 與 Radius 的 Mode 是 Random 時，用粒子「可能到達的範圍」，與當下的粒子無關；其他情況用現有粒子的範圍，拉伸粒子的尾巴也算。在 113 組形狀、速度、重力與縮放設定下對過數值 |
+| Texture Sheet 的 Cycles | 每個 Cycle 重新播放整條曲線 |
+| Premultiply | shader 不會把顏色再乘 alpha |
+| Color Mode 的 Color | 色相與飽和度取自粒子，明度取自貼圖 |
+| Randomize Direction | Cone 在自己的角度內隨機，其他形狀在整個球面 |
+| Randomize Position | 各軸獨立，範圍是方塊不是球 |
+| Cone Volume | 長度沿發射方向計算 |
+| 貼圖 | 匯入預設值是 Repeat、Bilinear（mipmap 之間不內插） |
+
+### 運動模組
+
+| 項目 | Unity 的行為 |
+|---|---|
+| 一步內的順序 | 重力 → External Forces → Force over Lifetime → 曲線速度（Velocity 的直線與軌道、Inherit、Noise）→ Limit → Drag → 移動（乘 Speed Modifier）→ Collision → Triggers → 旋轉 |
+| Force over Lifetime | 曲線用該步開始時的年齡取值 |
+| X／Y／Z 曲線模式 | 三軸必須相同，匯出時會自動統一 |
+| Orbital／Radial | 在系統的 Local 空間繞 Offset 計算，依 z、x、y 的順序 |
+| Limit Velocity 的 Dampen | `速度 = 上限 + (速度 − 上限) × (1 − dampen)^(30·dt)` |
+| Drag | 開啟 Multiply by Size 時乘 `π(大小/2)²`，開啟 Multiply by Velocity 時乘速度平方 |
+| By Speed 模組 | 用總速度（含曲線速度）取值，不含 Speed Modifier |
+| Rate over Distance | 與 Rate over Time 共用同一個累計器；同一步的出生順序是時間、距離、Burst |
+| Inherit Velocity | 只在 World 空間有作用 |
+| Noise | 三個 Perlin 場的旋度。偏移是隨機的，所以只有統計相近，不會逐顆相同 |
+| Ring Buffer | Pause Until Replaced 停在壽命終點，依序取代；Loop Until Replaced 超過上限就往回跳，被取代的粒子會播完剩下的壽命 |
+| Texture Sheet 的 Speed 模式 | 只看速度落在範圍的比例，忽略 Frame over Time |
+
+### 形狀、網格與會產生其他東西的模組
+
+| 項目 | Unity 的行為 |
+|---|---|
+| Shape 的 Scale | 連發射方向一起縮放，速度大小不變 |
+| Shape 的 Mesh | Vertex 平均抽三角形的角；Edge 與 Triangle 依面積抽三角形。Loop／Ping-Pong 每出生一顆前進一個頂點 |
+| Shape 的 Texture | 以各形狀自己的 UV 取色並乘上 Start Color；低於 Clip Threshold 就不出生 |
+| Mesh 渲染 | Min／Max Particle Size 沒有作用。沒有 3D 旋轉時，繞著發射方向決定的軸旋轉 |
+| Trails | 第一個點是出生那一步結束時的發射器位置；移動超過 Minimum Vertex Distance 才加點，寬度受縮放的立方根影響 |
+| Collision | 退回碰到的時刻再彈開，`v' = (v − v⊥(1 + bounce)) × (1 − dampen)`；Min Kill Speed 比較碰撞前的速度 |
+| Triggers | 粒子的球在該步路徑上任何一處碰到碰撞體就算進入 |
+| External Forces | 依序為方向力、重力、旋轉、阻力。多個力場的先後順序在 Unity 每次執行都可能不同 |
+| Sub Emitters | 子系統只由父粒子觸發。Birth 的每顆父粒子有自己的時鐘；Death 與 Collision 只發射時間為 0 的 Burst。繼承的 Lifetime 是父粒子剩下的秒數 |
+
+### 材質
+
+| 項目 | Unity 的行為 |
+|---|---|
+| Soft Particles | `(場景深度 − 粒子深度 − near) ÷ (far − near)`，乘在 Alpha 上 |
+| Camera Fading | `(粒子深度 − near) ÷ (far − near)`，乘在 Alpha 上 |
+| Multiply | 顏色先依 Alpha 往白色混合，再打光或扭曲；開啟 Soft Particles 時會多混一次 |
+| Distortion | 用 Normal Map 的 xy × Strength × 0.1 × Alpha 偏移後方的不透明畫面，再依 `Alpha − Blend` 混回原色 |
+| Simple Lit | Normal Map 沒有強度設定。使用 Specular Map 時，平滑度只看貼圖的 Alpha |
+| Specular Highlights | URP 材質的 `_SpecularHighlights` 數值是反的（0 才是開啟），新材質預設關閉 |
+| Lit 的 Metallic 滑桿 | 會先做 sRGB 轉 Linear |
+| Normal Direction | 正面與角落方向的混合比例是 `cos(值 × 90°)`，Billboard 再乘 √½；數值 1 是平面。法線會受粒子大小與縮放影響，但不正規化 |
+| 視線方向與副切線 | 在頂點計算後內插 |
+
+## 仍有的差異
+
+- **`weather/storm`（未通過）**：原特效 300 格，單張 4096 貼圖放不下，做成粒子系統時只保留 144 格。用同一張貼圖時，Unity 與網頁一致。
+- **Alpha Clipping 的邊緣**：最大差 83/255，約 1.6% 像素。推測是 Unity 在 MSAA 下使用 alpha-to-coverage，網頁沒有做，未證實。
+- **爆炸類 prefab**：平均差 < 0.2/255，但約 0.2% 像素差異較大，和貼圖重排、抽格有關。
+- **各向異性過濾**：測試固定用貼圖自己的設定。專案畫質若強制開啟，極斜的角度會比網頁清楚。
+- **Prewarm 加 Start Delay**：用腳本同時設定時，Unity 6 在實測的 300 格內完全不發射。網頁忽略 Start Delay 並正常預熱，匯入工具也把它設成 0，所以結果一致。
+- **剛好落在步邊界的粒子（`prewarm-rate`、`speed-10` 未通過）**：受浮點捨入影響，偶爾差一步或陣列順序不同，例如 `prewarm-rate` 有一顆粒子的顏色差 0.036，`speed-10` 有兩顆粒子的前後順序對調。
+- **系統的 Order 與距離都完全相同**：網頁讓清單下方的在上面；由匯入工具產生、同材質的 prefab 在 Unity 執行時也是如此。但這不是 Unity 保證的規則：不同材質時由材質決定，手動重新啟用某個物件也會改變先後。要固定先後請設 Order in Layer。
+- **沒有測的排序**：排序值完全相同的粒子。
+- **Lit 的環境反射**：網頁沒有，只有一盞方向光與單色環境光；測試時 Unity 端也關閉反射。實際場景的 Reflection Probe、天空盒、陰影和其他光源會讓 Lit 粒子看起來不同。
+- **內建網格**：Cube、Quad、Plane、Cylinder 的形狀與 Unity 相同，Sphere 和 Capsule 只是很接近。Cylinder 端面在 Unity 的切線不規則，貼 Normal Map 時會不同。
+- **沒死完的拖尾**：Die with Particles 關閉時，Unity 的粒子數會包含已死亡但拖尾還在的粒子，網頁不包含。
+- **Shape 的 Mesh Ping-Pong**：同一步出生超過 4 顆又剛好折返時，頂點順序不同。
+- **Sub Emitters 的包圍盒**：網頁算出的中心會差一步，只在距離幾乎相同時影響排序。
+- **`Simulate(withChildren)`**：Unity 用它預覽 Sub Emitters 時，子系統會多走步數；網頁以 Play 模式的結果為準。
+- 案例沒有涵蓋的功能不在保證範圍。

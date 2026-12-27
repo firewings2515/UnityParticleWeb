@@ -1,0 +1,89 @@
+import { effectSystem, get, loadEffect } from '../pixelfx/library';
+import { fmt, h } from '../ui/dom';
+import { buildCases, PIXELFX_CASES, pixelfxCases, SIZE, type BenchCase } from './cases';
+import { compareDistributions, compareImages, compareParticles, FIELDS, ksLimit } from './compare';
+import { renderCase, type Shot } from './render';
+
+interface UnityReport { unity: string; pipeline: string; colorSpace: string; graphics: string; results: { id: string; error: string; shots: { step: number; systems: { count: number; data: number[]; center: { x: number; y: number; z: number } }[] }[] }[] }
+interface Row { c: BenchCase; ok: boolean; notes: string[]; worst: number; shots: { step: number; web: Shot; unity: ImageData; bad: number; max: number; mean: number }[] }
+const DIR = '/unity-bench/Bench/unity/';
+const app = document.querySelector<HTMLElement>('#app')!;
+app.className = 'bench';
+
+async function unityImage(name: string) {
+  const bitmap = await createImageBitmap(await (await get(DIR + name)).blob(), { colorSpaceConversion: 'none' });
+  const ctx = new OffscreenCanvas(SIZE, SIZE).getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(bitmap, 0, 0);
+  return ctx.getImageData(0, 0, SIZE, SIZE);
+}
+
+async function check(c: BenchCase, unity: UnityReport['results'][number]): Promise<Row> {
+  const notes: string[] = [], shots = await renderCase(c), bg = [1, 3, 5].map(i => parseInt(c.background.slice(i, i + 2), 16));
+  if (unity.error) notes.push(`Unity 端錯誤：${unity.error.split('\n')[0]}`);
+  const out: Row['shots'] = [];
+  for (const [i, web] of shots.entries()) {
+    const image = await unityImage(`${c.id}-${web.step}.png`), d = compareImages(web.pixels, image.data, bg);
+    out.push({ step: web.step, web, unity: image, ...d });
+    if (!c.random && d.bad > (c.slack ?? 0.02)) notes.push(`第 ${web.step} 步畫面有 ${(d.bad * 100).toFixed(1)}% 像素不同`);
+    unity.shots?.[i]?.systems.forEach((u, k) => {
+      const w = web.systems[k], where = `第 ${web.step} 步${c.systems.length > 1 ? ` ${c.systems[k].name}` : ''}`;
+      if (Math.abs(u.count - w.count) > (c.random ? 4 * Math.sqrt(u.count) : 0)) notes.push(`${where} 粒子數 Unity ${u.count}、網頁 ${w.count}`);
+      if (!u.count || !w.count) return;
+      const apart = Math.hypot(u.center.x - w.center.x, u.center.y - w.center.y, u.center.z - w.center.z);
+      if (!c.random && !c.prefab && apart > (c.systems[k].trails.enabled ? 0.05 : c.systems.some(s => s.subEmitters.enabled) ? 0.1 : 0.01)) notes.push(`${where} 包圍盒中心差 ${fmt(apart)}`);
+      const values = c.random ? compareDistributions(u, w) : compareParticles(u, w);
+      values?.forEach((v, f) => {
+        // GetCurrentColor returns 8-bit channels
+        const limit = c.random ? Math.max(0.02, ksLimit(u.count, w.count)) : f === 7 ? 0.05 : f > 7 ? 0.006 : 0.002;
+        if (v > limit) notes.push(`${where} ${FIELDS[f]}${c.random ? '分布距離' : '差'} ${fmt(v)}`);
+      });
+    });
+  }
+  return { c, ok: !notes.length, notes, worst: Math.max(...out.map(s => s.bad)), shots: out };
+}
+
+const canvas = (data: Uint8ClampedArray<ArrayBuffer>, label: string) => {
+  const el = h('canvas', { width: SIZE, height: SIZE });
+  el.getContext('2d')!.putImageData(new ImageData(data, SIZE), 0, 0);
+  return h('figure', {}, el, h('figcaption', {}, label));
+};
+function detail(r: Row) {
+  return [h('h2', {}, r.c.title), r.c.random ? h('p', { className: 'hint' }, '亂數序列和 Unity 不同，畫面不會逐點相同；這裡比的是統計分布。') : '',
+    r.notes.length ? h('ul', {}, ...r.notes.map(n => h('li', {}, n))) : h('p', {}, '一致'),
+    ...r.shots.map(s => {
+      const diff = new Uint8ClampedArray(s.web.pixels.length);
+      for (let i = 0; i < diff.length; i++) diff[i] = i % 4 === 3 ? 255 : Math.abs(s.web.pixels[i] - s.unity.data[i]) * 4;
+      return h('div', { className: 'shot' }, canvas(s.unity.data as Uint8ClampedArray<ArrayBuffer>, `Unity，第 ${s.step} 步`), canvas(s.web.pixels, '網頁'),
+        canvas(diff, `差異 ×4，最大 ${s.max}/255，平均 ${s.mean.toFixed(1)}`));
+    })];
+}
+
+async function main() {
+  const report: UnityReport = await get(`${DIR}results.json`).then(r => r.json()).catch(() => { throw new Error('還沒有 Unity 的結果，執行方式見 docs/BENCH.md'); });
+  const cases = buildCases();
+  for (const id of PIXELFX_CASES) { const { fx, layout } = await loadEffect(id); cases.push(...pixelfxCases(id, () => effectSystem(fx, layout))); }
+  const only = new URLSearchParams(location.search).get('only');
+  const list = h('nav', { className: 'bench-list' }), main = h('main', {}, '選擇左邊的案例'), summary = h('span', { role: 'status' });
+  app.replaceChildren(h('header', { className: 'toolbar' }, h('strong', {}, 'Unity 一致性測試'), h('a', { href: '/' }, '粒子編輯器'), summary), list, main);
+  const rows: Row[] = [];
+  Object.assign(window, { bench: rows });
+  let group = '';
+  for (const c of cases) {
+    if (only && !new RegExp(only).test(c.id)) continue;
+    const u = report.results.find(r => r.id === c.id);
+    if (!u) continue;
+    summary.textContent = `比對中：${c.title}`;
+    const r = await check(c, u).catch((e): Row => ({ c, ok: false, notes: [String(e.message)], worst: 1, shots: [] }));
+    rows.push(r);
+    if (c.group !== group) list.append(h('h2', {}, group = c.group));
+    const b = h('button', { className: r.ok ? 'ok' : 'bad', onclick: () => {
+      list.querySelector('[aria-current]')?.removeAttribute('aria-current');
+      b.setAttribute('aria-current', 'true');
+      main.replaceChildren(...detail(r));
+    } }, h('span', {}, c.title), h('small', {}, r.ok ? '一致' : '有差異'));
+    list.append(b);
+  }
+  summary.textContent = `${report.unity}，${report.pipeline}，${report.colorSpace}：${rows.filter(r => r.ok).length}/${rows.length} 個案例一致`;
+  document.body.dataset.done = 'true';
+}
+main().catch(e => app.replaceChildren(h('p', { className: 'fx-error' }, e.message)));

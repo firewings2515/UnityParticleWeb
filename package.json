@@ -1,0 +1,24 @@
+{
+  "name": "unity-particle-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "bench:export": "node scripts/export-bench.mjs",
+    "bench:unity": "node scripts/run-unity-bench.mjs",
+    "compare:pixelfx": "node scripts/compare-pixelfx.mjs"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

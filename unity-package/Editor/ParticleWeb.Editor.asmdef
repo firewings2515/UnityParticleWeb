@@ -1,0 +1,6 @@
+{
+  "name": "ParticleWeb.Editor",
+  "rootNamespace": "ParticleWeb",
+  "includePlatforms": ["Editor"],
+  "autoReferenced": true
+}

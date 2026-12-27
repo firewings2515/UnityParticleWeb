@@ -1,0 +1,8 @@
+#app.bench { grid-template: 36px minmax(0, 1fr) / 300px minmax(0, 1fr); }
+.bench a { color: var(--focus); } .bench main { background: var(--deep); overflow: auto; padding: 12px; } .fx-error { padding: 20px; }
+.bench-list { background: var(--bg); overflow: auto; padding: 6px; } .bench-list h2 { padding: 8px 6px 3px; }
+.bench-list button { width: 100%; display: flex; justify-content: space-between; gap: 8px; border: 0; background: none; text-align: left; white-space: normal; padding: 3px 6px; }
+.bench-list button:hover { background: #444; } .bench-list button[aria-current] { background: var(--sel); }
+.bench-list small { flex: none; } .ok small { color: #8fd18f; } .bad small { color: #ffb454; }
+.shot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0; } .shot figure { margin: 0; } .shot canvas { width: 100%; display: block; }
+@media (max-width: 900px) { body { overflow: auto; } #app.bench { height: auto; grid-template: 36px 240px auto / minmax(0, 1fr); } .shot { grid-template-columns: 1fr; } }

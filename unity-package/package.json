@@ -1,0 +1,12 @@
+{
+  "name": "com.unityparticleweb.importer",
+  "displayName": "Unity Particle Web Importer",
+  "version": "0.1.0",
+  "unity": "2022.3",
+  "description": "把 UnityParticleWeb 匯出的設定檔轉成 prefab、材質和貼圖。需要 URP。",
+  "dependencies": {
+    "com.unity.modules.particlesystem": "1.0.0",
+    "com.unity.modules.imageconversion": "1.0.0",
+    "com.unity.modules.jsonserialize": "1.0.0"
+  }
+}

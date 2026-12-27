@@ -1,0 +1,67 @@
+# UnityParticleWeb
+
+在瀏覽器裡用接近 Unity Inspector 的方式編輯粒子系統，並讓粒子搭配 shader 材質的畫面盡量接近 Unity 6 URP。
+
+- 目前階段：內建模組與 URP 粒子材質已完成，還沒支援自訂 shader；進度見 [docs/ROADMAP.md](docs/ROADMAP.md)
+- 研究報告：[docs/RESEARCH.md](docs/RESEARCH.md)
+
+## 執行
+
+```powershell
+npm run dev
+```
+
+其他指令：`npm test`（測試）、`npm run build`（型別檢查與打包到 `dist/`）。
+
+## 匯出到 Unity
+
+工具列「匯出 Unity」下載一個含貼圖的設定檔，再用 `unity-package/` 的 Unity 工具轉成 prefab、材質和貼圖。安裝與用法見 [unity-package/README.md](unity-package/README.md)。
+
+## PixelFX 比對頁
+
+開發伺服器啟動後，開 `/pixelfx.html`。左邊是原版 pixelfx，右邊是模擬 Unity 移植版的結果。說明與比對結果見 [docs/PIXELFX.md](docs/PIXELFX.md)。
+
+編輯器工具列的「PixelFX」按鈕可以把這些特效加進粒子效果，或套用到目前的粒子系統；只在開發伺服器上提供。
+
+## Unity 一致性測試
+
+`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 553/556 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
+
+## 目前支援
+
+- 發射與形狀：Main（含 Ring Buffer）、Emission（Rate over Time／Distance、Bursts）、Shape（Sphere、Hemisphere、Cone、Donut、Box、Circle、Edge、Rectangle、Mesh，以及用貼圖決定顏色）
+- 運動：Velocity／Limit Velocity／Force over Lifetime、Inherit Velocity、Lifetime by Emitter Speed、Noise、External Forces、Collision（Planes）、Triggers（Kill）
+- 外觀：Color／Size／Rotation 的 over Lifetime 與 by Speed、Texture Sheet Animation、Trails、Sub Emitters
+- Renderer：四種 Billboard、Mesh（內建網格或上傳 OBJ）、Render Alignment、Pivot、Flip、Allow Roll、Normal Direction、排序
+- 材質：URP Particles 的 Unlit、Simple Lit、Lit；混合模式、Color Mode、Alpha Clipping、Emission（HDR）、Normal／Metallic／Specular Map、Flip-Book Blending、Soft Particles、Camera Fading、Distortion
+- 預覽：移動發射器、地面、方向光與環境光（只用來預覽，不會存進檔案）
+- 節點層級：父子關係、空物件、Scale 與三種 Scaling Mode。在 Hierarchy 拖曳，或用 Alt＋方向鍵調整
+- 渲染順序：Sorting Layer、Order in Layer、Sorting Priority、Sorting Fudge、離相機的距離
+- 編輯：曲線與漸層編輯器、拖曳標籤改數值、復原／重做、自動暫存、JSON 存讀檔、上傳貼圖
+- 播放：暫停、重播、時間軸拖曳、播放速度；同一個亂數種子會得到相同結果
+
+快捷鍵：空白鍵播放／暫停、R 重播、Ctrl+Z／Ctrl+Y、Ctrl+S 下載。
+
+## 程式結構
+
+| 位置 | 內容 |
+|---|---|
+| `src/core/` | 資料格式、曲線、模擬。不依賴 three.js，使用 Unity 的左手座標 |
+| `src/render/` | three.js 繪圖、材質 shader、內建貼圖；在這裡轉成右手座標 |
+| `src/ui/` | Inspector 與編輯器 |
+| `src/pixelfx/` | PixelFX 比對頁：讀取 Unity 資產、Player 與 shader 的移植 |
+| `src/unity/`、`unity-package/` | 匯出設定檔，以及讀取它的 Unity 工具 |
+| `src/bench/`、`unity-bench/` | Unity 一致性測試的網頁端與 Unity 專案 |
+| `external/` | 下載的第三方專案，不進版控 |
+| `tests/` | 核心測試與效能測試 |
+
+存檔欄位沿用 Unity C# API 的模組與欄位名稱；角度用「度」，顏色是 sRGB 0～1。
+
+## 與 Unity 的已知差異
+
+- 亂數演算法不同：分布相近，但不會逐顆相同。
+- 已與 Unity 6000.3 並排比對，剩餘差異見 [docs/BENCH.md](docs/BENCH.md)。
+- Noise 只有強度、頻率與捲動的統計相近，粒子路徑不會相同。
+- Lit 材質只有一盞方向光與單色環境光，沒有環境反射與陰影。
+- 還沒有：自訂 shader（ASE、手寫 HLSL）、Lights、Custom Data、Sprites 模式、Masking、World Collision。原因見 [docs/ROADMAP.md](docs/ROADMAP.md)。
+- 內建貼圖是程式產生的替代品，不是 Unity 的素材。

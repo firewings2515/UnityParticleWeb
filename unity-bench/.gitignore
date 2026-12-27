@@ -1,0 +1,11 @@
+*
+!.gitignore
+!Assets/
+!Assets/**
+!Packages/
+!Packages/manifest.json
+Assets/Settings*
+*.meta
+Assets/BenchTextures*
+
+Assets/BenchImport*

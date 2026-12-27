@@ -1,0 +1,328 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace ParticleWeb
+{
+    /// <summary>Settings to components, one to one.</summary>
+    static class Builder
+    {
+        static T Parse<T>(string s) where T : struct { return (T)Enum.Parse(typeof(T), s); }
+        static AnimationCurve Anim(Key[] keys)
+        {
+            return new AnimationCurve(keys.Select(k => new Keyframe(k.time, k.value, Tan(k.inTangent), Tan(k.outTangent), k.inWeight, k.outWeight) { weightedMode = (WeightedMode)k.weightedMode }).ToArray());
+        }
+        static float Tan(float v) { return v > 1e29f ? float.PositiveInfinity : v; }
+        static ParticleSystem.MinMaxCurve Conv(Curve c, float scale = 1)
+        {
+            switch (c.mode)
+            {
+                case "Constant": return new ParticleSystem.MinMaxCurve(c.constantMax * scale);
+                case "TwoConstants": return new ParticleSystem.MinMaxCurve(c.constantMin * scale, c.constantMax * scale);
+                case "Curve": return new ParticleSystem.MinMaxCurve(c.curveMultiplier * scale, Anim(c.curveMax));
+                default: return new ParticleSystem.MinMaxCurve(c.curveMultiplier * scale, Anim(c.curveMin), Anim(c.curveMax));
+            }
+        }
+        /// <summary>Curves of one group have to be in the same mode: with mixed ones Unity ignores the module, or crashes.</summary>
+        static ParticleSystem.MinMaxCurve[] Same(float scale, params Curve[] curves)
+        {
+            bool curved = curves.Any(c => c.mode == "Curve" || c.mode == "TwoCurves"), two = curves.Any(c => c.mode == "TwoConstants" || c.mode == "TwoCurves");
+            return curves.Select(c =>
+            {
+                var r = Conv(c, scale);
+                bool isTwo = c.mode == "TwoConstants" || c.mode == "TwoCurves";
+                float lo = isTwo ? r.constantMin : r.constantMax, hi = r.constantMax;
+                if (!curved) return two ? new ParticleSystem.MinMaxCurve(lo, hi) : r;
+                if (c.mode == "Constant" || c.mode == "TwoConstants")
+                    return two ? new ParticleSystem.MinMaxCurve(1, AnimationCurve.Constant(0, 1, lo), AnimationCurve.Constant(0, 1, hi)) : new ParticleSystem.MinMaxCurve(1, AnimationCurve.Constant(0, 1, hi));
+                return two && !isTwo ? new ParticleSystem.MinMaxCurve(r.curveMultiplier, r.curveMax, r.curveMax) : r;
+            }).ToArray();
+        }
+        static Vector2 Conv(Range r) { return new Vector2(r.min, r.max); }
+
+        /// <summary>What came with version 4 of the file format.</summary>
+        static void Motion(ParticleSystem ps, Sys s)
+        {
+            var m = ps.main;
+            m.ringBufferMode = Parse<ParticleSystemRingBufferMode>(s.main.ringBufferMode); m.ringBufferLoopRange = Conv(s.main.ringBufferLoop);
+            m.stopAction = Parse<ParticleSystemStopAction>(s.main.stopAction); m.useUnscaledTime = s.main.useUnscaledTime;
+            var e = ps.emission; e.rateOverDistance = Conv(s.emission.rateOverDistance);
+
+            // Curves go in before a module is switched on, for the same reason.
+            var v = ps.velocityOverLifetime; var a = s.velocityOverLifetime;
+            var c = Same(1, a.x, a.y, a.z); v.x = c[0]; v.y = c[1]; v.z = c[2];
+            c = Same(1, a.orbitalX, a.orbitalY, a.orbitalZ); v.orbitalX = c[0]; v.orbitalY = c[1]; v.orbitalZ = c[2];
+            c = Same(1, a.orbitalOffsetX, a.orbitalOffsetY, a.orbitalOffsetZ); v.orbitalOffsetX = c[0]; v.orbitalOffsetY = c[1]; v.orbitalOffsetZ = c[2];
+            v.radial = Conv(a.radial); v.speedModifier = Conv(a.speedModifier); v.space = Parse<ParticleSystemSimulationSpace>(a.space); v.enabled = a.enabled;
+
+            var l = ps.limitVelocityOverLifetime; var b = s.limitVelocityOverLifetime;
+            l.separateAxes = b.separateAxes;
+            if (b.separateAxes) { c = Same(1, b.limit, b.limitY, b.limitZ); l.limitX = c[0]; l.limitY = c[1]; l.limitZ = c[2]; } else l.limit = Conv(b.limit);
+            l.space = Parse<ParticleSystemSimulationSpace>(b.space); l.dampen = b.dampen; l.drag = Conv(b.drag);
+            l.multiplyDragByParticleSize = b.multiplyDragByParticleSize; l.multiplyDragByParticleVelocity = b.multiplyDragByParticleVelocity; l.enabled = b.enabled;
+
+            var h = ps.inheritVelocity; h.mode = Parse<ParticleSystemInheritVelocityMode>(s.inheritVelocity.mode); h.curve = Conv(s.inheritVelocity.curve); h.enabled = s.inheritVelocity.enabled;
+            var t = ps.lifetimeByEmitterSpeed; t.curve = Conv(s.lifetimeByEmitterSpeed.curve); t.range = Conv(s.lifetimeByEmitterSpeed.range); t.enabled = s.lifetimeByEmitterSpeed.enabled;
+
+            var f = ps.forceOverLifetime; c = Same(1, s.forceOverLifetime.x, s.forceOverLifetime.y, s.forceOverLifetime.z);
+            f.x = c[0]; f.y = c[1]; f.z = c[2]; f.space = Parse<ParticleSystemSimulationSpace>(s.forceOverLifetime.space); f.randomized = s.forceOverLifetime.randomized; f.enabled = s.forceOverLifetime.enabled;
+
+            var col = ps.colorBySpeed; col.color = Conv(s.colorBySpeed.color); col.range = Conv(s.colorBySpeed.range); col.enabled = s.colorBySpeed.enabled;
+            var z = ps.sizeBySpeed; z.separateAxes = s.sizeBySpeed.separateAxes; z.range = Conv(s.sizeBySpeed.range);
+            if (z.separateAxes) { c = Same(1, s.sizeBySpeed.size, s.sizeBySpeed.y, s.sizeBySpeed.z); z.x = c[0]; z.y = c[1]; z.z = c[2]; } else z.size = Conv(s.sizeBySpeed.size);
+            z.enabled = s.sizeBySpeed.enabled;
+            var r = ps.rotationBySpeed; r.separateAxes = s.rotationBySpeed.separateAxes; r.range = Conv(s.rotationBySpeed.range);
+            if (r.separateAxes) { c = Same(Mathf.Deg2Rad, s.rotationBySpeed.x, s.rotationBySpeed.y, s.rotationBySpeed.z); r.x = c[0]; r.y = c[1]; r.z = c[2]; } else r.z = Conv(s.rotationBySpeed.z, Mathf.Deg2Rad);
+            r.enabled = s.rotationBySpeed.enabled;
+
+            var n = ps.noise; var q = s.noise;
+            n.separateAxes = q.separateAxes;
+            if (q.separateAxes) { c = Same(1, q.strength, q.strengthY, q.strengthZ); n.strengthX = c[0]; n.strengthY = c[1]; n.strengthZ = c[2]; } else n.strength = Conv(q.strength);
+            n.frequency = q.frequency; n.scrollSpeed = Conv(q.scrollSpeed); n.damping = q.damping; n.octaveCount = q.octaveCount; n.octaveMultiplier = q.octaveMultiplier; n.octaveScale = q.octaveScale;
+            n.quality = Parse<ParticleSystemNoiseQuality>(q.quality); n.remapEnabled = q.remapEnabled;
+            if (q.separateAxes) { c = Same(1, q.remap, q.remapY, q.remapZ); n.remapX = c[0]; n.remapY = c[1]; n.remapZ = c[2]; } else n.remap = Conv(q.remap);
+            n.positionAmount = Conv(q.positionAmount); n.rotationAmount = Conv(q.rotationAmount); n.sizeAmount = Conv(q.sizeAmount); n.enabled = q.enabled;
+
+            // Its fields are put into the scene by the importer.
+            var ex = ps.externalForces; ex.multiplier = s.externalForces.multiplier; ex.influenceFilter = ParticleSystemGameObjectFilter.List; ex.enabled = s.externalForces.enabled;
+
+            // The planes are put into the scene by the importer.
+            var hit = ps.collision; var g = s.collision;
+            hit.type = ParticleSystemCollisionType.Planes; hit.dampen = Conv(g.dampen); hit.bounce = Conv(g.bounce); hit.lifetimeLoss = Conv(g.lifetimeLoss);
+            hit.minKillSpeed = g.minKillSpeed; hit.maxKillSpeed = g.maxKillSpeed; hit.radiusScale = g.radiusScale; hit.enabled = g.enabled;
+
+            var over = ps.trigger; var o = s.trigger;
+            over.inside = Parse<ParticleSystemOverlapAction>(o.inside); over.outside = Parse<ParticleSystemOverlapAction>(o.outside); over.enter = Parse<ParticleSystemOverlapAction>(o.enter); over.exit = Parse<ParticleSystemOverlapAction>(o.exit);
+            over.radiusScale = o.radiusScale; over.enabled = o.enabled;
+
+            var tr = ps.trails; var w = s.trails;
+            tr.mode = Parse<ParticleSystemTrailMode>(w.mode == "Particles" ? "PerParticle" : w.mode); tr.ratio = w.ratio; tr.lifetime = Conv(w.lifetime); tr.minVertexDistance = w.minVertexDistance; tr.worldSpace = w.worldSpace; tr.dieWithParticles = w.dieWithParticles;
+            tr.ribbonCount = w.ribbonCount; tr.attachRibbonsToTransform = w.attachRibbonsToTransform; tr.textureMode = Parse<ParticleSystemTrailTextureMode>(w.textureMode); tr.textureScale = w.textureScale;
+            tr.sizeAffectsWidth = w.sizeAffectsWidth; tr.sizeAffectsLifetime = w.sizeAffectsLifetime; tr.inheritParticleColor = w.inheritParticleColor;
+            tr.colorOverLifetime = Conv(w.colorOverLifetime); tr.widthOverTrail = Conv(w.widthOverTrail); tr.colorOverTrail = Conv(w.colorOverTrail); tr.enabled = w.enabled;
+
+            var sheet = ps.textureSheetAnimation; sheet.speedRange = Conv(s.textureSheetAnimation.speedRange);
+        }
+
+        static Gradient Conv(Grad g)
+        {
+            var r = new Gradient { mode = Parse<GradientMode>(g.mode) };
+            r.SetKeys(g.colorKeys.Select(k => new GradientColorKey(new Color(k.r, k.g, k.b), k.time)).ToArray(), g.alphaKeys.Select(k => new GradientAlphaKey(k.alpha, k.time)).ToArray());
+            return r;
+        }
+        static ParticleSystem.MinMaxGradient Conv(MGrad g)
+        {
+            switch (g.mode)
+            {
+                case "Color": return new ParticleSystem.MinMaxGradient(g.colorMax);
+                case "TwoColors": return new ParticleSystem.MinMaxGradient(g.colorMin, g.colorMax);
+                case "TwoGradients": return new ParticleSystem.MinMaxGradient(Conv(g.gradientMin), Conv(g.gradientMax));
+                default: return new ParticleSystem.MinMaxGradient(Conv(g.gradientMax)) { mode = Parse<ParticleSystemGradientMode>(g.mode) };
+            }
+        }
+
+        /// <summary>A GameObject without a particle system.</summary>
+        public static GameObject Empty(Sys s)
+        {
+            var go = new GameObject(s.name);
+            Place(go, s);
+            go.SetActive(s.active);
+            return go;
+        }
+
+        static void Place(GameObject go, Sys s)
+        {
+            go.transform.localPosition = s.transform.position;
+            go.transform.localEulerAngles = s.transform.rotation;
+            go.transform.localScale = s.transform.scale;
+        }
+
+        public static ParticleSystem System(Sys s, Material material, Material trailMaterial, List<string> warnings, Func<string, Texture2D> tex, Func<string, Mesh> meshes)
+        {
+            var go = new GameObject(s.name);
+            Place(go, s);
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            var m = ps.main;
+            m.duration = s.main.duration; m.loop = s.main.loop; m.prewarm = s.main.prewarm; m.playOnAwake = true;
+            // The Inspector turns Start Delay off with Prewarm; left on, Unity 6 emits nothing at all.
+            m.startDelay = s.main.prewarm && s.main.loop ? new ParticleSystem.MinMaxCurve(0) : Conv(s.main.startDelay); m.startLifetime = Conv(s.main.startLifetime); m.startSpeed = Conv(s.main.startSpeed);
+            m.startSize = Conv(s.main.startSize); m.startRotation = Conv(s.main.startRotation, Mathf.Deg2Rad); m.flipRotation = s.main.flipRotation;
+            if (s.main.startSize3D) { m.startSize3D = true; var c = Same(1, s.main.startSize, s.main.startSizeY, s.main.startSizeZ); m.startSizeX = c[0]; m.startSizeY = c[1]; m.startSizeZ = c[2]; }
+            if (s.main.startRotation3D) { m.startRotation3D = true; var c = Same(Mathf.Deg2Rad, s.main.startRotationX, s.main.startRotationY, s.main.startRotation); m.startRotationX = c[0]; m.startRotationY = c[1]; m.startRotationZ = c[2]; }
+            m.startColor = Conv(s.main.startColor); m.gravityModifier = Conv(s.main.gravityModifier);
+            m.simulationSpace = Parse<ParticleSystemSimulationSpace>(s.main.simulationSpace); m.simulationSpeed = s.main.simulationSpeed; m.scalingMode = Parse<ParticleSystemScalingMode>(s.main.scalingMode); m.maxParticles = s.main.maxParticles;
+            ps.useAutoRandomSeed = s.main.useAutoRandomSeed;
+            if (!s.main.useAutoRandomSeed) ps.randomSeed = s.main.randomSeed;
+
+            var e = ps.emission;
+            e.enabled = s.emission.enabled; e.rateOverTime = Conv(s.emission.rateOverTime);
+            e.SetBursts(s.emission.bursts.Select(b => new ParticleSystem.Burst(b.time, Conv(b.count), b.cycleCount, b.repeatInterval) { probability = b.probability }).ToArray());
+
+            var h = ps.shape; var sh = s.shape;
+            h.enabled = sh.enabled;
+            h.shapeType = sh.shapeType == "Cone" && sh.coneEmitFrom == "Volume" ? ParticleSystemShapeType.ConeVolume
+                : sh.shapeType == "Box" && sh.boxEmitFrom != "Volume" ? Parse<ParticleSystemShapeType>("Box" + sh.boxEmitFrom) : Parse<ParticleSystemShapeType>(sh.shapeType);
+            h.angle = sh.angle; h.radius = sh.radius; h.radiusThickness = sh.radiusThickness; h.arc = sh.arc; h.length = sh.length;
+            h.donutRadius = sh.donutRadius; h.alignToDirection = sh.alignToDirection;
+            h.arcMode = Parse<ParticleSystemShapeMultiModeValue>(sh.arcMode); h.arcSpread = sh.arcSpread; h.radiusMode = Parse<ParticleSystemShapeMultiModeValue>(sh.radiusMode); h.radiusSpread = sh.radiusSpread;
+            // Files from before version 3 do not have these.
+            if (!string.IsNullOrEmpty(sh.arcSpeed.mode)) { h.arcSpeed = Conv(sh.arcSpeed); h.radiusSpeed = Conv(sh.radiusSpeed); }
+            h.position = sh.position; h.rotation = sh.rotation; h.scale = sh.scale;
+            h.randomDirectionAmount = sh.randomDirectionAmount; h.sphericalDirectionAmount = sh.sphericalDirectionAmount; h.randomPositionAmount = sh.randomPositionAmount;
+
+            if (sh.shapeType == "Mesh")
+            {
+                h.mesh = GetMesh(sh.mesh, meshes); h.meshShapeType = Parse<ParticleSystemMeshShapeType>(sh.meshShapeType); h.normalOffset = sh.normalOffset; h.useMeshColors = false;
+                if (sh.meshShapeType == "Vertex") h.meshSpawnMode = Parse<ParticleSystemShapeMultiModeValue>(sh.meshSpawnMode);
+            }
+            if (sh.enabled && !string.IsNullOrEmpty(sh.texture))
+            {
+                h.texture = tex(sh.texture); h.textureClipChannel = Parse<ParticleSystemShapeTextureChannel>(sh.textureClipChannel); h.textureClipThreshold = sh.textureClipThreshold;
+                h.textureColorAffectsParticles = sh.textureColorAffectsParticles; h.textureAlphaAffectsParticles = sh.textureAlphaAffectsParticles; h.textureBilinearFiltering = sh.textureBilinearFiltering;
+            }
+
+            var col = ps.colorOverLifetime; col.enabled = s.colorOverLifetime.enabled; col.color = Conv(s.colorOverLifetime.color);
+            var size = ps.sizeOverLifetime; size.enabled = s.sizeOverLifetime.enabled; size.size = Conv(s.sizeOverLifetime.size);
+            if (s.sizeOverLifetime.separateAxes) { size.separateAxes = true; var c = Same(1, s.sizeOverLifetime.size, s.sizeOverLifetime.y, s.sizeOverLifetime.z); size.x = c[0]; size.y = c[1]; size.z = c[2]; }
+            var rot = ps.rotationOverLifetime; rot.enabled = s.rotationOverLifetime.enabled; rot.z = Conv(s.rotationOverLifetime.z, Mathf.Deg2Rad);
+            if (s.rotationOverLifetime.separateAxes) { rot.separateAxes = true; var c = Same(Mathf.Deg2Rad, s.rotationOverLifetime.x, s.rotationOverLifetime.y, s.rotationOverLifetime.z); rot.x = c[0]; rot.y = c[1]; rot.z = c[2]; }
+
+            var t = ps.textureSheetAnimation; var sheet = s.textureSheetAnimation;
+            t.enabled = sheet.enabled; t.numTilesX = sheet.numTilesX; t.numTilesY = sheet.numTilesY;
+            t.animation = Parse<ParticleSystemAnimationType>(sheet.animation); t.rowMode = Parse<ParticleSystemAnimationRowMode>(sheet.rowMode); t.rowIndex = sheet.rowIndex;
+            t.timeMode = Parse<ParticleSystemAnimationTimeMode>(sheet.timeMode); t.fps = sheet.fps; t.frameOverTime = Conv(sheet.frameOverTime); t.startFrame = Conv(sheet.startFrame); t.cycleCount = sheet.cycleCount;
+
+            // Files from before version 4 have none of it.
+            if (!string.IsNullOrEmpty(s.emission.rateOverDistance?.mode)) Motion(ps, s);
+
+            var r = go.GetComponent<ParticleSystemRenderer>();
+            r.enabled = s.renderer.enabled;
+            r.renderMode = Parse<ParticleSystemRenderMode>(s.renderer.renderMode);
+            if (s.renderer.renderMode == "Mesh") r.mesh = GetMesh(s.renderer.mesh, meshes);
+            r.cameraVelocityScale = s.renderer.cameraVelocityScale;
+            if (Enum.TryParse(s.renderer.sortMode, out ParticleSystemSortMode sort)) r.sortMode = sort;
+            else { r.sortMode = ParticleSystemSortMode.Distance; warnings.Add(s.name + "：這個 Unity 版本沒有 Sort Mode「" + s.renderer.sortMode + "」，改用 By Distance。"); }
+            r.velocityScale = s.renderer.velocityScale; r.lengthScale = s.renderer.lengthScale; r.minParticleSize = s.renderer.minParticleSize; r.maxParticleSize = s.renderer.maxParticleSize;
+            r.alignment = Parse<ParticleSystemRenderSpace>(s.renderer.alignment); r.allowRoll = s.renderer.allowRoll; r.pivot = s.renderer.pivot; r.normalDirection = s.renderer.normalDirection; r.flip = s.renderer.flip;
+            r.sortingOrder = s.renderer.sortingOrder; r.sortingFudge = s.renderer.sortingFudge;
+            if (SortingLayer.layers.Any(l => l.name == s.renderer.sortingLayer)) r.sortingLayerName = s.renderer.sortingLayer;
+            else warnings.Add(s.name + "：專案沒有 Sorting Layer「" + s.renderer.sortingLayer + "」，改用 Default。請在 Project Settings > Tags and Layers 建立後重新匯入。");
+            r.sharedMaterial = material;
+            if (trailMaterial)
+            {
+                r.trailMaterial = trailMaterial;
+                var trails = ps.trails;
+                trails.generateLightingData = s.renderer.trailMaterial.shader.EndsWith("Lit") || !string.IsNullOrEmpty(s.renderer.trailMaterial.normalMap);
+            }
+            var streams = Streams(s.renderer.material);
+            if (streams != null) r.SetActiveVertexStreams(streams);
+            go.SetActive(s.active);
+            return ps;
+        }
+
+        /// <summary>Marks a reference to a texture that is imported as a normal map, or without sRGB.</summary>
+        public const string Normal = "normal|", Data = "data|";
+
+        /// <summary>What the material needs beyond the renderer's defaults, in the order in which URP's shaders read them.</summary>
+        static List<ParticleSystemVertexStream> Streams(Mat m)
+        {
+            bool lit = m.shader.EndsWith("Lit"), bumped = (lit || m.distortion) && !string.IsNullOrEmpty(m.normalMap);
+            if (!m.flipbookBlending && !lit && !bumped) return null;
+            var all = new List<ParticleSystemVertexStream> { ParticleSystemVertexStream.Position };
+            if (lit || bumped) all.Add(ParticleSystemVertexStream.Normal);
+            all.Add(ParticleSystemVertexStream.Color); all.Add(ParticleSystemVertexStream.UV);
+            if (m.flipbookBlending) { all.Add(ParticleSystemVertexStream.UV2); all.Add(ParticleSystemVertexStream.AnimBlend); }
+            if (bumped) all.Add(ParticleSystemVertexStream.Tangent);
+            return all;
+        }
+
+        public static Collider Collider(ColliderData d, string name)
+        {
+            var go = new GameObject(name);
+            go.transform.localPosition = d.position; go.transform.localEulerAngles = d.rotation; go.transform.localScale = d.scale;
+            Collider c;
+            if (d.shape == "Box") c = go.AddComponent<BoxCollider>();
+            else if (d.shape == "Capsule") { var k = go.AddComponent<CapsuleCollider>(); k.radius = 0.5f; k.height = 2; c = k; }
+            else c = go.AddComponent<SphereCollider>();
+            // Only the particles are to notice it.
+            c.isTrigger = true;
+            return c;
+        }
+
+        public static ParticleSystemForceField Field(FieldData d, string name)
+        {
+            var f = new GameObject(name).AddComponent<ParticleSystemForceField>();
+            f.transform.localPosition = d.position; f.transform.localEulerAngles = d.rotation;
+            f.shape = Parse<ParticleSystemForceFieldShape>(d.shape); f.startRange = d.startRange; f.endRange = d.endRange; f.length = d.length; f.gravityFocus = d.gravityFocus;
+            f.directionX = Conv(d.directionX); f.directionY = Conv(d.directionY); f.directionZ = Conv(d.directionZ); f.gravity = Conv(d.gravity); f.rotationSpeed = Conv(d.rotationSpeed); f.rotationAttraction = Conv(d.rotationAttraction);
+            f.drag = Conv(d.drag); f.multiplyDragByParticleSize = d.multiplyDragByParticleSize; f.multiplyDragByParticleVelocity = d.multiplyDragByParticleVelocity;
+            return f;
+        }
+
+        public static Mesh NewMesh(MeshData d)
+        {
+            var m = new Mesh { name = d.name, vertices = Vectors(d.positions), normals = Vectors(d.normals), uv = Enumerable.Range(0, d.uvs.Length / 2).Select(i => new Vector2(d.uvs[i * 2], d.uvs[i * 2 + 1])).ToArray(), triangles = d.triangles };
+            m.RecalculateBounds();
+            if (d.tangents?.Length == d.positions.Length / 3 * 4) m.tangents = Enumerable.Range(0, d.tangents.Length / 4).Select(i => new Vector4(d.tangents[i * 4], d.tangents[i * 4 + 1], d.tangents[i * 4 + 2], d.tangents[i * 4 + 3])).ToArray();
+            return m;
+        }
+        static Vector3[] Vectors(float[] v) { return Enumerable.Range(0, v.Length / 3).Select(i => new Vector3(v[i * 3], v[i * 3 + 1], v[i * 3 + 2])).ToArray(); }
+
+        static Mesh GetMesh(string reference, Func<string, Mesh> meshes)
+        {
+            if (reference != null && !reference.StartsWith("builtin:")) return meshes(reference);
+            string name = (reference ?? "").Replace("builtin:", "");
+            return Resources.GetBuiltinResource<Mesh>((name == "Cube" || name == "Quad" ? name : "New-" + name) + ".fbx");
+        }
+
+        public static Material Material(Mat m, Func<string, Texture2D> tex)
+        {
+            var mat = new Material(Shader.Find(m.shader));
+            if (m.shader == "PixelFX/Sprite")
+            {
+                mat.mainTexture = tex(m.baseMap);
+                mat.SetColor("_Color", m.baseColor);
+                mat.SetFloat("_Intensity", m.intensity);
+                mat.SetFloat("_HueShift", m.hueShift);
+                return mat;
+            }
+            mat.SetFloat("_Surface", m.surfaceType == "Transparent" ? 1 : 0);
+            mat.SetFloat("_Blend", Array.IndexOf(new[] { "Alpha", "Premultiply", "Additive", "Multiply" }, m.blendingMode));
+            bool lit = m.shader.EndsWith("Lit"), simple = m.shader.EndsWith("Simple Lit");
+            mat.SetFloat("_BlendModePreserveSpecular", lit && !simple && m.preserveSpecular ? 1 : 0);
+            mat.SetFloat("_Cull", m.renderFace == "Front" ? 2 : m.renderFace == "Back" ? 1 : 0);
+            mat.SetFloat("_AlphaClip", m.alphaClipping ? 1 : 0);
+            mat.SetFloat("_Cutoff", m.threshold);
+            mat.SetFloat("_QueueOffset", m.queueOffset);
+            mat.SetFloat("_ColorMode", Array.IndexOf(new[] { "Multiply", "Additive", "Subtractive", "Overlay", "Color", "Difference" }, m.colorMode));
+            mat.SetFloat("_FlipbookBlending", m.flipbookBlending ? 1 : 0);
+            mat.SetTexture("_BaseMap", tex(m.baseMap));
+            mat.SetColor("_BaseColor", m.baseColor);
+            // An HDR colour property is stored linear-scaled: the sRGB colour times 2^intensity in linear space
+            var e = m.emissionColor.linear * Mathf.Pow(2, m.emissionIntensity);
+            mat.SetColor("_EmissionColor", m.emission ? e : Color.black);
+            mat.SetTexture("_EmissionMap", tex(m.emissionMap));
+            mat.globalIlluminationFlags = m.emission ? MaterialGlobalIlluminationFlags.BakedEmissive : MaterialGlobalIlluminationFlags.EmissiveIsBlack;
+            if ((lit || m.distortion) && !string.IsNullOrEmpty(m.normalMap)) mat.SetTexture("_BumpMap", tex(Normal + m.normalMap));
+            if (lit)
+            {
+                mat.SetFloat("_BumpScale", m.normalScale); mat.SetFloat("_Smoothness", m.smoothness);
+                if (!string.IsNullOrEmpty(m.specularMap)) mat.SetTexture(simple ? "_SpecGlossMap" : "_MetallicGlossMap", tex(Data + m.specularMap));
+                if (simple) { mat.SetColor("_SpecColor", m.specularColor); mat.SetFloat("_SpecularHighlights", m.specularHighlights ? 0 : 1); /* URP's choices are "Specular", then "None" */ }
+                else mat.SetFloat("_Metallic", m.metallic);
+            }
+            // Only for transparent surfaces, as in URP's Inspector.
+            bool clear = m.surfaceType == "Transparent";
+            mat.SetFloat("_SoftParticlesEnabled", clear && m.softParticles ? 1 : 0); mat.SetFloat("_SoftParticlesNearFadeDistance", m.softNear); mat.SetFloat("_SoftParticlesFarFadeDistance", m.softFar);
+            mat.SetFloat("_CameraFadingEnabled", clear && m.cameraFading ? 1 : 0); mat.SetFloat("_CameraNearFadeDistance", m.cameraNear); mat.SetFloat("_CameraFarFadeDistance", m.cameraFar);
+            mat.SetFloat("_DistortionEnabled", clear && m.distortion ? 1 : 0); mat.SetFloat("_DistortionStrength", m.distortionStrength); mat.SetFloat("_DistortionBlend", m.distortionBlend);
+            // URP's own inspector code derives the blend state and keywords, as picking the options by hand would
+            var gui = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("UnityEditor.Rendering.Universal.ShaderGUI." + (simple ? "ParticlesSimpleLitShader" : lit ? "ParticlesLitShader" : "ParticlesUnlitShader"))).First(t => t != null);
+            gui.GetMethod("ValidateMaterial").Invoke(Activator.CreateInstance(gui, true), new object[] { mat });
+            return mat;
+        }
+    }
+}

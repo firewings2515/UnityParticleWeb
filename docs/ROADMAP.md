@@ -1,0 +1,58 @@
+# 完整模擬的規劃
+
+目標：Unity 6 URP 粒子系統的所有參數都能在網頁編輯、模擬，並匯出到 Unity。
+
+每個階段的做法相同：先在 Unity 實測規則，再實作模擬、Inspector 和匯出工具，最後加進一致性測試。測試通過才算完成。
+
+## 階段 1：渲染順序與節點層級（完成）
+
+- 節點層級：父子關係、空物件、拖曳調整、關閉父物件、Transform 的 Scale
+- Scaling Mode：Hierarchy、Local、Shape
+- Sorting Layer、Order in Layer、Sorting Priority（Render Queue）、Sorting Fudge
+- Render Face 的背面剔除
+
+## 階段 2：補齊現有模組的參數（完成）
+
+- Main：3D Start Size、3D Start Rotation
+- Shape：Donut、Edge、Rectangle；Arc 與 Radius 的 Mode、Spread、Speed；Align To Direction
+- Size／Rotation over Lifetime 的 Separate Axes
+- Renderer：Render Alignment、Pivot、Flip、Allow Roll
+
+移到後面的階段：
+
+| 參數 | 原因 | 階段 |
+|---|---|---|
+| Rate over Distance、Camera Scale | 需要會移動的發射器或相機 | 3 |
+| Ring Buffer Mode、Texture Sheet 的 Speed 時間模式 | 與速度或另一套生命週期有關 | 3 |
+| Normal Direction | 只影響受光材質 | 5 |
+| Shape 的 Mesh、Texture | 需要匯入素材 | 4 |
+| Stop Action、Delta Time | 只影響遊戲執行，網頁看不出差別，只做匯出 | 3 |
+
+## 階段 3：影響運動與外觀的模組（完成）
+
+- Velocity／Limit Velocity／Force over Lifetime、Inherit Velocity、Lifetime by Emitter Speed、Color／Size／Rotation by Speed、Noise
+- Rate over Distance、Ring Buffer Mode、Texture Sheet 的 Speed 時間模式、移動發射器的預覽
+- Camera Scale、Stop Action、Delta Time 只影響遊戲執行，網頁只做匯出
+
+## 階段 4：會產生其他東西的模組（完成）
+
+- Trails（Particles、Ribbon）、Sub Emitters（Birth、Collision、Death）
+- Mesh 渲染模式與自訂 OBJ、Shape 的 Mesh 與 Texture
+- Collision（Planes）、Triggers（球、方塊、膠囊；只有 Kill）、External Forces（粒子力場）
+
+## 階段 5：URP 材質（完成）
+
+- Particles Lit、Simple Lit、Normal Direction
+- Soft Particles、Camera Fading、Distortion
+
+## 還沒做
+
+| 項目 | 原因 |
+|---|---|
+| ASE 與手寫 HLSL 的 shader | 需要實際的 shader 當樣本，才能決定要支援哪些節點與語法 |
+| Custom Data | 只有自訂 shader 會用到，和上一項一起做 |
+| Lights | 每顆粒子帶一盞燈，要有場景物件才看得出效果 |
+| Collision 的 World 模式；Shape 的 MeshRenderer、Skinned Mesh、Sprite | 需要 Unity 場景裡的物件 |
+| Sprites 模式、Masking | 需要匯入 Sprite 圖集與 Sprite Mask |
+| Sub Emitters 的 Trigger 與 Manual | Manual 由遊戲程式觸發；Trigger 尚未測量 |
+| 力場的 Rotation Randomness 與 Vector Field | 前者尚未測量，後者需要 3D 貼圖 |

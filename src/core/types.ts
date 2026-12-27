@@ -1,0 +1,319 @@
+// Data model. Module and field names follow Unity's C# ParticleSystem API so a
+// Unity-side exporter can map onto them directly. Angles are stored in degrees
+// (what the Inspector shows); colours are sRGB-encoded 0..1.
+
+export const CURVE_MODES = ['Constant', 'Curve', 'TwoConstants', 'TwoCurves'] as const;
+export const GRADIENT_MODES = ['Color', 'Gradient', 'TwoColors', 'TwoGradients', 'RandomColor'] as const;
+export const SHAPE_TYPES = ['Sphere', 'Hemisphere', 'Cone', 'Box', 'Circle', 'Donut', 'SingleSidedEdge', 'Rectangle', 'Mesh'] as const;
+export const MESH_SHAPE_TYPES = ['Vertex', 'Edge', 'Triangle'] as const;
+export const CLIP_CHANNELS = ['Red', 'Green', 'Blue', 'Alpha'] as const;
+export const TRIGGER_SHAPES = ['Sphere', 'Box', 'Capsule'] as const;
+export const FIELD_SHAPES = ['Sphere', 'Hemisphere', 'Cylinder', 'Box'] as const;
+/** How places along an arc or an edge follow each other. */
+export const SPREAD_MODES = ['Random', 'Loop', 'PingPong', 'BurstSpread'] as const;
+export const ALIGNMENTS = ['View', 'World', 'Local', 'Facing', 'Velocity'] as const;
+export const RENDER_MODES = ['Billboard', 'Stretch', 'HorizontalBillboard', 'VerticalBillboard', 'Mesh', 'None'] as const;
+export const SORT_MODES = ['None', 'Distance', 'OldestInFront', 'YoungestInFront', 'Depth'] as const;
+export const BLEND_MODES = ['Alpha', 'Premultiply', 'Additive', 'Multiply'] as const;
+export const COLOR_MODES = ['Multiply', 'Additive', 'Subtractive', 'Overlay', 'Color', 'Difference'] as const;
+
+export const SHADERS = ['Universal Render Pipeline/Particles/Unlit', 'Universal Render Pipeline/Particles/Simple Lit', 'Universal Render Pipeline/Particles/Lit', 'PixelFX/Sprite'] as const;
+
+export const NOISE_QUALITIES = ['Low', 'Medium', 'High'] as const;
+export const TRAIL_TEXTURE_MODES = ['Stretch', 'Tile', 'DistributePerSegment', 'RepeatPerSegment', 'Static'] as const;
+export const RING_BUFFER_MODES = ['Disabled', 'PauseUntilReplaced', 'LoopUntilReplaced'] as const;
+export const STOP_ACTIONS = ['None', 'Disable', 'Destroy', 'Callback'] as const;
+export const SUB_EMITTER_TYPES = ['Birth', 'Collision', 'Death'] as const;
+export const SCALING_MODES = ['Hierarchy', 'Local', 'Shape'] as const;
+
+export type CurveMode = (typeof CURVE_MODES)[number];
+export type GradientMode = (typeof GRADIENT_MODES)[number];
+export type ShapeType = (typeof SHAPE_TYPES)[number];
+
+export type NoiseQuality = (typeof NOISE_QUALITIES)[number];
+export type SimSpace = 'Local' | 'World';
+
+/** Speeds that a curve or gradient is spread over. */
+export interface Range { min: number; max: number }
+export interface Vec3 { x: number; y: number; z: number }
+export interface Color { r: number; g: number; b: number; a: number }
+
+export interface Keyframe {
+  time: number;
+  value: number;
+  /** null means a stepped (infinite) tangent. */
+  inTangent: number | null;
+  outTangent: number | null;
+  /** 0 none, 1 in, 2 out, 3 both (UnityEngine.WeightedMode). */
+  weightedMode: number;
+  inWeight: number;
+  outWeight: number;
+}
+
+/** Single-value modes read the "Max" member, as Unity does. */
+export interface MinMaxCurve {
+  mode: CurveMode;
+  constantMin: number;
+  constantMax: number;
+  curveMultiplier: number;
+  curveMin: Keyframe[];
+  curveMax: Keyframe[];
+}
+
+export interface Gradient {
+  mode: 'Blend' | 'Fixed';
+  colorKeys: { r: number; g: number; b: number; time: number }[];
+  alphaKeys: { alpha: number; time: number }[];
+}
+
+export interface MinMaxGradient {
+  mode: GradientMode;
+  colorMin: Color;
+  colorMax: Color;
+  gradientMin: Gradient;
+  gradientMax: Gradient;
+}
+
+export interface Burst {
+  time: number;
+  count: MinMaxCurve;
+  /** 0 = infinite, as in Unity. */
+  cycleCount: number;
+  repeatInterval: number;
+  probability: number;
+}
+
+export interface MaterialConfig {
+  shader: (typeof SHADERS)[number];
+  surfaceType: 'Opaque' | 'Transparent';
+  blendingMode: (typeof BLEND_MODES)[number];
+  renderFace: 'Front' | 'Back' | 'Both';
+  alphaClipping: boolean;
+  threshold: number;
+  colorMode: (typeof COLOR_MODES)[number];
+  /** "builtin:<name>", "pixelfx:<category>/<name>" or a data: URL. Empty = white. */
+  baseMap: string;
+  baseColor: Color;
+  emission: boolean;
+  emissionMap: string;
+  emissionColor: Color;
+  emissionIntensity: number;
+  flipbookBlending: boolean;
+  /** Lit and Simple Lit; Distortion needs one as well. */
+  normalMap: string;
+  normalScale: number;
+  /** Lit: metallic in red and smoothness in alpha, instead of `metallic`. Simple Lit: colour of the highlight and smoothness. */
+  specularMap: string;
+  metallic: number;
+  smoothness: number;
+  /** Simple Lit only. */
+  specularColor: Color;
+  specularHighlights: boolean;
+  /** Lit only: highlights stay as bright where the surface is see-through. */
+  preserveSpecular: boolean;
+  /** Fades out near opaque things: from invisible at `near` in front of them to whole at `far`. */
+  softParticles: boolean;
+  softNear: number;
+  softFar: number;
+  cameraFading: boolean;
+  cameraNear: number;
+  cameraFar: number;
+  distortion: boolean;
+  distortionStrength: number;
+  distortionBlend: number;
+  /** PixelFX/Sprite only: degrees, and brightness (0..8). That shader ignores everything but these, baseMap and baseColor. */
+  hueShift: number;
+  intensity: number;
+  /** Sorting Priority in the material Inspector, -50..50: added to the render queue. */
+  queueOffset: number;
+}
+
+/** A node of the effect: a GameObject, with a particle system on it unless `particles` is false. */
+export interface ParticleSystemConfig {
+  name: string;
+  /** Levels below the top; see hierarchy.ts. */
+  depth: number;
+  particles: boolean;
+  active: boolean;
+  /** Relative to the parent. */
+  transform: { position: Vec3; rotation: Vec3; scale: Vec3 };
+  main: {
+    duration: number;
+    loop: boolean;
+    prewarm: boolean;
+    startDelay: MinMaxCurve;
+    startLifetime: MinMaxCurve;
+    startSpeed: MinMaxCurve;
+    /** With startSize3D this is x. */
+    startSize: MinMaxCurve;
+    startSize3D: boolean;
+    startSizeY: MinMaxCurve;
+    startSizeZ: MinMaxCurve;
+    /** With startRotation3D this is z. */
+    startRotation: MinMaxCurve;
+    startRotation3D: boolean;
+    startRotationX: MinMaxCurve;
+    startRotationY: MinMaxCurve;
+    flipRotation: number;
+    startColor: MinMaxGradient;
+    gravityModifier: MinMaxCurve;
+    simulationSpace: 'Local' | 'World';
+    simulationSpeed: number;
+    scalingMode: (typeof SCALING_MODES)[number];
+    maxParticles: number;
+    ringBufferMode: (typeof RING_BUFFER_MODES)[number];
+    /** Share of the lifetime that LoopUntilReplaced repeats. */
+    ringBufferLoop: Range;
+    /** Only matter to a running game, so they are only exported. */
+    stopAction: (typeof STOP_ACTIONS)[number];
+    useUnscaledTime: boolean;
+    useAutoRandomSeed: boolean;
+    randomSeed: number;
+  };
+  emission: { enabled: boolean; rateOverTime: MinMaxCurve; rateOverDistance: MinMaxCurve; bursts: Burst[] };
+  shape: {
+    enabled: boolean;
+    shapeType: ShapeType;
+    angle: number;
+    radius: number;
+    radiusThickness: number;
+    arc: number;
+    arcMode: (typeof SPREAD_MODES)[number];
+    arcSpread: number;
+    arcSpeed: MinMaxCurve;
+    donutRadius: number;
+    /** Of a SingleSidedEdge. */
+    radiusMode: (typeof SPREAD_MODES)[number];
+    radiusSpread: number;
+    radiusSpeed: MinMaxCurve;
+    alignToDirection: boolean;
+    length: number;
+    coneEmitFrom: 'Base' | 'Volume';
+    boxEmitFrom: 'Volume' | 'Shell' | 'Edge';
+    mesh: string;
+    meshShapeType: (typeof MESH_SHAPE_TYPES)[number];
+    /** Vertices at random or one after the other. */
+    meshSpawnMode: 'Random' | 'Loop' | 'PingPong';
+    normalOffset: number;
+    /** Colours the particles by where they are born; as baseMap, empty for none. */
+    texture: string;
+    textureClipChannel: (typeof CLIP_CHANNELS)[number];
+    textureClipThreshold: number;
+    textureColorAffectsParticles: boolean;
+    textureAlphaAffectsParticles: boolean;
+    textureBilinearFiltering: boolean;
+    position: Vec3;
+    rotation: Vec3;
+    scale: Vec3;
+    randomDirectionAmount: number;
+    sphericalDirectionAmount: number;
+    randomPositionAmount: number;
+  };
+  velocityOverLifetime: {
+    enabled: boolean; x: MinMaxCurve; y: MinMaxCurve; z: MinMaxCurve; space: SimSpace;
+    orbitalX: MinMaxCurve; orbitalY: MinMaxCurve; orbitalZ: MinMaxCurve; orbitalOffsetX: MinMaxCurve; orbitalOffsetY: MinMaxCurve; orbitalOffsetZ: MinMaxCurve;
+    radial: MinMaxCurve; speedModifier: MinMaxCurve;
+  };
+  /** With separateAxes, `limit` is x. */
+  limitVelocityOverLifetime: {
+    enabled: boolean; separateAxes: boolean; limit: MinMaxCurve; limitY: MinMaxCurve; limitZ: MinMaxCurve; space: SimSpace; dampen: number;
+    drag: MinMaxCurve; multiplyDragByParticleSize: boolean; multiplyDragByParticleVelocity: boolean;
+  };
+  inheritVelocity: { enabled: boolean; mode: 'Initial' | 'Current'; curve: MinMaxCurve };
+  lifetimeByEmitterSpeed: { enabled: boolean; curve: MinMaxCurve; range: Range };
+  forceOverLifetime: { enabled: boolean; x: MinMaxCurve; y: MinMaxCurve; z: MinMaxCurve; space: SimSpace; randomized: boolean };
+  colorOverLifetime: { enabled: boolean; color: MinMaxGradient };
+  colorBySpeed: { enabled: boolean; color: MinMaxGradient; range: Range };
+  /** With separateAxes, `size` is x. */
+  sizeOverLifetime: { enabled: boolean; size: MinMaxCurve; separateAxes: boolean; y: MinMaxCurve; z: MinMaxCurve };
+  sizeBySpeed: { enabled: boolean; size: MinMaxCurve; separateAxes: boolean; y: MinMaxCurve; z: MinMaxCurve; range: Range };
+  rotationOverLifetime: { enabled: boolean; z: MinMaxCurve; separateAxes: boolean; x: MinMaxCurve; y: MinMaxCurve };
+  rotationBySpeed: { enabled: boolean; z: MinMaxCurve; separateAxes: boolean; x: MinMaxCurve; y: MinMaxCurve; range: Range };
+  /** With separateAxes, `strength` and `remap` are x. */
+  noise: {
+    enabled: boolean; separateAxes: boolean; strength: MinMaxCurve; strengthY: MinMaxCurve; strengthZ: MinMaxCurve;
+    frequency: number; scrollSpeed: MinMaxCurve; damping: boolean; octaveCount: number; octaveMultiplier: number; octaveScale: number; quality: NoiseQuality;
+    remapEnabled: boolean; remap: MinMaxCurve; remapY: MinMaxCurve; remapZ: MinMaxCurve;
+    positionAmount: MinMaxCurve; rotationAmount: MinMaxCurve; sizeAmount: MinMaxCurve;
+  };
+  /** The fields are in the space of the whole effect, and only act on this system. */
+  externalForces: { enabled: boolean; multiplier: number; fields: ForceField[] };
+  /** The planes are in the space of the whole effect; a particle bounces off the side that y points to. */
+  collision: {
+    enabled: boolean; planes: Plane[]; dampen: MinMaxCurve; bounce: MinMaxCurve; lifetimeLoss: MinMaxCurve; minKillSpeed: number; maxKillSpeed: number; radiusScale: number;
+  };
+  /** The colliders are in the space of the whole effect. */
+  trigger: { enabled: boolean; colliders: TriggerCollider[]; inside: 'Ignore' | 'Kill'; outside: 'Ignore' | 'Kill'; enter: 'Ignore' | 'Kill'; exit: 'Ignore' | 'Kill'; radiusScale: number };
+  trails: {
+    enabled: boolean; mode: 'Particles' | 'Ribbon'; ratio: number; lifetime: MinMaxCurve; minVertexDistance: number; worldSpace: boolean; dieWithParticles: boolean;
+    ribbonCount: number; attachRibbonsToTransform: boolean; textureMode: (typeof TRAIL_TEXTURE_MODES)[number]; textureScale: { x: number; y: number };
+    sizeAffectsWidth: boolean; sizeAffectsLifetime: boolean; inheritParticleColor: boolean; colorOverLifetime: MinMaxGradient; widthOverTrail: MinMaxCurve; colorOverTrail: MinMaxGradient;
+  };
+  subEmitters: { enabled: boolean; items: SubEmitter[] };
+  textureSheetAnimation: {
+    enabled: boolean;
+    numTilesX: number;
+    numTilesY: number;
+    animation: 'WholeSheet' | 'SingleRow';
+    rowMode: 'Custom' | 'Random';
+    rowIndex: number;
+    timeMode: 'Lifetime' | 'Speed' | 'FPS';
+    fps: number;
+    speedRange: Range;
+    /** Normalised 0..1 across the sheet (or the row). */
+    frameOverTime: MinMaxCurve;
+    startFrame: MinMaxCurve;
+    cycleCount: number;
+  };
+  renderer: {
+    enabled: boolean;
+    renderMode: (typeof RENDER_MODES)[number];
+    /** "builtin:<name>", see meshes.ts. */
+    mesh: string;
+    /** Of the camera, for stretched billboards. Only Unity moves its camera while an effect plays. */
+    cameraVelocityScale: number;
+    velocityScale: number;
+    lengthScale: number;
+    sortMode: (typeof SORT_MODES)[number];
+    sortingLayer: string;
+    sortingOrder: number;
+    sortingFudge: number;
+    alignment: (typeof ALIGNMENTS)[number];
+    allowRoll: boolean;
+    /** In sizes of the particle. */
+    /** 1: billboards are lit as if flat, 0: as if round. */
+    normalDirection: number;
+    pivot: Vec3;
+    /** Share of the particles with a mirrored texture, along x and y; z only matters to meshes. */
+    flip: Vec3;
+    minParticleSize: number;
+    maxParticleSize: number;
+    material: MaterialConfig;
+    trailMaterial: MaterialConfig;
+  };
+}
+
+/** `target` is the name of a system below this one: the first with that name. It only emits what particles of this one make it emit. */
+export interface SubEmitter {
+  target: string; type: (typeof SUB_EMITTER_TYPES)[number]; probability: number;
+  inheritColor: boolean; inheritSize: boolean; inheritRotation: boolean; inheritLifetime: boolean; inheritDuration: boolean;
+}
+/** Unity's primitives: a unit sphere or box, or a capsule 2 high and 1 wide, times the scale. */
+export interface TriggerCollider { shape: (typeof TRIGGER_SHAPES)[number]; position: Vec3; rotation: Vec3; scale: Vec3 }
+/** A ParticleSystemForceField, without a vector field. */
+export interface ForceField {
+  position: Vec3; rotation: Vec3; shape: (typeof FIELD_SHAPES)[number]; startRange: number; endRange: number; length: number;
+  directionX: MinMaxCurve; directionY: MinMaxCurve; directionZ: MinMaxCurve; gravity: MinMaxCurve; gravityFocus: number; rotationSpeed: MinMaxCurve; rotationAttraction: MinMaxCurve;
+  drag: MinMaxCurve; multiplyDragByParticleSize: boolean; multiplyDragByParticleVelocity: boolean;
+}
+export interface Plane { position: Vec3; rotation: Vec3 }
+
+export const FILE_VERSION = 4;
+export interface EffectFile {
+  format: 'unity-particle-web';
+  version: number;
+  name: string;
+  /** From back to front, as in the project's Tags and Layers. */
+  sortingLayers: string[];
+  systems: ParticleSystemConfig[];
+}
