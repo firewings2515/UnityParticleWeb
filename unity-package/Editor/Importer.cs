@@ -15,7 +15,7 @@ namespace ParticleWeb
     public static class Importer
     {
         public const string Format = "unity-particle-web";
-        const int Version = 4;
+        const int Version = 5;
         const string Root = "Assets/ParticleWeb";
         const string Title = "Particle Web";
 
@@ -90,7 +90,8 @@ namespace ParticleWeb
                 if (!Shader.Find(m.shader)) throw new Exception(m.shader == "PixelFX/Sprite" ? "找不到 shader「PixelFX/Sprite」，請先安裝 PixelFX 套件（com.baroncyrus.pixelfx）。" : "找不到 shader「" + m.shader + "」，這個專案需要使用 URP。");
                 foreach (var r in Maps(m)) Bytes(data, r, out _, out _);
             }
-            foreach (var r in systems.SelectMany(ShapeMap)) Bytes(data, r, out _, out _);
+            foreach (var r in systems.SelectMany(ShapeMap).Concat(SourceMaps(data))) Bytes(data, r, out _, out _);
+            if (data.systems.Any(s => !s.particles && s.source != null && (s.source.kind == "MeshRenderer" || s.source.kind == "SkinnedMeshRenderer")) && !Shader.Find("Universal Render Pipeline/Simple Lit")) throw new Exception("找不到 shader「Universal Render Pipeline/Simple Lit」，這個專案需要使用 URP。");
             var order = SortingLayer.layers.Select(l => l.name).Where(n => data.sortingLayers != null && data.sortingLayers.Contains(n)).ToArray();
             if (data.sortingLayers != null && !data.sortingLayers.Where(order.Contains).SequenceEqual(order)) warnings.Add("Sorting Layer 的順序和網頁不同，畫面前後可能不一樣。網頁的順序由後到前是：" + string.Join("、", data.sortingLayers) + "。");
             if (QualitySettings.activeColorSpace != ColorSpace.Linear) warnings.Add("專案的 Color Space 是 Gamma，顏色會和網頁不同；網頁以 Linear 顯示。");
@@ -111,9 +112,9 @@ namespace ParticleWeb
             MakeFolder(folder);
             string name = Safe(data.name, "Effect");
             var textures = new Dictionary<string, Texture2D>();
-            foreach (var r in systems.SelectMany(Used).SelectMany(Maps).Concat(systems.SelectMany(ShapeMap)).Distinct()) textures[r] = SaveTexture(data, r, folder, textures.Values);
+            foreach (var r in systems.SelectMany(Used).SelectMany(Maps).Concat(systems.SelectMany(ShapeMap)).Concat(SourceMaps(data)).Distinct()) textures[r] = SaveTexture(data, r, folder, textures.Values);
             // Unity can only emit from a texture that scripts may read.
-            foreach (var r in systems.SelectMany(ShapeMap).Distinct())
+            foreach (var r in systems.Where(s => s.shape != null && s.shape.enabled && !string.IsNullOrEmpty(s.shape.texture)).Select(s => s.shape.texture).Distinct())
             {
                 var importer = (TextureImporter)AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(textures[r]));
                 if (importer.isReadable) continue;
@@ -134,6 +135,15 @@ namespace ParticleWeb
                 // Listed from top to bottom: the parent is the last node that was one level less deep.
                 var path = new List<Transform> { root.transform };
                 var nodes = new List<Transform>();
+                string target = folder + "/" + name + ".prefab";
+                int parts = 0;
+                Material Keep(Material made, string called)
+                {
+                    // One for each object, so that it can be given a look of its own in Unity.
+                    string file = Safe(called, "Object"), free = file;
+                    for (int i = 2; !used.Add(free); i++) free = file + " " + i;
+                    return SaveMaterial(made, folder + "/" + free + ".mat");
+                }
                 foreach (var s in data.systems)
                 {
                     int depth = Mathf.Clamp(s.depth, 0, path.Count - 1);
@@ -143,6 +153,7 @@ namespace ParticleWeb
                         var empty = Builder.Empty(s);
                         empty.transform.SetParent(path[depth], false);
                         path.Add(empty.transform); nodes.Add(empty.transform);
+                        Sources.Show(empty, s, data.models, folder, target, path.Skip(1).Select(t => t.name).ToList(), warnings, TextureOf, MeshOf, Keep, m => meshes["model " + parts++] = SaveMesh(m, folder, Safe(m.name, "Mesh"), meshes.Values));
                         continue;
                     }
                     // Systems with the same settings share one material.
@@ -155,7 +166,7 @@ namespace ParticleWeb
                         return materials[key] = SaveMaterial(Builder.Material(m, TextureOf), folder + "/" + free + ".mat");
                     }
                     var both = Used(s).Select((m, i) => Get(m, i == 0 ? s.name : s.name + " Trail")).ToArray();
-                    var made = Builder.System(s, both[0], both.Length > 1 ? both[1] : null, warnings, TextureOf, MeshOf).transform;
+                    var made = Builder.System(s, both[0], both.Length > 1 ? both[1] : null, warnings, TextureOf, MeshOf, sprite => Sources.SaveSprite(sprite, folder)).transform;
                     made.SetParent(path[depth], false);
                     path.Add(made); nodes.Add(made);
                     if (s.externalForces?.fields != null && s.externalForces.enabled) for (int i = 0; i < s.externalForces.fields.Length; i++)
@@ -178,8 +189,9 @@ namespace ParticleWeb
                         made.GetComponent<ParticleSystem>().collision.AddPlane(plane);
                     }
                 }
+                for (int i = 0; i < data.systems.Length; i++) if (data.systems[i].particles) Sources.Link(nodes[i].GetComponent<ParticleSystem>(), data.systems[i], data.systems, nodes, warnings);
                 for (int i = 0; i < data.systems.Length; i++) SubEmitters(data.systems, nodes, i, warnings);
-                var prefab = PrefabUtility.SaveAsPrefabAsset(root, folder + "/" + name + ".prefab", out bool ok);
+                var prefab = PrefabUtility.SaveAsPrefabAsset(root, target, out bool ok);
                 if (!ok) throw new Exception("無法儲存 prefab。");
                 return prefab;
             }
@@ -239,7 +251,23 @@ namespace ParticleWeb
             if (m.shader.EndsWith("Lit") && !string.IsNullOrEmpty(m.specularMap)) yield return Builder.Data + m.specularMap;
         }
 
-        static IEnumerable<string> ShapeMap(Sys s) { if (s.shape != null && s.shape.enabled && !string.IsNullOrEmpty(s.shape.texture)) yield return s.shape.texture; }
+        static IEnumerable<string> ShapeMap(Sys s)
+        {
+            if (s.shape == null || !s.shape.enabled) yield break;
+            if (!string.IsNullOrEmpty(s.shape.texture)) yield return s.shape.texture;
+            if (s.shape.shapeType == "Sprite" && !string.IsNullOrEmpty(s.shape.sprite)) yield return s.shape.sprite;
+        }
+        /// <summary>Of the objects without a particle system.</summary>
+        static IEnumerable<string> SourceMaps(EffectData data)
+        {
+            foreach (var s in data.systems.Where(s => !s.particles && s.source != null))
+            {
+                if (s.source.kind == "MeshRenderer" && !string.IsNullOrEmpty(s.source.baseMap)) yield return s.source.baseMap;
+                if (s.source.kind == "SpriteRenderer" && !string.IsNullOrEmpty(s.source.sprite)) yield return s.source.sprite;
+                if (s.source.kind != "SkinnedMeshRenderer" || data.models == null) continue;
+                foreach (var p in data.models.Where(m => m.@ref == s.source.model && m.whole).SelectMany(m => m.meshes)) if (!string.IsNullOrEmpty(p.map)) yield return p.map;
+            }
+        }
 
         static byte[] Bytes(EffectData data, string reference, out string file, out bool point)
         {
@@ -318,7 +346,7 @@ namespace ParticleWeb
         }
 
         /// <summary>Names come from the file, so nothing in them may lead out of the folder.</summary>
-        static string Safe(string name, string fallback)
+        internal static string Safe(string name, string fallback)
         {
             var s = Regex.Replace(name ?? "", "[\\\\/:*?\"<>|\\x00-\\x1f]", "_").Trim().Trim('.').Trim();
             if (s.Length > 80) s = s.Substring(0, 80).Trim();

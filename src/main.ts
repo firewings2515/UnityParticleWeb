@@ -140,7 +140,7 @@ function viewOptions() {
   return h('div', { className: 'view-options' }, move, h('label', {}, grid, '格線'), h('label', {}, ground, '地面'), lit, h('label', {}, gizmo, '發射形狀'), bg, tone, button('重設視角', '重設視角', () => viewport.resetCamera()));
 }
 let showGizmo = true;
-const showShape = () => viewport.showShape(showGizmo ? effect.systems[selected] : null, running[selected]?.sim.place);
+const showShape = () => viewport.showShape(showGizmo ? effect.systems[selected] : null, running[selected]?.sim);
 
 // ---- Effect lifecycle ----------------------------------------------------------
 /** Adds nodes behind the selected one and its children, on the same level. */
@@ -288,7 +288,7 @@ const past: string[] = [], future: string[] = [];
 let commitTimer = 0;
 /** The simulation reads the textures of shapes itself; once a new one is there, everything is played again up to now. */
 function readShapes() {
-  readPixels(effect.systems.flatMap((s) => shapeMap(s.shape))).then((fresh) => { if (fresh) seek(time); }, () => notify('無法讀取 Shape 的貼圖'));
+  readPixels(effect.systems.flatMap(shapeMap)).then((fresh) => { if (fresh) seek(time); }, () => notify('無法讀取 Shape 的貼圖'));
 }
 function changed() {
   dirty = true;
@@ -378,7 +378,7 @@ function frame(now: number) {
   let count = 0;
   updateViews(running, cam, viewport.cameraForward, viewport.cameraUp, lead, effect.sortingLayers);
   for (const r of running) if (r.sim.place.active) count += r.sim.count;
-  if (path) showShape();
+  if (path || running[selected]?.sim.surface?.vertex) showShape();
   viewport.render();
 
   countLabel.textContent = String(count);

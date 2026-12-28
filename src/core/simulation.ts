@@ -1,7 +1,9 @@
 import type { Color, MinMaxCurve, ParticleSystemConfig, Range, SimSpace, SubEmitter, Vec3 } from './types';
 import { evalMinMax, evalMinMaxGradient, maxOf } from './curve';
 import { predictable, predictedBounds } from './bounds';
+import { meshSize } from './meshes';
 import { placeAlone, spaceOf, subTarget, type Placement, type Space } from './hierarchy';
+import { FROM_RENDERER, noOutlet, outletOf, ownSurface, sourceIndex, spriteMesh, type Outlet, type Surface } from './surface';
 import { apply, conj, lookRotation, matMul, mul, normalize, quatEuler, rotate, turnScale, type Mat3 } from './math';
 import { push } from './forceField';
 import { curl } from './noise';
@@ -146,12 +148,14 @@ export class ParticleSim {
         sims[i].feeding.push(link); sims[k].fedBy.push(link);
       }
     });
+    nodes.forEach((n, i) => { const k = n.particles && n.shape.enabled ? sourceIndex(nodes, n.shape) : -1; sims[i].host = k < 0 ? null : sims[k]; });
     return sims.some((s, i) => s.feeding.length !== before[i].length || s.feeding.some((l, k) => l !== before[i][k]));
   }
   set place(p: Placement) { this.base = p; }
-  get place(): Placement {
+  get place(): Placement { return this.placeAt(this.time); }
+  placeAt(time: number): Placement {
     if (!this.path) return this.base;
-    const p = this.base.position, m = this.path(this.time);
+    const p = this.base.position, m = this.path(time);
     return { ...this.base, position: { x: p.x + m.x, y: p.y + m.y, z: p.z + m.z } };
   }
 
@@ -163,8 +167,23 @@ export class ParticleSim {
     return world ? w : apply(inverse, w);
   }
 
+  /** The node whose renderer it emits from. */
+  private host: ParticleSim | null = null;
+  /** That renderer now. It takes the place of the system's own transform in everything but the size of the particles. */
+  private outlet: Outlet | null = null;
+  /** What it emits from, unless that is just a formula. */
+  surface: Surface | undefined;
+  /** Where the system is in the world, or the renderer that it emits from. */
+  home!: Placement;
+  /** From simulation space to the world. */
+  get toWorld(): Space { this.locate(); return this.space; }
+
   private locate() {
-    this.space = spaceOf(this.cfg, this.place);
+    const s = this.cfg.shape;
+    this.outlet = !s.enabled || !(s.shapeType in FROM_RENDERER) ? null : this.host ? outletOf(this.cfg, this.host, this.time) : noOutlet(this.place);
+    this.surface = this.outlet ?? ownSurface(s);
+    this.home = this.outlet?.frame ?? this.place;
+    this.space = spaceOf(this.cfg, this.home, !this.outlet ? 'self' : this.outlet.stretched ? 'stretched' : 'renderer');
     const g = { x: 0, y: GRAVITY, z: 0 };
     this.down = this.cfg.main.simulationSpace === 'World' ? g : apply(this.space.inverse, g);
   }
@@ -187,7 +206,7 @@ export class ParticleSim {
     this.noiseAt = { x: own.next() * 256, y: own.next() * 256, z: own.next() * 256 };
     if (!this.cfg.particles) return;
     this.locate();
-    this.emitter = this.place.position;
+    this.emitter = this.home.position;
     const m = this.cfg.main;
     if (m.loop && m.prewarm && !this.fedBy.length) {
       // Runs for the longest lifetime and ends where a cycle does.
@@ -229,7 +248,7 @@ export class ParticleSim {
     if (!this.cfg.particles) return;
     this.locate();
     if (this.rest && this.cfg.main.simulationSpeed > 0) { this.advance(this.rest); this.rest = 0; }
-    const dt = FIXED_STEP * this.cfg.main.simulationSpeed, to = this.place.position, from = this.was ?? to;
+    const dt = FIXED_STEP * this.cfg.main.simulationSpeed, to = this.home.position, from = this.was ?? to;
     this.pace = dt > 0 ? { x: (to.x - from.x) / dt, y: (to.y - from.y) / dt, z: (to.z - from.z) / dt } : NONE;
     this.emitter = from;
     this.events.length = 0;
@@ -296,7 +315,7 @@ export class ParticleSim {
     if (this.cfg.trails.enabled) this.lengthen();
     else if (this.trails.size) this.trails.clear();
     // Only a prewarming system goes ahead of the ones it feeds.
-    if (this.warming) for (const l of this.feeding) { l.to.locate(); l.to.emitter = l.to.place.position; l.to.advance(dt); l.to.feed(l, dt); }
+    if (this.warming) for (const l of this.feeding) { l.to.locate(); l.to.emitter = l.to.home.position; l.to.advance(dt); l.to.feed(l, dt); }
     if (this.warming) this.events.length = 0;
   }
 
@@ -356,7 +375,7 @@ export class ParticleSim {
       for (let k = 0; k < m.ribbonCount; k++) {
         const heads = all.filter(i => born(i) % m.ribbonCount === k).map(i => this.head(i, lt)), pts = heads.flatMap(h => [h.x, h.y, h.z]);
         if (!heads.length) continue;
-        if (m.attachRibbonsToTransform) { const e = c.main.simulationSpace === 'World' ? this.place.position : NONE; pts.push(e.x, e.y, e.z); }
+        if (m.attachRibbonsToTransform) { const e = c.main.simulationSpace === 'World' ? this.home.position : NONE; pts.push(e.x, e.y, e.z); }
         addLine(out, c, world(pts), i => heads[Math.min(i, heads.length - 1)], scale);
       }
       return;
@@ -695,7 +714,7 @@ export class ParticleSim {
       // Measured: it faces where the source goes, with its own local rotation on top. What it takes for up lies between its forward and its up.
       const { matrix: m } = this.space, v = normalize(source.velocity), s = Math.abs(m[2] * v.x + m[5] * v.y + m[8] * v.z);
       const up = { x: m[2] + (m[1] - m[2]) * s, y: m[5] + (m[4] - m[5]) * s, z: m[8] + (m[7] - m[8]) * s };
-      const scale = matMul(turnScale(conj(this.place.rotation), { x: 1, y: 1, z: 1 }), m);
+      const scale = matMul(turnScale(conj(this.home.rotation), { x: 1, y: 1, z: 1 }), m);
       this.origin = { source, pace: source.velocity, cfg, matrix: turnScale(mul(lookRotation(source.velocity, up), quatEuler(c.transform.rotation)), { x: scale[0], y: scale[4], z: scale[8] }) };
       for (const j of this.places(births.length)) {
         const count = this.count;
@@ -764,9 +783,12 @@ export class ParticleSim {
 
   private spawn({ late, at }: Birth, t: number, turn: Turn) {
     const c = this.cfg, m = c.main, r = this.rng, d = this.data, from = this.origin;
-    const place = sampleShape(c.shape, r, { ...turn, vertex: this.vertex++ });
+    const place = sampleShape(c.shape, r, { ...turn, vertex: this.vertex++ }, this.surface);
     if (!place) return;
-    const { pos, dir, color: painted } = place;
+    const { pos, color: painted } = place;
+    let { dir } = place;
+    // Measured: the scale of a MeshRenderer turns the directions as well.
+    if (this.outlet?.stretched) { const k = this.space.shape; dir = normalize({ x: dir.x * k.x, y: dir.y * k.y, z: dir.z * k.z }); }
     let life = evalMinMax(m.startLifetime, t, r.next());
     const by = c.lifetimeByEmitterSpeed, pace = from ? from.pace : this.pace;
     if (by.enabled) life *= evalMinMax(by.curve, within(by.range, Math.hypot(pace.x, pace.y, pace.z)), r.next());
@@ -813,7 +835,7 @@ export class ParticleSim {
     // Turned towards where it goes, on top of its own rotation.
     let ax = 0, ay = 0;
     if (c.shape.enabled && c.shape.alignToDirection) {
-      const to = c.renderer.alignment === 'World' ? rotate(this.place.rotation, dir) : dir;
+      const to = c.renderer.alignment === 'World' ? rotate(this.home.rotation, dir) : dir;
       ax = -Math.asin(Math.max(-1, Math.min(1, to.y))); ay = Math.PI - Math.atan2(to.x, to.z);
     }
     const i = this.count++, o = i * FIELDS;
@@ -902,9 +924,16 @@ export class ParticleSim {
   /** Middle of the system's bounds in world space: Unity measures its distance from there. */
   center(): Vec3 {
     this.locate();
+    if (!this.cfg.particles) {
+      const s = this.cfg.source, { matrix, position: o } = this.place;
+      if (s.kind !== 'SpriteRenderer') return o;
+      const { center: c } = meshSize(spriteMesh(s.sprite, s.pixelsPerUnit, s.pivot)), p = apply(matrix, { x: s.flipX ? -c.x : c.x, y: s.flipY ? -c.y : c.y, z: 0 });
+      return { x: p.x + o.x, y: p.y + o.y, z: p.z + o.z };
+    }
     const { matrix, position: o, size } = this.space;
+    if (this.outlet?.lost) return o;
     if (predictable(this.cfg) && !this.fedBy.length && !this.feeding.length) {
-      const b = predictedBounds(this.cfg, this.down, this.space.shape, this.space.inverse);
+      const b = predictedBounds(this.cfg, this.down, this.space.shape, this.space.inverse, this.surface);
       const p = apply(matrix, { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 });
       return { x: p.x + o.x, y: p.y + o.y, z: p.z + o.z };
     }

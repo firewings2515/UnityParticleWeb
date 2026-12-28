@@ -24,7 +24,7 @@ export async function renderCase(c: BenchCase): Promise<Shot[]> {
   keepTextures(new Set(refs));
   await texturesReady(refs, c.systems.flatMap(s => [s.renderer.material, s.renderer.trailMaterial].flatMap(dataMaps)));
   setLighting(LIGHT);
-  await readPixels(c.systems.flatMap(s => shapeMap(s.shape)));
+  await readPixels(c.systems.flatMap(shapeMap));
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 500), { position: p, target: t } = c.camera;
   scene.background = new THREE.Color(c.background);
   camera.position.set(p.x, p.y, -p.z);
@@ -38,8 +38,10 @@ export async function renderCase(c: BenchCase): Promise<Shot[]> {
   let step = 0;
   for (const target of c.steps) {
     for (; step < target; step++) {
-      const s = (step + 1) / 60, along = (k: 'x' | 'y' | 'z') => c.move.velocity[k] * s + c.move.acceleration[k] * s * s;
-      running.forEach((r, i) => { r.sim.place = { ...places[i], position: { x: places[i].position.x + along('x'), y: places[i].position.y + along('y'), z: places[i].position.z + along('z') } }; r.sim.step(); });
+      const s = (step + 1) / 60, way = (m: BenchCase['move']): Vec3 => { const f = (k: 'x' | 'y' | 'z') => m.velocity[k] * s + m.acceleration[k] * s * s; return { x: f('x'), y: f('y'), z: f('z') }; }, all = way(c.move), own = c.sourceMove ? way(c.sourceMove) : { x: 0, y: 0, z: 0 };
+      const by = running.map(r => (r.cfg.particles ? all : { x: all.x + own.x, y: all.y + own.y, z: all.z + own.z }));
+      running.forEach((r, i) => { r.sim.place = { ...places[i], position: { x: places[i].position.x + by[i].x, y: places[i].position.y + by[i].y, z: places[i].position.z + by[i].z } }; });
+      for (const r of running) r.sim.step();
     }
     updateViews(running, p, forward, up, 0, SORTING_LAYERS);
     pass.render(renderer, scene, camera, hdr);

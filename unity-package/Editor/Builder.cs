@@ -138,7 +138,7 @@ namespace ParticleWeb
             go.transform.localScale = s.transform.scale;
         }
 
-        public static ParticleSystem System(Sys s, Material material, Material trailMaterial, List<string> warnings, Func<string, Texture2D> tex, Func<string, Mesh> meshes)
+        public static ParticleSystem System(Sys s, Material material, Material trailMaterial, List<string> warnings, Func<string, Texture2D> tex, Func<string, Mesh> meshes, Func<Sprite, Sprite> sprites)
         {
             var go = new GameObject(s.name);
             Place(go, s);
@@ -173,9 +173,12 @@ namespace ParticleWeb
             h.position = sh.position; h.rotation = sh.rotation; h.scale = sh.scale;
             h.randomDirectionAmount = sh.randomDirectionAmount; h.sphericalDirectionAmount = sh.sphericalDirectionAmount; h.randomPositionAmount = sh.randomPositionAmount;
 
-            if (sh.shapeType == "Mesh")
+            if (sh.shapeType == "Mesh") h.mesh = GetMesh(sh.mesh, meshes);
+            if (sh.shapeType == "Sprite" && !string.IsNullOrEmpty(sh.sprite)) h.sprite = sprites(Sources.NewSprite(tex(sh.sprite), sh.spritePixelsPerUnit, sh.spritePivot));
+            // The renderers are connected by the importer.
+            if (sh.shapeType == "Mesh" || sh.shapeType == "MeshRenderer" || sh.shapeType == "SkinnedMeshRenderer" || sh.shapeType.StartsWith("Sprite"))
             {
-                h.mesh = GetMesh(sh.mesh, meshes); h.meshShapeType = Parse<ParticleSystemMeshShapeType>(sh.meshShapeType); h.normalOffset = sh.normalOffset; h.useMeshColors = false;
+                h.meshShapeType = Parse<ParticleSystemMeshShapeType>(sh.meshShapeType); h.normalOffset = sh.normalOffset; h.useMeshColors = sh.useMeshColors; h.useMeshMaterialIndex = sh.useMeshMaterialIndex; h.meshMaterialIndex = sh.meshMaterialIndex;
                 if (sh.meshShapeType == "Vertex") h.meshSpawnMode = Parse<ParticleSystemShapeMultiModeValue>(sh.meshSpawnMode);
             }
             if (sh.enabled && !string.IsNullOrEmpty(sh.texture))
@@ -264,14 +267,22 @@ namespace ParticleWeb
 
         public static Mesh NewMesh(MeshData d)
         {
-            var m = new Mesh { name = d.name, vertices = Vectors(d.positions), normals = Vectors(d.normals), uv = Enumerable.Range(0, d.uvs.Length / 2).Select(i => new Vector2(d.uvs[i * 2], d.uvs[i * 2 + 1])).ToArray(), triangles = d.triangles };
+            var m = new Mesh { name = d.name, vertices = Vectors(d.positions), normals = Vectors(d.normals), uv = Enumerable.Range(0, d.uvs.Length / 2).Select(i => new Vector2(d.uvs[i * 2], d.uvs[i * 2 + 1])).ToArray() };
+            if (d.positions.Length / 3 > 65535) m.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            if (d.groups != null && d.groups.Length > 1)
+            {
+                m.subMeshCount = d.groups.Length;
+                for (int i = 0; i < d.groups.Length; i++) { int from = d.groups[i] * 3, to = i + 1 < d.groups.Length ? d.groups[i + 1] * 3 : d.triangles.Length; m.SetTriangles(d.triangles.Skip(from).Take(to - from).ToArray(), i); }
+            }
+            else m.triangles = d.triangles;
+            if (d.colors != null && d.colors.Length == d.positions.Length / 3 * 4) m.colors = Enumerable.Range(0, d.colors.Length / 4).Select(i => new Color(d.colors[i * 4], d.colors[i * 4 + 1], d.colors[i * 4 + 2], d.colors[i * 4 + 3])).ToArray();
             m.RecalculateBounds();
             if (d.tangents?.Length == d.positions.Length / 3 * 4) m.tangents = Enumerable.Range(0, d.tangents.Length / 4).Select(i => new Vector4(d.tangents[i * 4], d.tangents[i * 4 + 1], d.tangents[i * 4 + 2], d.tangents[i * 4 + 3])).ToArray();
             return m;
         }
         static Vector3[] Vectors(float[] v) { return Enumerable.Range(0, v.Length / 3).Select(i => new Vector3(v[i * 3], v[i * 3 + 1], v[i * 3 + 2])).ToArray(); }
 
-        static Mesh GetMesh(string reference, Func<string, Mesh> meshes)
+        internal static Mesh GetMesh(string reference, Func<string, Mesh> meshes)
         {
             if (reference != null && !reference.StartsWith("builtin:")) return meshes(reference);
             string name = (reference ?? "").Replace("builtin:", "");

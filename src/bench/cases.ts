@@ -1,6 +1,7 @@
 // The same effects, camera and moments for Unity and for this project. scripts/export-bench.mjs hands them to Unity.
 import { between, constant, curve, defaultBurst, defaultSystem, emptyNode, gradient, key, linearKeys, over, rgba, smoothKeys, solid, growing, spinning } from '../core/defaults';
 import { motionCases } from './motion';
+import { sourceCases } from './sources';
 import { BUILTIN_MESHES } from '../core/meshes';
 import { PRESETS } from '../core/presets';
 import { ALIGNMENTS, BLEND_MODES, COLOR_MODES, MESH_SHAPE_TYPES, SCALING_MODES, SORT_MODES, SPREAD_MODES, type ParticleSystemConfig, type Vec3 } from '../core/types';
@@ -16,6 +17,8 @@ export interface BenchCase {
   random: boolean;
   /** Share of the pixels that may differ, for what is known to be only close. */
   slack?: number;
+  /** Moves the nodes without a particle system, which have to be at the top. */
+  sourceMove?: { velocity: Vec3; acceleration: Vec3 };
   /** Placed in a running game, playing by itself, rather than step by step in the editor. Its random seeds are not set. */
   play: boolean;
   /** PixelFX id: Unity plays the package's own prefab instead of `systems`. */
@@ -382,6 +385,7 @@ export function buildCases(): BenchCase[] {
   })], [1, 60, 120], { random: true, camera: oblique });
 
   motionCases(add, one, many, TILES, oblique);
+  sourceCases(add, one, many, LETTER, OBJ, oblique);
 
   {
     const M = '材質進階', UNLIT = 'Universal Render Pipeline/Particles/' as const, wall = (edit: (s: ParticleSystemConfig) => void = () => {}) => one(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube' }); axes3(s, 20, 35, 10); s.main.startSize = constant(1.6); Object.assign(s.renderer.material, { surfaceType: 'Opaque', baseMap: LETTER }); edit(s); });

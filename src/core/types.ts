@@ -4,7 +4,9 @@
 
 export const CURVE_MODES = ['Constant', 'Curve', 'TwoConstants', 'TwoCurves'] as const;
 export const GRADIENT_MODES = ['Color', 'Gradient', 'TwoColors', 'TwoGradients', 'RandomColor'] as const;
-export const SHAPE_TYPES = ['Sphere', 'Hemisphere', 'Cone', 'Box', 'Circle', 'Donut', 'SingleSidedEdge', 'Rectangle', 'Mesh'] as const;
+export const SHAPE_TYPES = ['Sphere', 'Hemisphere', 'Cone', 'Box', 'Circle', 'Donut', 'SingleSidedEdge', 'Rectangle', 'Mesh', 'MeshRenderer', 'SkinnedMeshRenderer', 'Sprite', 'SpriteRenderer'] as const;
+/** What a node without a particle system can show, for others to emit from. */
+export const SOURCE_KINDS = ['None', 'MeshRenderer', 'SkinnedMeshRenderer', 'SpriteRenderer'] as const;
 export const MESH_SHAPE_TYPES = ['Vertex', 'Edge', 'Triangle'] as const;
 export const CLIP_CHANNELS = ['Red', 'Green', 'Blue', 'Alpha'] as const;
 export const TRIGGER_SHAPES = ['Sphere', 'Box', 'Capsule'] as const;
@@ -137,6 +139,8 @@ export interface ParticleSystemConfig {
   active: boolean;
   /** Relative to the parent. */
   transform: { position: Vec3; rotation: Vec3; scale: Vec3 };
+  /** What a node without a particle system shows. */
+  source: SourceConfig;
   main: {
     duration: number;
     loop: boolean;
@@ -191,6 +195,19 @@ export interface ParticleSystemConfig {
     coneEmitFrom: 'Base' | 'Volume';
     boxEmitFrom: 'Volume' | 'Shell' | 'Edge';
     mesh: string;
+    /** Name of the node whose renderer it emits from: the first one that has the right kind. */
+    source: string;
+    /** Which skinned mesh of the model; any other name stands for the first. */
+    sourceMesh: string;
+    sprite: string;
+    spritePixelsPerUnit: number;
+    /** Share of the picture's width and height, from the bottom left. */
+    spritePivot: { x: number; y: number };
+    /** Only from one submesh. */
+    useMeshMaterialIndex: boolean;
+    meshMaterialIndex: number;
+    /** Colours of the vertices, or else of the renderer's material. */
+    useMeshColors: boolean;
     meshShapeType: (typeof MESH_SHAPE_TYPES)[number];
     /** Vertices at random or one after the other. */
     meshSpawnMode: 'Random' | 'Loop' | 'PingPong';
@@ -293,6 +310,17 @@ export interface ParticleSystemConfig {
   };
 }
 
+export interface SourceConfig {
+  kind: (typeof SOURCE_KINDS)[number];
+  /** Particles are born on it even if it cannot be seen. */
+  visible: boolean;
+  /** Of a MeshRenderer. */
+  mesh: string; color: Color; baseMap: string;
+  /** Of a SpriteRenderer. */
+  sprite: string; pixelsPerUnit: number; pivot: { x: number; y: number }; flipX: boolean; flipY: boolean; sortingLayer: string; sortingOrder: number;
+  /** Of a SkinnedMeshRenderer: a reference to a whole model, with the clip that plays; '' for the first. */
+  model: string; clip: string; clipSpeed: number; clipOffset: number; clipLoop: boolean;
+}
 /** `target` is the name of a system below this one: the first with that name. It only emits what particles of this one make it emit. */
 export interface SubEmitter {
   target: string; type: (typeof SUB_EMITTER_TYPES)[number]; probability: number;
@@ -308,7 +336,7 @@ export interface ForceField {
 }
 export interface Plane { position: Vec3; rotation: Vec3 }
 
-export const FILE_VERSION = 4;
+export const FILE_VERSION = 5;
 export interface EffectFile {
   format: 'unity-particle-web';
   version: number;

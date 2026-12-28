@@ -1,8 +1,9 @@
 import {
-  ALIGNMENTS, BLEND_MODES, CLIP_CHANNELS, COLOR_MODES, CURVE_MODES, FIELD_SHAPES, FILE_VERSION, GRADIENT_MODES, MESH_SHAPE_TYPES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, SHAPE_TYPES, SORT_MODES, SPREAD_MODES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRIGGER_SHAPES, TRAIL_TEXTURE_MODES,
+  ALIGNMENTS, BLEND_MODES, CLIP_CHANNELS, COLOR_MODES, CURVE_MODES, FIELD_SHAPES, FILE_VERSION, GRADIENT_MODES, MESH_SHAPE_TYPES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRIGGER_SHAPES, TRAIL_TEXTURE_MODES,
 } from './types';
 import { BUILTIN_MESHES, OBJ_REF } from './meshes';
-import type { Burst, Color, EffectFile, ForceField, TriggerCollider, Gradient, Keyframe, MaterialConfig, MinMaxCurve, MinMaxGradient, ParticleSystemConfig, Plane, Range, SubEmitter } from './types';
+import { MODEL_REF } from './model';
+import type { Burst, Color, EffectFile, ForceField, TriggerCollider, Gradient, Keyframe, MaterialConfig, MinMaxCurve, MinMaxGradient, ParticleSystemConfig, Plane, Range, SourceConfig, SubEmitter } from './types';
 
 export const key = (time: number, value: number, inTangent: number | null = 0, outTangent: number | null = inTangent): Keyframe =>
   ({ time, value, inTangent, outTangent, weightedMode: 0, inWeight: 1 / 3, outWeight: 1 / 3 });
@@ -60,6 +61,11 @@ const defaultMaterial = (baseMap: string): MaterialConfig => ({
   softParticles: false, softNear: 0, softFar: 1, cameraFading: false, cameraNear: 1, cameraFar: 2, distortion: false, distortionStrength: 1, distortionBlend: 0.5, hueShift: 0, intensity: 1, queueOffset: 0,
 });
 
+const defaultSource = (): SourceConfig => ({
+  kind: 'None', visible: true, mesh: 'builtin:Sphere', color: rgba(0.6, 0.65, 0.75), baseMap: '', sprite: 'builtin:Default-Particle', pixelsPerUnit: 100, pivot: { x: 0.5, y: 0.5 }, flipX: false, flipY: false, sortingLayer: 'Default', sortingOrder: 0,
+  model: '', clip: '', clipSpeed: 1, clipOffset: 0, clipLoop: true,
+});
+
 /** Matches what GameObject > Effects > Particle System creates. */
 export function defaultSystem(name = 'Particle System'): ParticleSystemConfig {
   return {
@@ -68,6 +74,7 @@ export function defaultSystem(name = 'Particle System'): ParticleSystemConfig {
     particles: true,
     active: true,
     transform: { position: { x: 0, y: 0, z: 0 }, rotation: { x: -90, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } },
+    source: defaultSource(),
     main: {
       duration: 5, loop: true, prewarm: false,
       startDelay: constant(0), startLifetime: constant(5), startSpeed: constant(5), startSize: constant(1), startSize3D: false, startSizeY: constant(1), startSizeZ: constant(1),
@@ -79,7 +86,7 @@ export function defaultSystem(name = 'Particle System'): ParticleSystemConfig {
     shape: {
       enabled: true, shapeType: 'Cone', angle: 25, radius: 1, radiusThickness: 1, arc: 360, arcMode: 'Random', arcSpread: 0, arcSpeed: constant(1), length: 5,
       donutRadius: 0.2, radiusMode: 'Random', radiusSpread: 0, radiusSpeed: constant(1), alignToDirection: false,
-      coneEmitFrom: 'Base', boxEmitFrom: 'Volume', mesh: 'builtin:Cube', meshShapeType: 'Vertex', meshSpawnMode: 'Random', normalOffset: 0,
+      coneEmitFrom: 'Base', boxEmitFrom: 'Volume', mesh: 'builtin:Cube', source: '', sourceMesh: '', sprite: '', spritePixelsPerUnit: 100, spritePivot: { x: 0.5, y: 0.5 }, useMeshMaterialIndex: false, meshMaterialIndex: 0, useMeshColors: true, meshShapeType: 'Vertex', meshSpawnMode: 'Random', normalOffset: 0,
       texture: '', textureClipChannel: 'Alpha', textureClipThreshold: 0, textureColorAffectsParticles: true, textureAlphaAffectsParticles: true, textureBilinearFiltering: false,
       position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 },
       randomDirectionAmount: 0, sphericalDirectionAmount: 0, randomPositionAmount: 0,
@@ -150,12 +157,12 @@ const ENUMS: Record<string, readonly string[]> = {
   animation: ['WholeSheet', 'SingleRow'], rowMode: ['Custom', 'Random'], timeMode: ['Lifetime', 'Speed', 'FPS'], space: ['Local', 'World'], quality: NOISE_QUALITIES, ringBufferMode: RING_BUFFER_MODES, stopAction: STOP_ACTIONS, textureMode: TRAIL_TEXTURE_MODES,
   surfaceType: ['Opaque', 'Transparent'], renderFace: ['Front', 'Back', 'Both'],
   meshShapeType: MESH_SHAPE_TYPES, meshSpawnMode: ['Random', 'Loop', 'PingPong'], textureClipChannel: CLIP_CHANNELS, shape: FIELD_SHAPES, inside: KILL, outside: KILL, enter: KILL, exit: KILL,
-  arcMode: SPREAD_MODES, radiusMode: SPREAD_MODES, alignment: ALIGNMENTS, shader: SHADERS, scalingMode: SCALING_MODES,
+  arcMode: SPREAD_MODES, radiusMode: SPREAD_MODES, alignment: ALIGNMENTS, shader: SHADERS, scalingMode: SCALING_MODES, kind: SOURCE_KINDS,
 };
 /** Hard limits that keep a bad value from hanging or crashing the page. */
 export const LIMITS: Record<string, [number, number]> = {
   duration: [0.05, 1000], maxParticles: [1, 50000], simulationSpeed: [0, 100], numTilesX: [1, 64], numTilesY: [1, 64],
-  rowIndex: [0, 63], cycleCount: [0, 10000], repeatInterval: [0.01, 1000], probability: [0, 1], flipRotation: [0, 1],
+  pixelsPerUnit: [0.01, 1e5], spritePixelsPerUnit: [0.01, 1e5], meshMaterialIndex: [0, 63], clipSpeed: [-100, 100], clipOffset: [-1e4, 1e4], rowIndex: [0, 63], cycleCount: [0, 10000], repeatInterval: [0.01, 1000], probability: [0, 1], flipRotation: [0, 1],
   angle: [0, 90], radius: [0, 10000], radiusThickness: [0, 1], arc: [0, 360], arcSpread: [0, 1], radiusSpread: [0, 1], donutRadius: [0, 10000], length: [0, 10000], threshold: [0, 1],
   randomDirectionAmount: [0, 1], sphericalDirectionAmount: [0, 1], randomPositionAmount: [0, 10000],
   textureClipThreshold: [0, 1], normalOffset: [-1e4, 1e4], startRange: [0, 1e6], endRange: [0, 1e6], gravityFocus: [0, 1], multiplier: [-1e4, 1e4],
@@ -164,7 +171,7 @@ export const LIMITS: Record<string, [number, number]> = {
   normalScale: [-100, 100], metallic: [0, 1], smoothness: [0, 1], softNear: [0, 1e6], softFar: [0, 1e6], cameraNear: [0, 1e6], cameraFar: [0, 1e6], distortionStrength: [0, 100], distortionBlend: [0, 1], normalDirection: [0, 1],
   emissionIntensity: [-10, 10], hueShift: [-180, 180], intensity: [0, 8], queueOffset: [-50, 50], depth: [0, 31], sortingOrder: [-32768, 32767], fps: [0, 1000], minParticleSize: [0, 10], maxParticleSize: [0, 10], randomSeed: [0, 0xffffffff],
 };
-const WHOLE = new Set(['ribbonCount', 'octaveCount', 'queueOffset', 'sortingOrder', 'depth']);
+const WHOLE = new Set(['ribbonCount', 'octaveCount', 'queueOffset', 'sortingOrder', 'depth', 'meshMaterialIndex']);
 export const clampField = (name: string, v: number) => {
   const l = LIMITS[name];
   if (WHOLE.has(name)) v = Math.round(v);
@@ -205,7 +212,8 @@ function merge(def: unknown, src: unknown, name = ''): unknown {
   if (name === 'fields') return Array.isArray(src) ? src.slice(0, 8).map((p) => merge(defaultField(), p)) : def;
   if (name === 'items') return Array.isArray(src) ? src.slice(0, 16).map((p) => { const e = merge(defaultSubEmitter(), p) as SubEmitter; if (!SUB_EMITTER_TYPES.includes(e.type)) e.type = 'Birth'; return e; }) : def;
   if (name === 'mesh') return typeof src === 'string' && (OBJ_REF.test(src) || BUILTIN_MESHES.some((n) => src === `builtin:${n}`)) ? src : def;
-  if (name === 'baseMap' || name === 'emissionMap' || name === 'texture' || name === 'normalMap' || name === 'specularMap') {
+  if (name === 'model') return typeof src === 'string' && MODEL_REF.test(src) ? src : def;
+  if (name === 'baseMap' || name === 'sprite' || name === 'emissionMap' || name === 'texture' || name === 'normalMap' || name === 'specularMap') {
     return typeof src === 'string' && /^(|builtin:[\w -]+|pixelfx:[\w-]+\/[\w-]+|data:image\/(png|jpeg|webp);base64,[\w+/=]+)$/.test(src) ? src : def;
   }
   if (isObj(def)) {
@@ -242,12 +250,13 @@ export const makeEffect = (name: string, systems: ParticleSystemConfig[]): Effec
   ({ format: 'unity-particle-web', version: FILE_VERSION, name, sortingLayers: ['Default'], systems });
 
 /** Every texture a system uses, '' for none. */
-export const materialMaps = ({ shape, trails, renderer: r }: ParticleSystemConfig): string[] =>
-  [...shapeMap(shape), ...(trails.enabled ? [r.material, r.trailMaterial] : [r.material]).flatMap((m) => (m.shader === 'PixelFX/Sprite' ? [m.baseMap] : [m.baseMap, m.emissionMap, ...dataMaps(m)]))];
+export const materialMaps = ({ particles, source: o, shape, trails, renderer: r }: ParticleSystemConfig): string[] => !particles ? [...(o.kind === 'MeshRenderer' ? [o.baseMap] : []), ...spriteOf(o)] :
+  [...(shape.enabled ? [shape.texture, shape.shapeType === 'Sprite' ? shape.sprite : ''].filter(Boolean) : []), ...(trails.enabled ? [r.material, r.trailMaterial] : [r.material]).flatMap((m) => (m.shader === 'PixelFX/Sprite' ? [m.baseMap] : [m.baseMap, m.emissionMap, ...dataMaps(m)]))];
 /** Those that hold numbers instead of colours. */
 export const dataMaps = (m: MaterialConfig): string[] => [...(isLit(m) || m.distortion ? [m.normalMap] : []), ...(isLit(m) ? [m.specularMap] : [])].filter(Boolean);
 export const isLit = (m: MaterialConfig) => m.shader.endsWith('Lit');
-/** The texture that particles are born on, if any. */
-export const shapeMap = (s: ParticleSystemConfig['shape']): string[] => (s.enabled && s.texture ? [s.texture] : []);
+const spriteOf = (o: SourceConfig) => (o.kind === 'SpriteRenderer' && o.sprite ? [o.sprite] : []);
+/** The pictures that the simulation itself has to read: of the place where particles are born. */
+export const shapeMap = ({ particles, source, shape: s }: ParticleSystemConfig): string[] => (!particles ? spriteOf(source) : s.enabled ? [s.texture, s.shapeType === 'Sprite' ? s.sprite : ''].filter(Boolean) : []);
 /** Every mesh a system draws or emits from. */
-export const meshes = ({ shape: s, renderer: r }: ParticleSystemConfig): string[] => [...(r.renderMode === 'Mesh' ? [r.mesh] : []), ...(s.enabled && s.shapeType === 'Mesh' ? [s.mesh] : [])];
+export const meshes = ({ particles, source: o, shape: s, renderer: r }: ParticleSystemConfig): string[] => !particles ? (o.kind === 'MeshRenderer' ? [o.mesh] : []) : [...(r.renderMode === 'Mesh' ? [r.mesh] : []), ...(s.enabled && s.shapeType === 'Mesh' ? [s.mesh] : [])];

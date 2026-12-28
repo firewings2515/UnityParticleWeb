@@ -1,7 +1,9 @@
-import { defaultBurst, defaultCollider, defaultField, defaultPlane, defaultSubEmitter, defaultSystem } from '../core/defaults';
-import { ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SPREAD_MODES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
+import { defaultBurst, emptyNode, defaultCollider, defaultField, defaultPlane, defaultSubEmitter, defaultSystem } from '../core/defaults';
+import { ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
 import type { EffectFile, MaterialConfig, MinMaxCurve, ParticleSystemConfig, Range } from '../core/types';
 import { BUILTIN_MESHES, meshName, parseObj } from '../core/meshes';
+import { BUILTIN_MODELS, getModel, NO_CLIP, pickClip, pickSkinned, skinned } from '../core/model';
+import { FROM_RENDERER, onSurface, sourceIndex } from '../core/surface';
 import { subTarget, subtreeEnd } from '../core/hierarchy';
 import { BUILTIN_TEXTURES, thumbnail } from '../render/textures';
 import { curveEditor } from './curveEditor';
@@ -79,18 +81,20 @@ export class Inspector {
       const now = name.value.trim() || (s.particles ? 'Particle System' : 'GameObject'), nodes = this.effect().systems, at = nodes.indexOf(s);
       // Sub-emitters go by name.
       const named = nodes.flatMap((n, i) => n.subEmitters.items.filter((e) => subTarget(nodes, i, e.target) === at));
+      const born = nodes.filter((n) => n.particles && sourceIndex(nodes, n.shape) === at);
       s.name = name.value = now;
+      for (const n of born) n.shape.source = now;
       for (const e of named) e.target = now;
       this.changed();
     };
     const m = s.main, sh = s.shape, t = s.textureSheetAnimation, r = s.renderer;
-    const type = sh.shapeType, stretch = r.renderMode === 'Stretch';
+    const type = sh.shapeType, surface = onSurface(sh), stretch = r.renderMode === 'Stretch';
 
     const top = [
       h('div', { className: 'object-head' }, name),
       this.section('transform', 'Transform', () => [vec3(x, 'Position', s.transform.position), vec3(x, 'Rotation', s.transform.rotation), vec3(x, 'Scale', s.transform.scale)]),
     ];
-    if (!s.particles) { this.body.replaceChildren(...top, h('p', { className: 'hint' }, '空物件：移動、旋轉、縮放或關閉它，會影響所有子物件')); return; }
+    if (!s.particles) { this.body.replaceChildren(...top, this.section('source', 'Renderer', () => this.source(s)), h('p', { className: 'hint' }, s.source.kind === 'None' ? '空物件：移動、旋轉、縮放或關閉它，會影響所有子物件' : '粒子系統的 Shape 可以選這個物件，讓粒子從它的表面發射')); return; }
     this.body.replaceChildren(...top,
       h('h2', {}, 'Particle System'),
       this.section('main', 'Main', () => [
@@ -124,16 +128,21 @@ export class Inspector {
       ]),
       this.section('emission', 'Emission', () => [minMax(x, 'Rate over Time', s.emission.rateOverTime, { min: 0 }), minMax(x, 'Rate over Distance', s.emission.rateOverDistance, { min: 0 }, '發射器每移動一單位發射幾顆；預覽時可用畫面下方的「移動」'), this.bursts(s)], s.emission),
       this.section('shape', 'Shape', () => [
-        select(x, 'Shape', sh, 'shapeType', SHAPE_TYPES, {}, true),
+        select(x, 'Shape', sh, 'shapeType', SHAPE_TYPES, { SingleSidedEdge: 'Edge', MeshRenderer: 'Mesh Renderer', SkinnedMeshRenderer: 'Skinned Mesh Renderer', SpriteRenderer: 'Sprite Renderer' }, true),
+        type in FROM_RENDERER ? this.emitFrom(s) : null, type === 'SkinnedMeshRenderer' ? this.part(s) : null,
+        type === 'Sprite' ? this.texture('Sprite', sh, 'sprite', 'None') : null, type === 'Sprite' ? num(x, 'Pixels Per Unit', sh, 'spritePixelsPerUnit', { min: 0.01, step: 1 }, '多少像素等於一單位') : null,
+        ...(type === 'Sprite' ? this.pivot(sh.spritePivot) : []),
         type === 'Cone' ? num(x, 'Angle', sh, 'angle', { min: 0, max: 90, step: 0.25 }) : null,
         type === 'Mesh' ? this.mesh('Mesh', sh) : null,
-        type === 'Mesh' ? select(x, 'Type', sh, 'meshShapeType', MESH_SHAPE_TYPES, {}, true, '從頂點、邊或三角形發射') : null,
-        type === 'Mesh' && sh.meshShapeType === 'Vertex' ? select(x, 'Mode', sh, 'meshSpawnMode', ['Random', 'Loop', 'PingPong'], { PingPong: 'Ping-Pong' }, false, '隨機挑頂點，或照順序輪流') : null,
-        type === 'Mesh' ? num(x, 'Normal Offset', sh, 'normalOffset', { step: 0.01 }, '沿著法線離開表面的距離') : null,
-        type !== 'Box' && type !== 'Rectangle' && type !== 'Mesh' ? num(x, 'Radius', sh, 'radius', { min: 0 }) : null,
+        surface ? select(x, 'Type', sh, 'meshShapeType', MESH_SHAPE_TYPES, {}, true, '從頂點、邊或三角形發射') : null,
+        surface && sh.meshShapeType === 'Vertex' ? select(x, 'Mode', sh, 'meshSpawnMode', ['Random', 'Loop', 'PingPong'], { PingPong: 'Ping-Pong' }, false, '隨機挑頂點，或照順序輪流') : null,
+        surface ? num(x, 'Normal Offset', sh, 'normalOffset', { step: 0.01 }, '沿著法線離開表面的距離') : null,
+        ...(surface && !type.startsWith('Sprite') ? [check(x, 'Single Material', sh, 'useMeshMaterialIndex', '只從一個材質區塊（submesh）發射；Mode 是 Loop 時沒有作用', true), sh.useMeshMaterialIndex ? num(x, 'Material Index', sh, 'meshMaterialIndex', { int: true, min: 0, max: 63 }) : null,
+          check(x, 'Use Mesh Colors', sh, 'useMeshColors', '乘上模型的頂點顏色；沒有頂點顏色時乘上它材質的顏色')] : []),
+        type !== 'Box' && type !== 'Rectangle' && !surface ? num(x, 'Radius', sh, 'radius', { min: 0 }) : null,
         type === 'Donut' ? num(x, 'Donut Radius', sh, 'donutRadius', { min: 0 }, '管子的半徑') : null,
         type === 'SingleSidedEdge' ? this.spread(sh, 'radius') : null,
-        type !== 'Box' && type !== 'Rectangle' && type !== 'SingleSidedEdge' && type !== 'Mesh' ? slider(x, 'Radius Thickness', sh, 'radiusThickness', 0, 1, '0 = 只從表面發射，1 = 整個體積') : null,
+        type !== 'Box' && type !== 'Rectangle' && type !== 'SingleSidedEdge' && !surface ? slider(x, 'Radius Thickness', sh, 'radiusThickness', 0, 1, '0 = 只從表面發射，1 = 整個體積') : null,
         type === 'Cone' || type === 'Circle' || type === 'Donut' ? slider(x, 'Arc', sh, 'arc', 0, 360) : null,
         type === 'Cone' || type === 'Circle' || type === 'Donut' ? this.spread(sh, 'arc') : null,
         type === 'Cone' ? select(x, 'Emit from', sh, 'coneEmitFrom', ['Base', 'Volume'], {}, true) : null,
@@ -339,7 +348,73 @@ export class Inspector {
       mode === 'Loop' || mode === 'PingPong' ? minMax(x, 'Speed', sh[`${k}Speed`], { signed: true }, '每秒幾圈') : null);
   }
 
-  private sortingLayer(r: ParticleSystemConfig['renderer']): HTMLElement {
+  private pivot(p: { x: number; y: number }): HTMLElement[] {
+    return [num(this.ctx, 'Pivot X', p, 'x', { step: 0.01 }, '0 是圖片左邊，1 是右邊'), num(this.ctx, 'Pivot Y', p, 'y', { step: 0.01 }, '0 是圖片下邊，1 是上邊')];
+  }
+
+  /** What a node without a particle system shows. */
+  private source(s: ParticleSystemConfig): (HTMLElement | null)[] {
+    const x = this.ctx, o = s.source, names = { MeshRenderer: 'Mesh Renderer', SkinnedMeshRenderer: 'Skinned Mesh Renderer', SpriteRenderer: 'Sprite Renderer' };
+    const kind = h('select', { ariaLabel: 'Type' }, ...SOURCE_KINDS.map((k) => h('option', { value: k }, names[k as keyof typeof names] ?? k)));
+    kind.value = o.kind;
+    kind.onchange = () => {
+      o.kind = kind.value as typeof o.kind;
+      if (o.kind === 'SkinnedMeshRenderer' && !o.model) o.model = `builtin:${BUILTIN_MODELS[0]}`;
+      this.changed(); this.render();
+    };
+    const rows = [row('Type', kind)];
+    if (o.kind === 'None') return rows;
+    rows.push(check(x, 'Visible', o, 'visible', '隱藏後粒子還是會從它的表面發射'));
+    if (o.kind === 'MeshRenderer') return [...rows, this.mesh('Mesh', o), this.texture('Base Map', o, 'baseMap'), colorField(x, 'Color', o.color, false)];
+    if (o.kind === 'SpriteRenderer') return [...rows, this.texture('Sprite', o, 'sprite', 'None'), num(x, 'Pixels Per Unit', o, 'pixelsPerUnit', { min: 0.01, step: 1 }, '多少像素等於一單位'), ...this.pivot(o.pivot), colorField(x, 'Color', o.color, true),
+      check(x, 'Flip X', o, 'flipX', '只影響畫面，不影響粒子發射的位置'), check(x, 'Flip Y', o, 'flipY', '只影響畫面，不影響粒子發射的位置'), this.sortingLayer(o), num(x, 'Order in Layer', o, 'sortingOrder', { int: true })];
+    const model = getModel(o.model), clips = model?.clips ?? [], pick = h('select', { ariaLabel: 'Clip' }, ...clips.map((c) => h('option', { value: c.name }, `${c.name}（${c.length.toFixed(2)} 秒）`)), h('option', { value: NO_CLIP }, '不播放'));
+    pick.value = pickClip(model, o.clip)?.name ?? NO_CLIP;
+    pick.onchange = () => { o.clip = pick.value; this.changed(); };
+    return [...rows, this.model(o), row('Clip', pick, '這個物件播放的動畫'), num(x, 'Speed', o, 'clipSpeed', { step: 0.01 }, '動畫播放的倍速'), num(x, 'Start Time', o, 'clipOffset', { step: 0.01 }, '從動畫的第幾秒開始'), check(x, 'Loop', o, 'clipLoop')];
+  }
+
+  private model(o: ParticleSystemConfig['source']): HTMLElement {
+    const own = o.model && !o.model.startsWith('builtin:'), pick = h('select', { ariaLabel: 'Model' }, ...BUILTIN_MODELS.map((n) => h('option', { value: `builtin:${n}` }, n)), own ? h('option', { value: o.model }, getModel(o.model)?.name ?? '找不到模型') : null);
+    pick.value = o.model;
+    pick.onchange = () => { o.model = pick.value; o.clip = ''; this.changed(); this.render(); };
+    return row('Model', pick);
+  }
+
+  /** Which node's renderer a shape emits from. */
+  private emitFrom(s: ParticleSystemConfig): HTMLElement {
+    const { systems } = this.effect(), sh = s.shape, kind = FROM_RENDERER[sh.shapeType], found = [...new Set(systems.filter((n) => !n.particles && n.source.kind === kind).map((n) => n.name))];
+    const pick = h('select', { ariaLabel: 'Source' }, found.includes(sh.source) ? '' : h('option', { value: sh.source }, sh.source ? `找不到 ${sh.source}` : 'None'), ...found.map((n) => h('option', { value: n }, n)), h('option', { value: '\n' }, '新增物件…'));
+    pick.value = sh.source;
+    pick.onchange = () => {
+      if (pick.value !== '\n') sh.source = pick.value;
+      else if (systems.length >= 32) this.notify('最多 32 個物件');
+      else {
+        const base = { MeshRenderer: 'Mesh', SkinnedMeshRenderer: 'Character', SpriteRenderer: 'Sprite', None: '' }[kind];
+        let name = base;
+        for (let i = 1; systems.some((n) => n.name === name); i++) name = `${base} (${i})`;
+        const n = emptyNode(name);
+        n.source.kind = kind;
+        if (kind === 'SkinnedMeshRenderer') n.source.model = `builtin:${BUILTIN_MODELS[0]}`;
+        if (kind === 'SpriteRenderer') n.source.color = { r: 1, g: 1, b: 1, a: 1 };
+        systems.push(n);
+        sh.source = name;
+      }
+      this.changed(); this.render();
+    };
+    return row('Source', pick, '粒子從這個物件的表面發射，跟著它移動；粒子系統自己的位置不再有作用');
+  }
+  /** Which of the skinned meshes of a model. */
+  private part(s: ParticleSystemConfig): HTMLElement | null {
+    const { systems } = this.effect(), from = systems[sourceIndex(systems, s.shape)], model = from && getModel(from.source.model), all = skinned(model);
+    if (all.length < 2) return null;
+    const pick = h('select', { ariaLabel: 'Skinned Mesh' }, ...all.map((m) => h('option', { value: m.name }, m.name)));
+    pick.value = pickSkinned(model, s.shape.sourceMesh)!.name;
+    pick.onchange = () => { s.shape.sourceMesh = pick.value; this.changed(); };
+    return row('Skinned Mesh', pick, '這個模型分成好幾個部分，粒子只能從其中一個發射');
+  }
+
+  private sortingLayer(r: { sortingLayer: string }): HTMLElement {
     const { sortingLayers: layers, systems } = this.effect(), done = () => { this.changed(); this.render(); };
     const pick = h('select', { ariaLabel: 'Sorting Layer' }, ...layers.map((n) => h('option', { value: n }, n)));
     pick.value = layers.includes(r.sortingLayer) ? r.sortingLayer : 'Default';
@@ -352,13 +427,13 @@ export class Inspector {
         name.onchange = () => {
           const v = name.value.trim();
           if (!v || layers.includes(v)) { name.value = layers[i]; return; }
-          for (const s of systems) if (s.renderer.sortingLayer === layers[i]) s.renderer.sortingLayer = v;
+          for (const s of systems) for (const o of [s.renderer, s.source]) if (o.sortingLayer === layers[i]) o.sortingLayer = v;
           layers[i] = v; done(); draw();
         };
         const swap = (j: number) => { [layers[i], layers[j]] = [layers[j], layers[i]]; done(); draw(); };
         return h('div', {}, name,
           h('button', { title: '往後面移', disabled: i === 0, onclick: () => swap(i - 1) }, '↑'), h('button', { title: '往前面移', disabled: i === layers.length - 1, onclick: () => swap(i + 1) }, '↓'),
-          h('button', { title: '刪除，使用它的系統改用 Default', disabled: n === 'Default', onclick: () => { for (const s of systems) if (s.renderer.sortingLayer === n) s.renderer.sortingLayer = 'Default'; layers.splice(i, 1); done(); draw(); } }, '−'));
+          h('button', { title: '刪除，使用它的系統改用 Default', disabled: n === 'Default', onclick: () => { for (const s of systems) for (const o of [s.renderer, s.source]) if (o.sortingLayer === n) o.sortingLayer = 'Default'; layers.splice(i, 1); done(); draw(); } }, '−'));
       }), h('button', { disabled: layers.length >= 32, onclick: () => { let k = layers.length; while (layers.includes(`Layer ${k}`)) k++; layers.push(`Layer ${k}`); done(); draw(); } }, '新增圖層'));
       draw();
       popup(edit, box);
