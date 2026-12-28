@@ -56,7 +56,7 @@ export const defaultField = (): ForceField => ({
 });
 export const defaultSubEmitter = (target = ''): SubEmitter => ({ target, type: 'Birth', probability: 1, inheritColor: false, inheritSize: false, inheritRotation: false, inheritLifetime: false, inheritDuration: false });
 const defaultMaterial = (baseMap: string): MaterialConfig => ({
-  shader: 'Universal Render Pipeline/Particles/Unlit', properties: [], surfaceType: 'Transparent', blendingMode: 'Alpha', renderFace: 'Front', alphaClipping: false, threshold: 0.5, colorMode: 'Multiply',
+  shader: 'Universal Render Pipeline/Particles/Unlit', properties: [], keywords: [], surfaceType: 'Transparent', blendingMode: 'Alpha', renderFace: 'Front', alphaClipping: false, threshold: 0.5, colorMode: 'Multiply',
   baseMap, baseColor: rgba(1, 1, 1), emission: false, emissionMap: '', emissionColor: rgba(1, 1, 1), emissionIntensity: 0, flipbookBlending: false,
   normalMap: '', normalScale: 1, specularMap: '', metallic: 0, smoothness: 0.5, specularColor: rgba(1, 1, 1), specularHighlights: false, preserveSpecular: true,
   softParticles: false, softNear: 0, softFar: 1, cameraFading: false, cameraNear: 1, cameraFar: 2, distortion: false, distortionStrength: 1, distortionBlend: 0.5, hueShift: 0, intensity: 1, queueOffset: 0,
@@ -135,7 +135,7 @@ export function defaultSystem(name = 'Particle System'): ParticleSystemConfig {
     renderer: {
       enabled: true, renderMode: 'Billboard', mesh: 'builtin:Cube', cameraVelocityScale: 0, velocityScale: 0, lengthScale: 2, sortMode: 'None', sortingLayer: 'Default', sortingOrder: 0, sortingFudge: 0,
       alignment: 'View', allowRoll: true, normalDirection: 1, pivot: { x: 0, y: 0, z: 0 }, flip: { x: 0, y: 0, z: 0 }, minParticleSize: 0, maxParticleSize: 0.5,
-      customStreams: false, vertexStreams: [...DEFAULT_STREAMS], trailMaterial: defaultMaterial(''),
+      enableGPUInstancing: true, customStreams: false, vertexStreams: [...DEFAULT_STREAMS], trailMaterial: defaultMaterial(''),
       material: defaultMaterial('builtin:Default-Particle'),
     },
   };
@@ -174,7 +174,7 @@ export const LIMITS: Record<string, [number, number]> = {
   ratio: [0, 1], minVertexDistance: [0.001, 10000], ribbonCount: [1, 1000], radiusScale: [0, 10000], minKillSpeed: [0, 1e6], maxKillSpeed: [0, 1e6],
   dampen: [0, 1], frequency: [0.0001, 1000], octaveCount: [1, 4], octaveMultiplier: [0, 1], octaveScale: [1, 4],
   normalScale: [-100, 100], metallic: [0, 1], smoothness: [0, 1], softNear: [0, 1e6], softFar: [0, 1e6], cameraNear: [0, 1e6], cameraFar: [0, 1e6], distortionStrength: [0, 100], distortionBlend: [0, 1], normalDirection: [0, 1],
-  emissionIntensity: [-10, 10], hueShift: [-180, 180], intensity: [0, 8], queueOffset: [-50, 50], depth: [0, 31], sortingOrder: [-32768, 32767], fps: [0, 1000], components: [1, 4], minParticleSize: [0, 10], maxParticleSize: [0, 10], randomSeed: [0, 0xffffffff],
+  emissionIntensity: [-10, 10], hueShift: [-180, 180], intensity: [0, 8], queueOffset: [-5000, 5000], depth: [0, 31], sortingOrder: [-32768, 32767], fps: [0, 1000], components: [1, 4], minParticleSize: [0, 10], maxParticleSize: [0, 10], randomSeed: [0, 0xffffffff],
 };
 const WHOLE = new Set(['components', 'ribbonCount', 'octaveCount', 'queueOffset', 'sortingOrder', 'depth', 'meshMaterialIndex']);
 export const clampField = (name: string, v: number) => {
@@ -212,6 +212,7 @@ function merge(def: unknown, src: unknown, name = ''): unknown {
   if (name === 'gradientMin' || name === 'gradientMax') return gradientFrom(src, def as Gradient);
   if (name === 'shader') return typeof src === 'string' ? src.slice(0, 200) : def;
   if (name === 'vertexStreams') return Array.isArray(src) ? [...new Set(src.filter((s): s is VertexStream => typeof s === 'string' && Object.hasOwn(VERTEX_STREAMS, s)))] : def;
+  if (name === 'keywords') return Array.isArray(src) ? [...new Set(src.filter((k): k is string => typeof k === 'string' && /^\w{1,200}$/.test(k)))].slice(0, 256) : [];
   if (name === 'properties') return Array.isArray(src) ? src.filter(isObj).filter(p => typeof p.name === 'string' && /^\w{1,200}$/.test(p.name)).slice(0, 1000).map((p): MaterialProperty => ({
     name: p.name as string, value: Array.isArray(p.value) && p.value.length ? p.value.slice(0, 4).map(v => num(v, 0)) : [0], texture: merge('', p.texture, 'baseMap') as string, linear: p.linear === true })) : def;
   if (name === 'bursts') return Array.isArray(src) ? src.slice(0, 64).map((b) => merge(defaultBurst(), b)) : def;

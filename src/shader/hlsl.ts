@@ -52,6 +52,13 @@ const BASES: Record<string, Base> = { float: 'float', half: 'float', fixed: 'flo
 const TEXTURES = /^(?:sampler2D(?:_float|_half)?|sampler|Texture2D(?:_float|_half)?)$/, STATES = /^(?:SamplerState|SamplerComparisonState|sampler_state)$/;
 const UNSUPPORTED = /^(?:Texture(?:3D|Cube|1D|2DArray|2DMS|CubeArray)|sampler(?:3D|CUBE|1D)|Texture2DArray|(?:RW)?(?:StructuredBuffer|Buffer|ByteAddressBuffer|Texture\w*)|AppendStructuredBuffer|InputPatch|OutputPatch|TriangleStream|LineStream|PointStream)$/;
 
+/** `float a[] = { 1, 2 }`: as many as are given. */
+function sized(t: Type, init?: Expr): Type {
+  if (t.k !== 'array' || t.size) return t;
+  if (init?.k !== 'list') throw new ShaderError('陣列沒有寫大小');
+  return { ...t, size: init.items.length };
+}
+
 class Parser {
   i = 0;
   constructor(private t: Tok[], private types: Map<string, Type>) {}
@@ -86,7 +93,7 @@ class Parser {
   /** `[3]` after a name. */
   array(type: Type): Type {
     const sizes: number[] = [];
-    while (this.take('[')) { const t = this.tok; if (t.t !== 'num') this.fail('陣列大小必須是數字'); sizes.push(parseInt(t.v)); this.i++; this.want(']'); }
+    while (this.take('[')) { const t = this.tok; if (this.take(']')) { sizes.push(0); continue; } if (t.t !== 'num') this.fail('陣列大小必須是數字'); sizes.push(parseInt(t.v)); this.i++; this.want(']'); }
     return sizes.reduceRight<Type>((of, size) => ({ k: 'array', of, size }), type);
   }
   semantic(): string {
@@ -152,7 +159,7 @@ class Parser {
   vars(): Stmt {
     while (QUALIFIERS.has(this.tok.v)) this.i++;
     const type = this.type(), vars: Var[] = [];
-    do { const name = this.id(), t = this.array(type); vars.push({ name, type: t, init: this.take('=') ? this.assign() : undefined }); } while (this.take(','));
+    do { const name = this.id(), t = this.array(type), init = this.take('=') ? this.assign() : undefined; vars.push({ name, type: sized(t, init), init }); } while (this.take(','));
     this.want(';');
     return { k: 'vars', vars };
   }
@@ -222,13 +229,14 @@ export class Module {
       if (p.take(';')) continue;
       if (p.is('[')) { while (!p.take(']')) p.i++; continue; }
       if (p.take('typedef')) { const type = p.type(); this.types.set(p.id(), p.array(type)); p.want(';'); continue; }
-      if (p.is('cbuffer') || p.is('tbuffer')) { p.i += 2; p.semantic(); p.want('{'); while (!p.take('}')) this.global(p); continue; }
+      if (p.is('cbuffer') || p.is('tbuffer')) { p.i += 2; p.semantic(); p.want('{'); while (!p.take('}')) if (!p.take(';')) this.global(p); continue; }
       if (p.is('struct') && t[p.i + 2].v === '{') {
         p.i++;
         const name = p.id(), fields: Field[] = [];
         this.types.set(name, { k: 'struct', name });
         p.want('{');
         while (!p.take('}')) {
+          if (p.take(';')) continue;
           let flat = false;
           while (QUALIFIERS.has(p.tok.v)) { flat ||= p.is('nointerpolation'); p.i++; }
           const type = p.type();
@@ -248,8 +256,10 @@ export class Module {
         const name = p.id(), params: Param[] = [];
         p.want('(');
         while (!p.take(')')) {
-          let way: Param['way'] = 'in', flat = false;
-          while (QUALIFIERS.has(p.tok.v)) { const v = p.tok.v; if (v === 'out' || v === 'inout') way = v; flat ||= v === 'nointerpolation'; p.i++; }
+          let way: Param['way'] = 'in', flat = false, into = false;
+          while (QUALIFIERS.has(p.tok.v)) { const v = p.tok.v; if (v === 'in') into = true; if (v === 'out' || v === 'inout') way = v; flat ||= v === 'nointerpolation'; p.i++; }
+          // in out is the same as inout.
+          if (into && way === 'out') way = 'inout';
           const type = p.type();
           if (type.k === 'void') continue;
           const name = p.tok.t === 'id' ? p.id() : `unnamed${params.length}`, at = p.array(type);
@@ -283,7 +293,7 @@ export class Module {
       p.semantic();
       const init = p.take('=') ? p.assign() : undefined;
       if (at.k === 'sampler' && p.is('{')) { while (!p.take('}')) p.i++; }
-      this.globals.set(name, { name, type: at, init, constant, fixed });
+      this.globals.set(name, { name, type: sized(at, init), init, constant, fixed });
     } while (p.take(','));
     p.want(';');
   }
@@ -314,6 +324,8 @@ export class Writer {
   private seenStructs = new Set<string>();
   private constants: string[] = [];
   readonly uniforms = new Map<string, Global>();
+  /** Uniforms that the code writes to, as HLSL lets it. They are copied first. */
+  private written = new Set<string>();
   private scopes: Map<string, { type: Type; s: string }>[] = [];
   private result: Type = VOID;
   /** Samplers that ask for something else than repeating pictures. */
@@ -321,7 +333,17 @@ export class Writer {
 
   constructor(readonly m: Module, private fragment: boolean) {}
 
-  code(): string { return [...this.structs, ...this.constants, ...[...this.uniforms.values()].map(g => (g.type.k === 'array' ? `uniform ${glslType(g.type.of)} ${mangle(g.name)}[${g.type.size}];` : `uniform ${glslType(g.type)} ${mangle(g.name)};`)), ...this.order].join('\n'); }
+  code(): string { return [...this.structs, ...this.constants, ...[...this.uniforms.values()].flatMap(g => { const say = (name: string) => (g.type.k === 'array' ? `${glslType(g.type.of)} ${name}[${g.type.size}];` : `${glslType(g.type)} ${name};`); return [`uniform ${say(this.uniform(g.name))}`, ...(this.written.has(g.name) ? [say(mangle(g.name))] : [])]; }), ...this.order].join('\n'); }
+
+  /** What a uniform is called in the GLSL. */
+  uniform(name: string): string { return this.written.has(name) ? `w_${mangle(name)}` : mangle(name); }
+  /** What has to run before the entry point. */
+  start(): string[] { return [...this.written].map(name => `${mangle(name)} = ${this.uniform(name)};`); }
+  private write(e: Expr): void {
+    if (e.k === 'dot' || e.k === 'at') return this.write(e.e);
+    if (e.k !== 'id' || this.scopes.some(s => s.has(e.v)) || !this.uniforms.has(e.v)) return;
+    this.written.add(e.v);
+  }
 
   useStruct(t: Type): void {
     if (t.k === 'array') return this.useStruct(t.of);
@@ -474,6 +496,7 @@ export class Writer {
       case 'list': throw new ShaderError('這裡不能用大括號列出數值');
       case 'un': {
         const o = this.e(e.e);
+        if (e.op === '++' || e.op === '--') this.write(e.e);
         if (e.op === '++' || e.op === '--') return { s: e.post ? `${o.s}${e.op}` : `${e.op}${o.s}`, t: o.t };
         if (!isNum(o.t)) throw new ShaderError(`${show(o.t)} 不能拿來計算`);
         if (e.op === '!') { const t = num('bool', o.t.n), s = this.to(o, t); return { s: o.t.n > 1 ? `not(${s})` : `!(${s})`, t }; }
@@ -521,6 +544,7 @@ export class Writer {
 
   private set(e: Extract<Expr, { k: 'set' }>, alone: boolean): Out {
     const a = this.e(e.a);
+    this.write(e.a);
     if (e.op === '=') { const s = e.b.k === 'list' ? this.init(e.b, a.t) : this.to(this.e(e.b), a.t); return { s: alone ? `${a.s} = ${s}` : `(${a.s} = ${s})`, t: a.t }; }
     const r = this.join(e.op.slice(0, -1), a, this.e(e.b));
     return { s: alone ? `${a.s} = ${this.to(r, a.t)}` : `(${a.s} = ${this.to(r, a.t)})`, t: a.t };
@@ -611,7 +635,7 @@ export class Writer {
       case 'clip': { need(1); const t = real(o[0]); return { s: `hz_clip(${t.n > 1 ? Array.from({ length: t.n }, (_, i) => `(${this.to(o[0], t)})[${i}]`).reduce((a, b) => `min(${a}, ${b})`) : this.to(o[0], F)})`, t: VOID }; }
       case 'transpose': { need(1); const t = o[0].t; if (!isNum(t) || !t.rows) throw new ShaderError('transpose 只能用在矩陣'); return { s: `transpose(${o[0].s})`, t: { k: 'num', base: 'float', n: t.rows, rows: t.n } }; }
       case 'determinant': need(1); return { s: `determinant(${o[0].s})`, t: F };
-      case 'sincos': { need(3); const t = real(o[0]); return { s: `(${o[1].s} = ${this.to({ s: `sin(${this.to(o[0], t)})`, t }, o[1].t)}, ${o[2].s} = ${this.to({ s: `cos(${this.to(o[0], t)})`, t }, o[2].t)})`, t: VOID }; }
+      case 'sincos': { need(3); this.write(args[1]); this.write(args[2]); const t = real(o[0]); return { s: `(${o[1].s} = ${this.to({ s: `sin(${this.to(o[0], t)})`, t }, o[1].t)}, ${o[2].s} = ${this.to({ s: `cos(${this.to(o[0], t)})`, t }, o[2].t)})`, t: VOID }; }
       case 'mul': return need(2), this.mul(o[0], o[1]);
       case 'asuint': case 'asint': { need(1); const t = this.common(o[0]); if (t.base !== 'float') return { s: this.to(o[0], num(f === 'asint' ? 'int' : 'uint', t.n)), t: num(f === 'asint' ? 'int' : 'uint', t.n) }; return { s: `${f === 'asint' ? 'floatBitsToInt' : 'floatBitsToUint'}(${o[0].s})`, t: num(f === 'asint' ? 'int' : 'uint', t.n) }; }
       case 'asfloat': { need(1); const t = this.common(o[0]); return { s: t.base === 'float' ? o[0].s : `${t.base === 'int' ? 'intBitsToFloat' : 'uintBitsToFloat'}(${o[0].s})`, t: num('float', t.n) }; }
@@ -650,8 +674,11 @@ export class Writer {
     const { fn } = best, id = this.use(fn), before: string[] = [], given: string[] = [];
     fn.params.forEach((p, i) => {
       if (p.type.k === 'sampler') return;
+      // Its numbers are turned over where it is read by name.
+      if (p.type.k === 'tex' && o[i]?.s === 'h_CameraDepthTexture') throw new ShaderError(`不支援把 _CameraDepthTexture 交給函式 ${name}`);
       if (!o[i]) { given.push(this.to(this.e(p.init!), p.type)); return; }
       if (p.way !== 'in' && !same(o[i].t, p.type)) throw new ShaderError(`函式 ${name} 要把 ${show(p.type)} 寫進 ${show(o[i].t)}`);
+      if (p.way !== 'in') this.write(args[i]);
       given.push(p.way === 'in' ? this.to(o[i], p.type) : o[i].s);
     });
     return { s: `${before.join('')}${id}(${given.join(', ')})`, t: fn.type };

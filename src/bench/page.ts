@@ -3,7 +3,7 @@ import { fmt, h } from '../ui/dom';
 import { buildCases, PIXELFX_CASES, pixelfxCases, SIZE, type BenchCase } from './cases';
 import { compareDistributions, compareImages, compareParticles, FIELDS, ksLimit } from './compare';
 import { loadCharacters } from './models';
-import { benchShaders, loadShaders } from './shaderCases';
+import { benchShaders, loadSamples, loadShaders } from './shaderCases';
 import { setShaders } from '../shader/registry';
 import { renderCase, type Shot } from './render';
 
@@ -66,6 +66,7 @@ async function main() {
   const local = (p: string) => fetch('/' + p).then(r => (r.ok && !r.headers.get('content-type')?.includes('html') ? r.arrayBuffer() : null));
   if (report.results.some(r => /^(src|anim)-(fbx|glb)-/.test(r.id))) await loadCharacters(local);
   if (report.results.some(r => /^shader-(lty|sinc)-/.test(r.id))) await loadShaders(local);
+  if (report.results.some(r => /^(?:sample|shader-(?:ess|nova|inno))-/.test(r.id))) await loadSamples(local);
   setShaders(benchShaders());
   const cases = buildCases();
   for (const id of PIXELFX_CASES) { const { fx, layout } = await loadEffect(id); cases.push(...pixelfxCases(id, () => effectSystem(fx, layout))); }

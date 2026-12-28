@@ -103,9 +103,9 @@ namespace ParticleWeb
     {
         public string shader, surfaceType, blendingMode, renderFace, colorMode, baseMap, emissionMap; public bool alphaClipping, emission, flipbookBlending, specularHighlights, preserveSpecular = true, softParticles, cameraFading, distortion;
         public string normalMap, specularMap; public float normalScale = 1, metallic, smoothness = 0.5f, softNear, softFar = 1, cameraNear = 1, cameraFar = 2, distortionStrength = 1, distortionBlend = 0.5f; public Color specularColor = Color.white;
-        public float threshold, emissionIntensity, hueShift, intensity; public int queueOffset; public Color baseColor, emissionColor; public Prop[] properties;
+        public float threshold, emissionIntensity, hueShift, intensity; public int queueOffset; public Color baseColor, emissionColor; public Prop[] properties; public string[] keywords;
     }
-    [Serializable] public class Rend { public bool enabled; public string renderMode, sortMode, mesh = "builtin:Cube"; public float normalDirection = 1, cameraVelocityScale, velocityScale, lengthScale, minParticleSize, maxParticleSize; public int sortingOrder; public string sortingLayer = "Default"; public float sortingFudge; public string alignment = "View"; public bool allowRoll = true; public Vector3 pivot, flip; public Mat material, trailMaterial; public bool customStreams; public string[] vertexStreams; }
+    [Serializable] public class Rend { public bool enabled, enableGPUInstancing = true; public string renderMode, sortMode, mesh = "builtin:Cube"; public float normalDirection = 1, cameraVelocityScale, velocityScale, lengthScale, minParticleSize, maxParticleSize; public int sortingOrder; public string sortingLayer = "Default"; public float sortingFudge; public string alignment = "View"; public bool allowRoll = true; public Vector3 pivot, flip; public Mat material, trailMaterial; public bool customStreams; public string[] vertexStreams; }
     [Serializable] public class Sys
     {
         public string name; public int depth; public bool particles = true; public bool active; public Tr transform; public Source source; public Main main; public Emission emission; public Shape shape; public ColorMod colorOverLifetime;

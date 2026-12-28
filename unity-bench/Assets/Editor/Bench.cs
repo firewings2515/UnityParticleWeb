@@ -127,7 +127,7 @@ public static class Bench
         EditorApplication.Exit(0);
     }
 
-    static bool Reads(Mat m, string what) => shaders != null && shaders.Any(s => s.name == m.shader && System.Text.RegularExpressions.Regex.IsMatch(s.source, what));
+    static bool Reads(Mat m, string what) => shaders != null && System.Text.RegularExpressions.Regex.IsMatch(Importer.Whole(shaders, m.shader), what);
 
     static Camera MakeCamera(Case c, CaseFile file)
     {
@@ -157,9 +157,9 @@ public static class Bench
         var light = new GameObject("Light").AddComponent<Light>();
         light.type = LightType.Directional; light.shadows = LightShadows.None; light.color = Parsed(file.light.color); light.intensity = file.light.intensity;
         light.transform.eulerAngles = file.light.rotation;
-        // No reflections of the surroundings: the web version has none.
+        // No reflections of the surroundings: the web version has none. The intensity stays, for URP makes _GlossyEnvironmentColor of it.
         RenderSettings.skybox = null; RenderSettings.ambientMode = AmbientMode.Flat; RenderSettings.ambientLight = Parsed(file.light.ambient);
-        RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom; RenderSettings.customReflectionTexture = null; RenderSettings.reflectionIntensity = 0;
+        RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom; RenderSettings.customReflectionTexture = null; RenderSettings.reflectionIntensity = 1;
         // Half float, as URP's own HDR colour buffer: an 8-bit target would clamp at 1 and average edges in sRGB.
         var rt = new RenderTexture(file.size, file.size, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear) { antiAliasing = 4 };
         cam.targetTexture = rt;
@@ -285,7 +285,7 @@ public static class Bench
         var refs = systems.SelectMany(s => new[] { s.renderer.material, s.renderer.trailMaterial }).SelectMany(m => new[] { m.baseMap, m.emissionMap, m.normalMap, m.specularMap }.Concat((m.properties ?? new Prop[0]).Select(p => p.texture))).Concat(systems.SelectMany(s => new[] { s.shape.texture, s.shape.sprite })).Concat(sources.SelectMany(s => new[] { s.source.baseMap, s.source.sprite })).Concat(used.SelectMany(m => m.meshes).SelectMany(p => p.looks).Select(l => l.map)).Where(n => !string.IsNullOrEmpty(n)).Distinct();
         var data = new EffectData
         {
-            format = Importer.Format, version = 7, shaders = shaders, name = "Bench", systems = c.systems, meshes = meshes.Where(m => systems.Any(s => s.shape.mesh == m.@ref || s.renderer.mesh == m.@ref) || sources.Any(s => s.source.mesh == m.@ref)).ToArray(), models = used, outlines = outlines,
+            format = Importer.Format, version = 8, shaders = shaders, name = "Bench", systems = c.systems, meshes = meshes.Where(m => systems.Any(s => s.shape.mesh == m.@ref || s.renderer.mesh == m.@ref) || sources.Any(s => s.source.mesh == m.@ref)).ToArray(), models = used, outlines = outlines,
             textures = refs.Select(n => new Tex { @ref = n, name = Path.GetFileNameWithoutExtension(n), point = n.Contains(".point."), png = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(root, "textures", n))) }).ToArray(),
         };
         var warnings = new List<string>();

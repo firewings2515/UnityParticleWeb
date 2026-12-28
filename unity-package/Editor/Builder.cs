@@ -211,7 +211,7 @@ namespace ParticleWeb
             if (Enum.TryParse(s.renderer.sortMode, out ParticleSystemSortMode sort)) r.sortMode = sort;
             else { r.sortMode = ParticleSystemSortMode.Distance; warnings.Add(s.name + "：這個 Unity 版本沒有 Sort Mode「" + s.renderer.sortMode + "」，改用 By Distance。"); }
             r.velocityScale = s.renderer.velocityScale; r.lengthScale = s.renderer.lengthScale; r.minParticleSize = s.renderer.minParticleSize; r.maxParticleSize = s.renderer.maxParticleSize;
-            r.alignment = Parse<ParticleSystemRenderSpace>(s.renderer.alignment); r.allowRoll = s.renderer.allowRoll; r.pivot = s.renderer.pivot; r.normalDirection = s.renderer.normalDirection; r.flip = s.renderer.flip;
+            r.alignment = Parse<ParticleSystemRenderSpace>(s.renderer.alignment); r.allowRoll = s.renderer.allowRoll; r.pivot = s.renderer.pivot; r.normalDirection = s.renderer.normalDirection; r.enableGPUInstancing = s.renderer.enableGPUInstancing; r.flip = s.renderer.flip;
             r.sortingOrder = s.renderer.sortingOrder; r.sortingFudge = s.renderer.sortingFudge;
             if (SortingLayer.layers.Any(l => l.name == s.renderer.sortingLayer)) r.sortingLayerName = s.renderer.sortingLayer;
             else warnings.Add(s.name + "：專案沒有 Sorting Layer「" + s.renderer.sortingLayer + "」，改用 Default。請在 Project Settings > Tags and Layers 建立後重新匯入。");
@@ -325,7 +325,9 @@ namespace ParticleWeb
             }
             // Switches the keywords of [Toggle] and [KeywordEnum], as clicking them in the Inspector would.
             MaterialEditor.ApplyMaterialPropertyDrawers(mat);
-            if (m.queueOffset != 0) mat.renderQueue = shader.renderQueue + m.queueOffset;
+            // Those that no property switches.
+            foreach (var k in m.keywords ?? new string[0]) mat.EnableKeyword(k);
+            if (m.queueOffset != 0) mat.renderQueue = Mathf.Clamp(shader.renderQueue + m.queueOffset, 0, 5000);
             return mat;
         }
         static void Custom(ParticleSystem ps, CustomMod c)
@@ -363,7 +365,7 @@ namespace ParticleWeb
             mat.SetFloat("_Cull", m.renderFace == "Front" ? 2 : m.renderFace == "Back" ? 1 : 0);
             mat.SetFloat("_AlphaClip", m.alphaClipping ? 1 : 0);
             mat.SetFloat("_Cutoff", m.threshold);
-            mat.SetFloat("_QueueOffset", m.queueOffset);
+            mat.SetFloat("_QueueOffset", Mathf.Clamp(m.queueOffset, -50, 50));
             mat.SetFloat("_ColorMode", Array.IndexOf(new[] { "Multiply", "Additive", "Subtractive", "Overlay", "Color", "Difference" }, m.colorMode));
             mat.SetFloat("_FlipbookBlending", m.flipbookBlending ? 1 : 0);
             mat.SetTexture("_BaseMap", tex(m.baseMap));

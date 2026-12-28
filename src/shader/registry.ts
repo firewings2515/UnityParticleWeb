@@ -2,17 +2,17 @@
 import type { MaterialConfig, MaterialProperty, ShaderFile } from '../core/types';
 import { SHADERS } from '../core/types';
 import { keywordsOf, parseShader, type ShaderProp, type ShaderSource } from './shaderlab';
-import { translate, type Translated } from './translate';
+import { translate, type Translation } from './translate';
 
 export type Loaded = { source: string; shader: ShaderSource; error?: undefined } | { source: string; error: string; shader?: undefined };
 let files: readonly ShaderFile[] = [];
 let known = new Map<string, Loaded>();
 let includes = new Map<string, string>();
 let results = new Map<string, Result>();
-export type Result = { ok: Translated; error?: undefined } | { ok?: undefined; error: string };
+export type Result = { ok: Translation; error?: undefined } | { ok?: undefined; error: string };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-export const isInclude = (f: { name: string }) => /\.(?:hlsl|cginc|glslinc)$/i.test(f.name);
+export const isInclude = (f: { name: string }) => /\.(?:hlsl|cginc|glslinc|cg)$/i.test(f.name);
 
 /** Takes the place of all those from before. What did not change is not read again. */
 export function setShaders(list: readonly ShaderFile[]) {
@@ -48,7 +48,7 @@ export function propertiesOf(m: MaterialConfig): { prop: ShaderProp; at: Materia
 }
 export function keywords(m: MaterialConfig): string[] {
   const s = known.get(m.shader)?.shader;
-  return s ? keywordsOf(s.props, p => propertyOf(m, p).value[0]) : [];
+  return s ? [...new Set([...keywordsOf(s.props, p => propertyOf(m, p).value[0]), ...m.keywords])] : [];
 }
 export function shaderResult(m: MaterialConfig): Result {
   const l = known.get(m.shader);
@@ -62,7 +62,7 @@ export function shaderResult(m: MaterialConfig): Result {
 /** A translation that the graphics card refused: its materials turn magenta, as in Unity. True if one of the shaders here was it. */
 export function refuse(fragment: string, why: string): boolean {
   let found = false;
-  for (const [key, r] of results) if (r.ok && fragment.includes(r.ok.fragment.trim())) { results.set(key, { error: `轉換後無法編譯：${why}` }); found = true; }
+  for (const [key, r] of results) if (r.ok?.passes.some(p => fragment.includes(p.fragment.trim()))) { results.set(key, { error: `轉換後無法編譯：${why}` }); found = true; }
   return found;
 }
-export const renderQueue = (m: MaterialConfig) => (isCustom(m) ? (known.get(m.shader)?.shader?.queue ?? 3000) + m.queueOffset : 3000 + m.queueOffset);
+export const renderQueue = (m: MaterialConfig) => (isCustom(m) ? Math.min(5000, Math.max(0, (known.get(m.shader)?.shader?.queue ?? 3000) + m.queueOffset)) : 3000 + Math.min(50, Math.max(-50, m.queueOffset)));

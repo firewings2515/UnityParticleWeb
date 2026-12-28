@@ -11,7 +11,14 @@ export interface ShaderProp {
   /** As written between the square brackets. */
   attributes: string[];
 }
-export interface ShaderPass { name: string; lightMode: string; /** Render state by command, in lower case: "blend" -> "SrcAlpha One". */ state: Record<string, string>; code: string }
+export interface ShaderPass {
+  name: string; lightMode: string;
+  /** Render state by command, in lower case: "blend" -> "SrcAlpha One". */
+  state: Record<string, string>;
+  code: string;
+  /** A GrabPass, which draws nothing in URP, or the name of a pass taken from another shader. */
+  grab?: boolean; from?: string;
+}
 export interface ShaderSource { name: string; props: ShaderProp[]; queue: number; passes: ShaderPass[]; amplify: boolean }
 
 /** Without comments; what is in quotes stays, and so do the line breaks. */
@@ -43,7 +50,7 @@ class Reader {
   line() { return this.s.slice(0, this.at).split('\n').length; }
   text() { const t = this.next(); if (t[0] !== '"') throw new ShaderError(`第 ${this.line()} 行應該是引號裡的文字`); return t.slice(1, -1); }
   /** What belongs to a command of the render state. Several may share a line. */
-  command() { const m = /^[^\n}]*?(?=[\n}]|$|\s(?:Blend|BlendOp|ZWrite|ZTest|Cull|ColorMask|Offset|AlphaToMask|ZClip|Lighting|Fog|LOD|Conservative|Tags|Name|Stencil|HLSLPROGRAM|CGPROGRAM)\b)/i.exec(this.s.slice(this.at))![0]; this.at += m.length; return m.trim(); }
+  command() { const m = /^[^\n}]*?(?=[\n}]|$|\s(?:Blend|BlendOp|ZWrite|ZTest|Cull|ColorMask|Offset|AlphaToMask|ZClip|Lighting|Fog|LOD|Conservative|Tags|Name|Stencil|Pass|GrabPass|UsePass|SubShader|Category|HLSLPROGRAM|CGPROGRAM|HLSLINCLUDE|CGINCLUDE)\b)/i.exec(this.s.slice(this.at))![0]; this.at += m.length; return m.trim(); }
   until(end: RegExp) {
     const m = end.exec(this.s.slice(this.at));
     if (!m) throw new ShaderError(`第 ${this.line()} 行的 shader 程式沒有結尾`);
@@ -100,60 +107,92 @@ function tags(r: Reader): Record<string, string> {
   return out;
 }
 
+interface SubShader { tags: Record<string, string>; passes: ShaderPass[]; common: string }
+const START = /^(?:HLSL|CG)(PROGRAM|INCLUDE)$/, END = /\bEND(?:HLSL|CG)\b/;
+
+/** A command of the render state, wherever it may stand. */
+function stateful(r: Reader, word: string, state: Record<string, string>): boolean {
+  const w = word.toLowerCase();
+  if (w === 'stencil') { r.want('{'); r.skip(); state.stencil = 'on'; return true; }
+  if (!STATES.has(w)) return false;
+  // Fog { Mode Off }
+  if (r.peek() === '{') { r.next(); r.skip(); return true; }
+  state[w] = r.command();
+  return true;
+}
+function readPass(r: Reader, common: string, state: Record<string, string>): ShaderPass {
+  const pass: ShaderPass = { name: '', lightMode: '', state: { ...state }, code: '' };
+  let own = '';
+  r.want('{');
+  for (;;) {
+    const w = r.next(), l = w.toLowerCase();
+    if (!w) throw new ShaderError('大括號沒有配對');
+    if (w === '}') break;
+    if (l === 'name') pass.name = r.text();
+    else if (l === 'tags') pass.lightMode = tags(r).lightmode ?? '';
+    else if (START.test(w)) own += r.until(END) + '\n';
+    else if (!stateful(r, w, pass.state) && w === '{') r.skip();
+  }
+  pass.code = common + '\n' + own;
+  return pass;
+}
+function readSub(r: Reader, shared: string, outer: Record<string, string>, given: Record<string, string>): SubShader {
+  const sub: SubShader = { tags: { ...given }, passes: [], common: shared }, state = { ...outer };
+  r.want('{');
+  for (;;) {
+    const w = r.next(), l = w.toLowerCase();
+    if (!w) throw new ShaderError('大括號沒有配對');
+    if (w === '}') {
+      // What the passes do not say themselves they have from here.
+      for (const p of sub.passes) if (!p.grab) p.lightMode ||= sub.tags.lightmode ?? '';
+      return sub;
+    }
+    if (l === 'tags') Object.assign(sub.tags, tags(r));
+    else if (START.test(w)) sub.common += r.until(END);
+    else if (l === 'pass') sub.passes.push(readPass(r, sub.common, state));
+    else if (l === 'grabpass') { r.want('{'); r.skip(); sub.passes.push({ name: 'GrabPass', lightMode: '', state: {}, code: '', grab: true }); }
+    else if (l === 'usepass') { const from = r.text(); sub.passes.push({ name: from, lightMode: 'UsePass', state: {}, code: '', from }); }
+    else if (!stateful(r, w, state) && w === '{') r.skip();
+  }
+}
+
 export function parseShader(file: string): ShaderSource {
   const amplify = /ASEBEGIN|Made with Amplify Shader Editor/.test(file);
   const r = new Reader(stripComments(file.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')));
   if (r.next().toLowerCase() !== 'shader') throw new ShaderError('這不是 Unity 的 .shader 檔');
-  const name = r.text(), subs: { tags: Record<string, string>; passes: ShaderPass[] }[] = [];
+  const name = r.text(), subs: SubShader[] = [];
   let props: ShaderProp[] = [], shared = '';
-  const start = /^(?:HLSL|CG)(PROGRAM|INCLUDE)$/;
-  r.want('{');
-  for (;;) {
-    const word = r.next(), low = word.toLowerCase();
-    if (!word || word === '}') break;
-    if (low === 'properties') props = properties(r);
-    else if (start.test(word)) shared += r.until(/\bEND(?:HLSL|CG)\b/);
-    else if (low === 'subshader') {
-      const sub = { tags: {} as Record<string, string>, passes: [] as ShaderPass[] }, state: Record<string, string> = {};
-      let common = shared;
-      r.want('{');
-      for (;;) {
-        const w = r.next(), l = w.toLowerCase();
-        if (!w) throw new ShaderError('大括號沒有配對');
-        if (w === '}') break;
-        if (l === 'tags') sub.tags = tags(r);
-        else if (start.test(w)) common += r.until(/\bEND(?:HLSL|CG)\b/);
-        else if (l === 'pass') {
-          const pass: ShaderPass = { name: '', lightMode: '', state: { ...state }, code: '' };
-          let own = '';
-          r.want('{');
-          for (;;) {
-            const x = r.next(), y = x.toLowerCase();
-            if (!x) throw new ShaderError('大括號沒有配對');
-            if (x === '}') break;
-            if (y === 'name') pass.name = r.text();
-            else if (y === 'tags') pass.lightMode = tags(r).lightmode ?? '';
-            else if (start.test(x)) own += r.until(/\bEND(?:HLSL|CG)\b/) + '\n';
-            else if (STATES.has(y)) pass.state[y] = r.command();
-            else if (x === '{') r.skip();
-          }
-          pass.code = common + '\n' + own;
-          sub.passes.push(pass);
-        } else if (STATES.has(l)) state[l] = r.command();
-        else if (w === '{') r.skip();
-      }
-      subs.push(sub);
-    } else if (word === '{') r.skip();
-  }
-  // One written for URP comes before others in the same file.
-  const sub = subs.find(s => s.tags.renderpipeline?.startsWith('Universal')) ?? subs.find(s => !s.tags.renderpipeline) ?? subs[0];
-  if (!sub?.passes.length) throw new ShaderError('檔案裡沒有可以執行的 Pass（可能是 Surface Shader，URP 不支援）');
+  // A Category only hands its render state and tags to what is inside.
+  const inside = (outer: Record<string, string>, given: Record<string, string>, depth: number) => {
+    const state = { ...outer }, tag = { ...given };
+    if (depth > 8) throw new ShaderError('Category 巢狀太深');
+    r.want('{');
+    for (;;) {
+      const word = r.next(), low = word.toLowerCase();
+      if (!word || word === '}') break;
+      if (low === 'properties') props = properties(r);
+      else if (START.test(word)) shared += r.until(END);
+      else if (low === 'category') inside(state, tag, depth + 1);
+      else if (low === 'tags') Object.assign(tag, tags(r));
+      else if (low === 'subshader') subs.push(readSub(r, shared, state, tag));
+      else if (!stateful(r, word, state) && word === '{') r.skip();
+    }
+  };
+  inside({}, {}, 0);
+  // The first one that does not ask for another pipeline; if all do, the first (measured, docs/BENCH.md).
+  const sub = subs.find(s => !s.tags.renderpipeline || s.tags.renderpipeline === 'UniversalPipeline') ?? subs[0];
+  if (sub && /#\s*pragma\s+surface\b/.test(sub.common)) throw new ShaderError('這是 Built-in 的 Surface Shader，URP 不支援（Unity 裡也是洋紅色）');
+  if (!sub?.passes.length) throw new ShaderError('檔案裡沒有可以執行的 Pass');
   const q = /^\s*([A-Za-z]+)\s*([+-]\s*\d+)?/.exec(sub.tags.queue ?? '');
   return { name, props, queue: (QUEUES[q?.[1].toLowerCase() ?? ''] ?? 2000) + (q?.[2] ? +q[2].replace(/\s/g, '') : 0), passes: sub.passes, amplify };
 }
 
-/** Passes that URP draws along with the scene, by their LightMode. */
-export const drawnPasses = (s: ShaderSource) => s.passes.filter(p => ['', 'UniversalForward', 'UniversalForwardOnly', 'SRPDefaultUnlit', 'LightweightForward', 'Always', 'ForwardBase'].includes(p.lightMode));
+/** What URP draws of a shader along with the scene: one pass at most for each of these, in this order (measured, docs/BENCH.md). */
+const DRAWN: readonly (readonly string[])[] = [['', 'SRPDefaultUnlit'], ['UniversalForward'], ['UniversalForwardOnly']];
+/** Passes of the Built-in Render Pipeline, over which URP paints its magenta. */
+const LEGACY = ['Always', 'ForwardBase', 'PrepassBase', 'Vertex', 'VertexLMRGBM', 'VertexLM'];
+export const drawnPasses = (s: ShaderSource): ShaderPass[] => DRAWN.flatMap(modes => s.passes.find(p => modes.includes(p.lightMode)) ?? []).filter(p => !p.grab);
+export const legacyPass = (s: ShaderSource): ShaderPass | undefined => s.passes.find(p => LEGACY.includes(p.lightMode));
 
 const upper = (s: string) => s.toUpperCase().replace(/\s/g, '_');
 /** The keyword a switch in the material turns on, as Unity's own drawers do. */
@@ -166,6 +205,19 @@ export function keywordsOf(props: ShaderProp[], value: (p: ShaderProp) => number
     else if (m?.[1] === 'KeywordEnum') { const k = args[Math.round(on)]; if (k) out.push(`${p.name.toUpperCase()}_${upper(k)}`); }
   }
   return out;
+}
+/** Sets of keywords that no property switches: in Unity the shader's own inspector or a script does. */
+export function switches(s: ShaderSource): { names: string[]; blank: boolean }[] {
+  const bound = new Set(s.props.flatMap(p => p.attributes.flatMap(a => {
+    const m = /^(\w+)\s*(?:\((.*)\))?$/.exec(a), args = (m?.[2] ?? '').split(',').map(x => x.trim()).filter(Boolean), up = p.name.toUpperCase();
+    return m?.[1] === 'Toggle' || m?.[1] === 'MaterialToggle' ? [args[0] ?? `${up}_ON`] : m?.[1] === 'ToggleOff' ? [args[0] ?? `${up}_OFF`] : m?.[1] === 'KeywordEnum' ? args.map(x => `${up}_${upper(x)}`) : [];
+  })));
+  const out = new Map<string, { names: string[]; blank: boolean }>();
+  for (const { code } of drawnPasses(s)) for (const m of code.matchAll(/^[ \t]*#[ \t]*pragma[ \t]+(?:shader_feature(?:_local)?|multi_compile_local)(?:_vertex|_fragment)?[ \t]+([^\n]+)$/gm)) {
+    const all = m[1].trim().split(/\s+/), names = all.filter(n => /^\w*[A-Za-z]\w*$/.test(n));
+    if (names.length && !names.some(n => bound.has(n))) out.set(names.join(' '), { names, blank: names.length < all.length || names.length === 1 });
+  }
+  return [...out.values()];
 }
 /** What a drop-down of the material offers, if it is one. */
 export function choices(p: ShaderProp): { label: string; value: number }[] | null {

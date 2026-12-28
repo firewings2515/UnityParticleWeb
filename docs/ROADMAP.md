@@ -55,9 +55,9 @@
 
 目標與結果見 [GOAL-SHAPE-SOURCES.md](GOAL-SHAPE-SOURCES.md)、[GOAL-ANIMATION.md](GOAL-ANIMATION.md)。
 
-## 階段 7：自訂 shader（進行中）
+## 階段 7：自訂 shader（完成）
 
-- 讀取 `.shader` 並轉成網頁能執行的 shader；ASE 產生的檔案已驗證
+- 讀取 `.shader` 並轉成網頁能執行的 shader；ASE 產生的與手寫的 HLSL 都已驗證，包含多個 Pass、Shader Keywords 與 GPU Instancing
 - 材質欄位依 shader 的 Properties 產生；匯出時連同 shader 一起交給 Unity
 - Custom Data 模組與 Custom Vertex Streams
 
@@ -67,7 +67,7 @@
 
 | 項目 | 原因 |
 |---|---|
-| 手寫的 HLSL shader | 簡單的可能已經能用，但還沒有拿實際的檔案與 Unity 比對；是下一步 |
+| 自訂 shader 的 Stencil、GrabPass、UsePass、Cube／3D 貼圖、附加光源與環境反射 | 遇到時會寫出來，不會默默畫錯 |
 | Shader Graph | 檔案裡沒有 HLSL，要另外解析節點 |
 | Lights | 每顆粒子帶一盞燈，要有場景物件才看得出效果 |
 | Collision 的 World 模式 | 需要 Unity 場景裡的物件 |

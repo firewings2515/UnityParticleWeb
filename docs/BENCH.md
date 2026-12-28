@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-28，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**872 個案例中 868 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-28，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**961 個案例中 957 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -173,10 +173,11 @@ Unity 的 Tight 外框由內部演算法產生，沒有公開規則。網頁用�
 | 預設資料 | Position、Normal、Color、UV；拖尾也一樣 |
 | TEXCOORD 沒填滿 | 缺的 z 是 0、w 是 1。整組都沒有時，讀到的是前一組的內容 |
 | 沒有加入的資料 | Normal 是 (0,0,1)、Tangent 是 (1,0,0,1)、Color 是白色。Mesh 粒子即使沒加 Tangent，仍會讀到網格自己的切線 |
-| 位置 | 頂點已經在世界座標，物件轉世界的矩陣是單位矩陣，Mesh 也一樣 |
+| 位置 | 頂點已經在世界座標，物件轉世界的矩陣是單位矩陣，Mesh 也一樣。例外是下一列 |
+| GPU Instancing | Pass 寫了 `#pragma instancing_options procedural:…`、用 Mesh 模式、Renderer 的 Enable Mesh GPU Instancing 開啟（預設）時，頂點、法線、切線是網格自己的，物件空間是每顆粒子的，含大小、旋轉與 Pivot |
 | Center、Size | Center 是世界座標；Size 是粒子自己的大小，不含物件縮放 |
 | AnimFrame | 影格編號加上混合比例，例如 1.9998 |
-| Mesh 的第二組 UV | 沒有時用第一組 |
+| Mesh 的第二組 UV | 沒有時用第一組。內建 Cube、Sphere、Capsule、Cylinder 有光照貼圖用的第二組 |
 | Frame over Time、Start Frame | 數值最多是 0.9999，所以剛好在交界時還是前一格 |
 | 粒子顏色 | 漸層與 sRGB 轉 Linear 都只有 8 位元精度，捨入方式也照著做；腳本讀到的 `GetCurrentColor` 會差 1～2 |
 | 材質的 Color | 轉成 Linear；大於 1 的部分用 2.2 次方。標記 `[HDR]` 的顏色與 Vector 不轉換 |
@@ -184,15 +185,36 @@ Unity 的 Tight 外框由內部演算法產生，沒有公開規則。網頁用�
 | Custom Data | 比粒子年齡慢一個模擬步；每個分量有各自的亂數；Color 不轉 Linear，也不限制在 1 以內；沒用到的分量是 0 |
 | 四邊形 | 沿左上到右下的對角線切開 |
 
+### 手寫的 shader
+
+| 項目 | Unity（URP）的行為 |
+|---|---|
+| 畫哪些 Pass | 每個物件最多畫三個，順序固定，與檔案裡的先後無關：沒有 LightMode 或 `SRPDefaultUnlit`、`UniversalForward`、`UniversalForwardOnly`，各取檔案裡的第一個 |
+| 不畫的 Pass | `LightweightForward`、`ForwardAdd`、`Universal2D`、`UniversalGBuffer` 與自訂名稱 |
+| 變成洋紅色 | 有 `Always`、`ForwardBase`、`Vertex`、`PrepassBase`、`VertexLMRGBM`、`VertexLM` 的 Pass 時，即使另有正常的 Pass 也一樣（前三個實測，後三個依原始碼）；Surface Shader 也是 |
+| SubShader 的取捨 | 第一個沒有 RenderPipeline 標籤或標籤是 `UniversalPipeline` 的；都沒有就用第一個。不看 LOD 與 `#pragma target` |
+| SubShader 的 LightMode | 套用到沒有自己寫的 Pass |
+| GrabPass | 佔掉沒有 LightMode 的位置，所以後面沒有 LightMode 的 Pass 不會畫；實際的 shader 還會讓已經畫好的背景變黑 |
+| 頂點資料 | TEXCOORD0～7 共 8 組 |
+| 裁切空間 | D3D 畫到貼圖時上下顛倒：`UNITY_MATRIX_P` 的 y 是負的，`_ProjectionParams.x` 是 −1，所以在裁切空間往上移會變成往下。`unity_CameraProjection` 不受影響 |
+| 不在 Properties 的貼圖 | 灰色，`_ST` 與 `_TexelSize` 是 0 |
+| `_GlossyEnvironmentColor` | 環境光 × Lighting 視窗的 Intensity Multiplier（反射）；網頁當成 1。shader 開啟 `_ENVIRONMENTREFLECTIONS_OFF` 時，PBR 會用它當成環境反光 |
+| Built-in 的光源變數 | `_LightColor0`、`_WorldSpaceLightPos0`、`UNITY_LIGHTMODEL_AMBIENT` 都是 0；`ShadeSH9` 是環境光 |
+
 測試用的 shader：
 
 - `src/bench/shaders/` 是自己寫的，在版控裡。
 - `shader-lty-*` 與 `shader-sinc-*` 使用兩個實際的 ASE 特效 shader，找不到作者的授權說明，所以只在本機使用，放在 `external/shaders/`（`LTY.shader`、`SinC.shader`），不進版控。沒有檔案時這些案例會自動略過。
+- `shader-ess-*`、`shader-nova-*`、`shader-inno-*`、`sample-*` 使用公開專案的 shader，只在本機使用：把各專案放進同一個資料夾，執行 `node scripts/pack-samples.mjs <資料夾>`，會打包成不進版控的 `external/samples.json`。設定環境變數 `BENCH_SAMPLES=1` 再執行 `npm run bench:unity` 才會加入。來源是 NOVA Shader、VFX Essential、InnoGames（都是 MIT）與 Soung 的收集（授權不一）。`sample-*` 是每個檔案都用預設值畫一次，不算在上面的 961 個裡；沒有這些檔案時，案例數會少 51 個。
+- 218 個樣本有 208 個一致：136 個真的有畫面，19 個兩邊都是洋紅色，53 個用預設值時兩邊都看不到。其餘 10 個：4 個使用 GrabPass（Unity 會把背景變黑）、`soung-91` 也是同樣的現象，2 個讀 Cube 貼圖、1 個是 NOVA 的扭曲後製（網頁都明確拒絕），2 個在 Unity 編譯失敗、網頁仍能畫。
 - 時間相關的案例，Unity 端把 `_Time` 換成測試指定的時間，才能在同一刻截圖。
 
 ## 仍有的差異
 
-- **自訂 shader 的範圍**：只畫第一個會顯示的 Pass。不支援 Tessellation、Geometry、Surface Shader、Shader Graph、2D 以外的貼圖。霧、陰影與附加光源當成沒有。
+- **自訂 shader 不能用的**（材質顯示洋紅色並寫出原因）：Tessellation、Geometry、Surface Shader、Shader Graph、2D 以外的貼圖、用陣列當頂點或像素函式的輸入輸出，以及不認得的函式。
+- **自訂 shader 沒有作用的**：Stencil、UsePass、GrabPass、SV_Depth（會在材質欄位提示）；霧、陰影、附加光源、環境反射與 Clear Coat 當成沒有。
+- **網頁比 Unity 寬鬆**：少引用檔案的 shader，Unity 可能編譯失敗，網頁仍然能畫。
+- **內建 Sphere、Capsule、Cylinder 的第二組 UV**：網頁用第一組代替，只影響讀取 UV2 的 shader。
 - **Vertex Streams**：不支援 RotationSpeed、Varying Random、Noise、MeshIndex 等幾種；拖尾只有預設資料。
 
 - **Animator 的範圍**：每個狀態只有一個轉換，由 Exit Time 觸發。沒有參數條件、多個 Layer、Avatar Mask、2D Blend Tree 與中斷過渡。
@@ -206,7 +228,7 @@ Unity 的 Tight 外框由內部演算法產生，沒有公開規則。網頁用�
 - **剛好落在步邊界的粒子（`prewarm-rate`、`speed-10` 未通過）**：受浮點捨入影響，偶爾差一步或陣列順序不同，例如 `prewarm-rate` 有一顆粒子的顏色差 0.036，`speed-10` 有兩顆粒子的前後順序對調。
 - **系統的 Order 與距離都完全相同**：網頁讓清單下方的在上面；由匯入工具產生、同材質的 prefab 在 Unity 執行時也是如此。但這不是 Unity 保證的規則：不同材質時由材質決定，手動重新啟用某個物件也會改變先後。要固定先後請設 Order in Layer。
 - **沒有測的排序**：排序值完全相同的粒子。
-- **Lit 的環境反射**：網頁沒有，只有一盞方向光與單色環境光；測試時 Unity 端也關閉反射。實際場景的 Reflection Probe、天空盒、陰影和其他光源會讓 Lit 粒子看起來不同。
+- **Lit 的環境反射**：網頁沒有，只有一盞方向光與單色環境光；測試時 Unity 端的反射貼圖是空的。實際場景的 Reflection Probe、天空盒、陰影和其他光源會讓 Lit 粒子看起來不同。
 - **內建網格**：Cube、Quad、Plane、Cylinder 的形狀與 Unity 相同，Sphere 和 Capsule 只是很接近。Cylinder 端面在 Unity 的切線不規則，貼 Normal Map 時會不同。
 - **沒死完的拖尾**：Die with Particles 關閉時，Unity 的粒子數會包含已死亡但拖尾還在的粒子，網頁不包含。
 - **粒子剛好在 Orbital／Radial 的中心出生（`src-mr-center` 未通過）**：這時沒有方向可言。Unity 在 World 模擬時把座標換算的捨入誤差當成方向，這顆粒子會往任意方向偏一點（實測速度差 0.03），無法重現；Local 模擬時一致。

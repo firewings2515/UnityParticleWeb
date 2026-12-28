@@ -15,7 +15,7 @@ namespace ParticleWeb
     public static class Importer
     {
         public const string Format = "unity-particle-web";
-        const int Version = 7;
+        const int Version = 8;
         const string Root = "Assets/ParticleWeb";
         const string Title = "Particle Web";
 
@@ -246,7 +246,34 @@ namespace ParticleWeb
             if (s.trails != null && s.trails.enabled && !string.IsNullOrEmpty(s.renderer.trailMaterial?.shader)) yield return s.renderer.trailMaterial;
         }
         static ShaderFile ShaderText(EffectData data, string name) { return data.shaders?.FirstOrDefault(s => s.name == name); }
-        static bool ReadsDepth(EffectData data, string name) { var s = ShaderText(data, name); return s != null && Regex.IsMatch(s.source, "_CameraDepthTexture|SCENE_DEPTH|SampleSceneDepth"); }
+        static bool ReadsDepth(EffectData data, string name) { return Regex.IsMatch(Whole(data.shaders, name), "_CameraDepthTexture|SCENE_DEPTH|SampleSceneDepth"); }
+        static bool Include(ShaderFile s) { return Regex.IsMatch(s.name, @"\.(hlsl|cginc|glslinc|cg)$"); }
+        const string IncludePath = @"(#[ \t]*include(?:_with_pragmas)?[ \t]*)[""<](?!Packages/com\.unity\.)([^"">\r\n]+)["">]";
+        /// <summary>A shader with all that it includes from the effect.</summary>
+        public static string Whole(ShaderFile[] files, string name)
+        {
+            var text = new System.Text.StringBuilder();
+            var seen = new HashSet<string>();
+            var next = new Queue<string>(new[] { name });
+            while (next.Count > 0)
+            {
+                var at = next.Dequeue();
+                var file = seen.Add(at) && files != null ? files.FirstOrDefault(f => f.name == at) : null;
+                if (file == null) continue;
+                text.AppendLine(file.source);
+                foreach (Match m in Regex.Matches(file.source, IncludePath)) next.Enqueue(m.Groups[2].Value.Split('/').Last());
+            }
+            return text.ToString();
+        }
+        /// <summary>Everything lands in one folder, so what is included from the effect goes by its bare name.</summary>
+        static string Flat(ShaderFile[] files, string source)
+        {
+            return Regex.Replace(source, IncludePath, m =>
+            {
+                var file = m.Groups[2].Value.Split('/').Last();
+                return files.Any(f => f.name == file) ? m.Groups[1].Value + "\"" + Safe(file, "Include.hlsl") + "\"" : m.Value;
+            });
+        }
 
         /// <summary>The shaders that come with the effect. One of the same name that the project has already is used as it is.</summary>
         static Dictionary<string, Shader> Shaders(EffectData data, IEnumerable<Mat> used, string folder, List<string> warnings)
@@ -259,8 +286,8 @@ namespace ParticleWeb
                 for (int i = 2; found.Values.Any(s => AssetDatabase.GetAssetPath(s) == path); i++) path = folder + "/" + Safe(name.Split('/').Last(), "Shader") + " " + i + ".shader";
                 var there = Shader.Find(name);
                 if (there && (text == null || AssetDatabase.GetAssetPath(there) != path)) { found[name] = there; if (text != null) warnings.Add("專案裡已經有 shader「" + name + "」，直接使用它，沒有用設定檔裡的。"); continue; }
-                foreach (var s in data.shaders.Where(s => Regex.IsMatch(s.name, @"\.(hlsl|cginc|glslinc)$"))) Write(folder + "/" + Safe(s.name, "Include.hlsl"), s.source);
-                var source = text.source;
+                foreach (var s in data.shaders.Where(Include)) Write(folder + "/" + Safe(s.name, "Include.hlsl"), Flat(data.shaders, s.source));
+                var source = Flat(data.shaders, text.source);
 #if UNITY_6000_0_OR_NEWER
                 // Older versions of Amplify Shader Editor declare what URP declares itself since Unity 6.
                 source = Regex.Replace(source, @"^[ \t]*uniform\s+float4\s+_CameraDepthTexture_TexelSize\s*;[ \t]*\r?$", "", RegexOptions.Multiline);

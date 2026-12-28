@@ -1,35 +1,44 @@
 import { glslType, HELPERS, mangle, Module, Writer, zero, type Field, type Type } from './hlsl';
-import { DEFINES, LIBRARY } from './library';
+import { DEFINES, LATE, INSTANCED, LIBRARY } from './library';
 import { Preprocessor } from './preprocess';
-import { drawnPasses, ShaderError, type ShaderPass, type ShaderSource } from './shaderlab';
+import { BUILTIN_FILES } from './builtin';
+import { drawnPasses, legacyPass, ShaderError, type ShaderPass, type ShaderSource } from './shaderlab';
 
 export interface Uniform { name: string; /** As the GLSL calls it. */ glsl: string; kind: 'float' | 'int' | 'bool' | 'vector' | 'matrix' | 'texture'; n: number }
+/** All that is drawn of a shader, in order. */
+export interface Translation { passes: Translated[]; /** Coordinates that any of them reads. */ coordinates: number; notes: string[] }
 export interface Translated {
   pass: ShaderPass;
-  /** Declarations and functions, ending in `hz_run()`, which reads hz_position, hz_normal, hz_tangent, hz_color and hz_uv[4] and sets hz_clip4. */
+  /** Declarations and functions, ending in `hz_run()`, which reads hz_position, hz_normal, hz_tangent, hz_color and hz_uv[8] and sets hz_clip4. */
   vertex: string;
   /** The whole fragment shader. */
   fragment: string;
   uniforms: Uniform[];
   /** Coordinates that the vertex function reads: one past the last. */
   coordinates: number;
+  /** Reads hz_object, the way from the space of the particle to the world, and hz_unobject, the way back. */
+  instanced: boolean;
   needsScene: boolean;
   /** What differs from Unity, for people. */
   notes: string[];
 }
 
 /** URP's own files, which library.ts stands in for. */
-const KNOWN = /^Packages\/com\.unity\.(?:render-pipelines\.(?:core|universal)|shadergraph)\/|^(?:UnityCG|UnityShaderVariables|UnityInstancing|HLSLSupport|Lighting|AutoLight|UnityUI)\.cginc$/;
-let library: Module | null = null, defined: Preprocessor | null = null;
-function base(): { module: Module; defines: Preprocessor } {
-  if (!library || !defined) {
-    defined = new Preprocessor();
-    for (const d of DEFINES) defined.define(d);
-    library = new Module();
-    library.add(defined.run(LIBRARY));
-  }
-  return { module: library, defines: defined };
+const KNOWN = /^Packages\/com\.unity\.(?:render-pipelines\.(?:core|universal)|shadergraph)\/|^(?:UnityShaderVariables|UnityInstancing|HLSLSupport)\.cginc$/;
+interface Base { module: Module; defines: Preprocessor }
+const bases: Base[] = [];
+function base(instanced: boolean): Base {
+  return bases[+instanced] ??= (() => {
+    const defines = new Preprocessor(), module = new Module();
+    for (const d of instanced ? [...DEFINES, ...INSTANCED] : DEFINES) defines.define(d);
+    module.add(defines.run(LIBRARY));
+    return { module, defines };
+  })();
 }
+/** Whether Unity draws its meshes with GPU instancing, where the space of the object is that of the single particle. */
+const INSTANCING = /^[ \t]*#[ \t]*pragma[ \t]+instancing_options[ \t][^\n]*\bprocedural[ \t]*:/m;
+/** Given by the vertex shader, not by the material. */
+const OBJECT = ['unity_ObjectToWorld', 'unity_WorldToObject'];
 /** Names the library sets itself. */
 export const BUILTINS = new Set(LIBRARY.split('\n').filter(l => /^(?:float|sampler2D)[\dx]*\s[^(]*;$/.test(l)).flatMap(l => l.replace(/^\w+\s/, '').replace(';', '').split(',').map(s => s.trim())));
 
@@ -48,11 +57,19 @@ export function variant(code: string, wanted: readonly string[]): string[] {
 const key = (s: string) => { const k = s.toUpperCase(); return /^(?:TEXCOORD|COLOR|SV_TARGET)$/.test(k) ? `${k}0` : k; };
 interface Slot { semantic: string; type: Type; path: string; flat: boolean }
 
-export function translate(shader: ShaderSource, keywords: readonly string[], files = new Map<string, string>()): Translated {
-  const passes = drawnPasses(shader), pass = passes.find(p => /^UniversalForward/.test(p.lightMode)) ?? passes[0], notes: string[] = [];
-  if (!pass) throw new ShaderError('沒有 URP 會畫出來的 Pass');
-  if (passes.length > 1) notes.push(`有 ${passes.length} 個會畫出來的 Pass，目前只畫「${pass.name || '第一個'}」`);
-  const { module: lib, defines } = base(), pre = new Preprocessor(files, path => KNOWN.test(path));
+export function translate(shader: ShaderSource, keywords: readonly string[], files = new Map<string, string>()): Translation {
+  const old = legacyPass(shader), notes: string[] = [];
+  if (old) throw new ShaderError(`LightMode「${old.lightMode}」是 Built-in 管線的 Pass，URP 不支援（Unity 編輯器裡也是洋紅色）`);
+  const passes = drawnPasses(shader).map((p, i) => { try { return onePass(p, keywords, files); } catch (e) { throw e instanceof ShaderError && i ? new ShaderError(`Pass「${p.name || i + 1}」：${e.message}`) : e; } });
+  if (!passes.length) notes.push(shader.passes.some(p => p.grab) ? '有 GrabPass，URP 不支援：這個 shader 在 Unity 裡不會畫出來，還會讓後面的畫面變黑' : `沒有 URP 會畫出來的 Pass（LightMode：${[...new Set(shader.passes.map(p => p.lightMode || '未指定'))].join('、')}），在 Unity 裡也看不到，除非專案另外加了 Renderer Feature`);
+  for (const p of shader.passes) if (p.from) notes.push(`UsePass「${p.from}」沒有畫：它在另一個 shader 裡`);
+  if (passes.some(p => p.pass.state.stencil)) notes.push('Stencil 設定沒有作用');
+  return { passes, notes: [...new Set([...notes, ...passes.flatMap(p => p.notes)])], coordinates: Math.max(0, ...passes.map(p => p.coordinates)) };
+}
+
+function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<string, string>): Translated {
+  const notes: string[] = [];
+  const instanced = INSTANCING.test(pass.code), { module: lib, defines } = base(instanced), pre = new Preprocessor(new Map([...BUILTIN_FILES, ...files]), path => KNOWN.test(path));
   for (const [k, v] of defines.macros) pre.macros.set(k, v);
   for (const k of variant(pass.code, keywords)) pre.define(`${k} 1`);
   const text = pre.run(pass.code);
@@ -62,6 +79,7 @@ export function translate(shader: ShaderSource, keywords: readonly string[], fil
   for (const [k, v] of lib.types) module.types.set(k, v);
   for (const [k, v] of lib.globals) module.globals.set(k, v);
   for (const [k, v] of lib.functions) module.functions.set(k, v);
+  module.add(pre.run(LATE));
   module.add(text);
   const entry = (kind: string) => {
     const name = pre.pragmas.map(p => /^(\w+)\s+(\w+)/.exec(p)).find(m => m?.[1] === kind)?.[2];
@@ -75,6 +93,8 @@ export function translate(shader: ShaderSource, keywords: readonly string[], fil
 
   /** Everything with a semantic in a value, however deep. */
   const slots = (type: Type, path: string, semantic: string, flat = false): Slot[] => {
+    // It would translate, but brought the browser's graphics process down when it was tried.
+    if (type.k === 'array' && semantic) throw new ShaderError(`不支援用陣列當輸入或輸出（${semantic}），請改成分開的欄位`);
     if (type.k !== 'struct') return [{ semantic: key(semantic), type, path, flat }];
     return module.structs.get(type.name)!.flatMap((f: Field) => slots(f.type, `${path}.${mangle(f.name)}`, f.semantic, f.flat));
   };
@@ -86,7 +106,7 @@ export function translate(shader: ShaderSource, keywords: readonly string[], fil
   let coordinates = 0;
   const offered = (s: string): [string, Type] | null => {
     const m = /^TEXCOORD(\d+)$/.exec(s), four: Type = { k: 'num', base: 'float', n: 4 };
-    if (m) { if (+m[1] < 4) { coordinates = Math.max(coordinates, +m[1] + 1); return [`hz_uv[${m[1]}]`, four]; } return ['vec4(0.0)', four]; }
+    if (m) { if (+m[1] < 8) { coordinates = Math.max(coordinates, +m[1] + 1); return [`hz_uv[${m[1]}]`, four]; } return ['vec4(0.0)', four]; }
     if (s === 'POSITION' || s === 'SV_POSITION') return ['hz_position', four];
     if (s === 'NORMAL') return ['vec4(hz_normal, 0.0)', four];
     if (s === 'TANGENT') return ['hz_tangent', four];
@@ -148,16 +168,28 @@ export function translate(shader: ShaderSource, keywords: readonly string[], fil
 
   const varyings = (way: 'in' | 'out') => [...(way === 'out' ? passed : used)].filter(([k]) => used.has(k)).map(([k, s]) => `${s.flat || whole(s.type) ? 'flat ' : ''}${way} ${glslType(s.type)} v_${k};`).join('\n');
   for (const [k, s] of used) if (s.type.k === 'num' && s.type.base !== 'bool') lines.push(`v_${k} = ${s.path};`);
-  const all = new Map([...vs.uniforms, ...fs.uniforms]), uniforms: Uniform[] = [];
-  for (const { name, type } of all.values()) {
-    if (type.k === 'tex') uniforms.push({ name, glsl: mangle(name), kind: 'texture', n: 0 });
-    else if (type.k === 'num') uniforms.push({ name, glsl: mangle(name), kind: type.rows ? 'matrix' : type.n > 1 ? 'vector' : type.base === 'float' ? 'float' : type.base === 'bool' ? 'bool' : 'int', n: type.n });
+  lines.unshift(...vs.start()); body.unshift(...fs.start());
+  const all = new Map([...vs.uniforms, ...fs.uniforms]), uniforms: Uniform[] = [], places = new Map([vs, fs].flatMap(w => [...w.uniforms.values()].map(g => [w.uniform(g.name), g] as const)));
+  // They come along from the vertices, each row a column as all matrices do.
+  let vertexCode = vs.code(), fragmentCode = fs.code();
+  if (instanced) OBJECT.forEach((name, i) => {
+    const line = `uniform mat4x4 ${mangle(name)};`, own = ['hz_object', 'hz_unobject'][i];
+    vertexCode = vertexCode.replace(line, `#define ${mangle(name)} ${own}`);
+    if (!fragmentCode.includes(line)) return;
+    fragmentCode = fragmentCode.replace(line, `flat in mat4 v_${own};\n#define ${mangle(name)} v_${own}`);
+    vertexCode = `flat out mat4 v_${own};\n${vertexCode}`; lines.push(`v_${own} = ${own};`);
+  });
+  for (const [glsl, { name, type }] of places) {
+    if (instanced && OBJECT.includes(name) && glsl === mangle(name)) continue;
+    if (glsl !== mangle(name) && (BUILTINS.has(name) || type.k === 'tex')) throw new ShaderError(`不支援改寫 ${name}`);
+    if (type.k === 'tex') uniforms.push({ name, glsl, kind: 'texture', n: 0 });
+    else if (type.k === 'num') uniforms.push({ name, glsl, kind: type.rows ? 'matrix' : type.n > 1 ? 'vector' : type.base === 'float' ? 'float' : type.base === 'bool' ? 'bool' : 'int', n: type.n });
     else throw new ShaderError(`不支援的全域變數 ${name}`);
   }
   notes.push(...vs.notes, ...fs.notes);
   return {
-    pass, uniforms, coordinates, notes: [...new Set(notes)], needsScene: all.has('_CameraDepthTexture') || all.has('_CameraOpaqueTexture'),
-    vertex: `${HELPERS(false)}\nvec4 hz_position, hz_tangent, hz_color, hz_uv[4], hz_clip4;\nvec3 hz_normal;\n${varyings('out')}\n${vs.code()}\nvoid hz_run() {\n${lines.join('\n')}\n}\n`,
-    fragment: `${HELPERS(true)}\nout vec4 hz_out;\n${varyings('in')}\n${fs.code()}\nvoid main() {\n${body.join('\n')}\n}\n`,
+    pass, uniforms, coordinates, instanced, notes: [...new Set(notes)], needsScene: all.has('_CameraDepthTexture') || all.has('_CameraOpaqueTexture'),
+    vertex: `${HELPERS(false)}\nvec4 hz_position, hz_tangent, hz_color, hz_uv[8], hz_clip4;\nvec3 hz_normal;\nmat4 hz_object, hz_unobject;\n${varyings('out')}\n${vertexCode}\nvoid hz_run() {\n${lines.join('\n')}\n}\n`,
+    fragment: `${HELPERS(true)}\nout vec4 hz_out;\n${varyings('in')}\n${fragmentCode}\nvoid main() {\n${body.join('\n')}\n}\n`,
   };
 }

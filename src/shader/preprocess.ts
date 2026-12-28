@@ -48,8 +48,10 @@ export class Preprocessor {
         else if (word === 'pragma') this.pragmas.push(rest.trim());
         else if (word === 'include' || word === 'include_with_pragmas') {
           const path = /["<]([^">]+)[">]/.exec(rest)?.[1] ?? rest, name = path.split('/').at(-1)!, text = this.files.get(name);
+          // A path into Unity's packages never means a file of one's own that is called the same.
+          if (this.known(path)) continue;
           if (text !== undefined) { if (!this.seen.has(name)) { if (/#\s*pragma\s+once/.test(text)) this.seen.add(name); out.push(this.run(text, depth + 1)); } }
-          else if (!this.known(path)) this.missing.add(path);
+          else this.missing.add(path);
         } else if (word === 'error') throw new ShaderError(`shader 裡的 #error：${rest}`);
       }
       // Kept by the lines above it only if they are on.

@@ -2,7 +2,7 @@
 
 在瀏覽器裡用接近 Unity Inspector 的方式編輯粒子系統，並讓粒子搭配 shader 材質的畫面盡量接近 Unity 6 URP。
 
-- 目前階段：內建模組與 URP 粒子材質已完成，自訂 shader 支援 ASE 產生的檔案，手寫 HLSL 還沒驗證；進度見 [docs/ROADMAP.md](docs/ROADMAP.md)
+- 目前階段：內建模組與 URP 粒子材質已完成，自訂 shader 支援 ASE 產生的與手寫的 HLSL；進度見 [docs/ROADMAP.md](docs/ROADMAP.md)
 - 研究報告：[docs/RESEARCH.md](docs/RESEARCH.md)
 
 ## 執行
@@ -25,7 +25,7 @@ npm run dev
 
 ## Unity 一致性測試
 
-`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 868/872 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
+`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 957/961 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
 
 ## 目前支援
 
@@ -36,7 +36,7 @@ npm run dev
 - 外觀：Color／Size／Rotation 的 over Lifetime 與 by Speed、Texture Sheet Animation、Trails、Sub Emitters
 - Renderer：四種 Billboard、Mesh（內建網格或上傳 OBJ）、Render Alignment、Pivot、Flip、Allow Roll、Normal Direction、排序
 - 材質：URP Particles 的 Unlit、Simple Lit、Lit；混合模式、Color Mode、Alpha Clipping、Emission（HDR）、Normal／Metallic／Specular Map、Flip-Book Blending、Soft Particles、Camera Fading、Distortion
-- 自訂 shader：上傳 `.shader`（含它引用的 `.hlsl`），欄位依 Properties 產生；Custom Data 與 Custom Vertex Streams
+- 自訂 shader：上傳 `.shader`（含它引用的 `.hlsl`），欄位依 Properties 產生；多個 Pass、Shader Keywords、GPU Instancing、Custom Data 與 Custom Vertex Streams
 - 預覽：移動發射器、地面、方向光與環境光（只用來預覽，不會存進檔案）
 - 節點層級：父子關係、空物件、Scale 與三種 Scaling Mode。在 Hierarchy 拖曳，或用 Alt＋方向鍵調整
 - 渲染順序：Sorting Layer、Order in Layer、Sorting Priority、Sorting Fudge、離相機的距離

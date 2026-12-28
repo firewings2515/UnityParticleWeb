@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { cross } from '../core/math';
 import { getMesh, tangents } from '../core/meshes';
-import type { ParticleSystemConfig, Vec3 } from '../core/types';
+import type { MaterialConfig, ParticleSystemConfig, Vec3 } from '../core/types';
 import { ribbon, type Lines, type RibbonMesh } from '../core/trails';
 import type { InstanceBuffers, ParticleSim } from '../core/simulation';
 import { isCustom, renderQueue } from '../shader/registry';
-import { customMaterial, syncCamera, syncCustom, wasCustom } from './customMaterial';
+import { customMaterial, passCount, syncCamera, syncCustom, wasCustom } from './customMaterial';
 import { SourceView } from './sourceView';
 import { createParticleMaterial, syncLayout, syncMaterial, syncParticleMaterial } from './particleMaterial';
 
@@ -21,6 +21,8 @@ export class ParticleView {
   private lines: Lines = { data: [], ends: [] };
   private strip: RibbonMesh | null = null;
   private mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  /** For the passes after the first, of the particles and of the trails. */
+  private more: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[][] = [[], []];
   private buffers!: InstanceBuffers;
   private capacity = 0;
   private source: SourceView;
@@ -45,6 +47,7 @@ export class ParticleView {
       const m = getMesh(this.shape), index: number[] = [];
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(m.positions), 3));
       g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(m.uvs), 2));
+      if (m.uvs2) g.setAttribute('uv1', new THREE.BufferAttribute(new Float32Array(m.uvs2), 2));
       g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(m.normals), 3));
       g.setAttribute('tangent', new THREE.BufferAttribute(new Float32Array(tangents(m)), 4));
       // Unity's front faces are clockwise.
@@ -67,13 +70,35 @@ export class ParticleView {
     this.mesh.geometry = g;
   }
 
+  /** Draws the rest of the passes of a shader of the effect's own, right after the first. */
+  private rest(first: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>, trail: boolean, m: MaterialConfig, on: boolean, time: number) {
+    const list = this.more[+trail], n = on && isCustom(m) ? passCount(m) : 1;
+    if (n === 0) first.visible = false;
+    for (const extra of list.splice(Math.max(0, n - 1))) { extra.removeFromParent(); extra.material.dispose(); }
+    for (let i = 1; i < n; i++) {
+      let extra = list[i - 1];
+      if (!extra) {
+        list.push(extra = new THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>(first.geometry, createParticleMaterial(trail)));
+        const it = extra;
+        it.frustumCulled = false;
+        it.onBeforeRender = (_r, _s, camera) => syncCamera(it.material, camera as THREE.PerspectiveCamera);
+        this.object.add(it);
+      }
+      extra.geometry = first.geometry;
+      extra.renderOrder = first.renderOrder + i / 8;
+      extra.material = customMaterial(extra.material, m, this.cfg, trail, i);
+      if (!trail) syncLayout(extra.material, this.cfg, this.sim.toWorld.size, this.sim.home.rotation);
+      syncCustom(extra.material, m, time);
+    }
+  }
+
   /** `place` counts the systems drawn before this one. */
   update(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number) {
     this.source.update(place * 2 + 10);
     this.updateTrail(camera, forward, up, lead, place);
     const { cfg, mesh } = this;
     mesh.visible = cfg.particles && this.sim.place.active && cfg.renderer.enabled && cfg.renderer.renderMode !== 'None' && this.sim.count > 0;
-    if (!mesh.visible) return;
+    if (!mesh.visible) return this.rest(mesh, false, cfg.renderer.material, false, 0);
     const shape = cfg.renderer.renderMode === 'Mesh' ? cfg.renderer.mesh : '';
     const m = cfg.renderer.material, custom = isCustom(m);
     if (this.capacity < this.sim.count || shape !== this.shape || custom !== this.streams) this.shape = shape, this.streams = custom, this.allocate(Math.max(this.sim.count, Math.min(cfg.main.maxParticles, Math.max(64, this.sim.count * 2))));
@@ -90,15 +115,16 @@ export class ParticleView {
       mesh.material = customMaterial(mesh.material, m, cfg, false);
       syncLayout(mesh.material, cfg, this.sim.toWorld.size, this.sim.home.rotation);
       syncCustom(mesh.material, m, this.sim.time + lead);
-      return;
+      return this.rest(mesh, false, m, true, this.sim.time + lead);
     }
+    this.rest(mesh, false, m, false, 0);
     if (wasCustom(mesh.material)) { mesh.material.dispose(); mesh.material = createParticleMaterial(); }
     syncParticleMaterial(mesh.material, cfg, this.sim.toWorld.size, this.sim.home.rotation);
   }
 
   private updateTrail(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number) {
     const { cfg, sim } = this, on = cfg.particles && cfg.trails.enabled && sim.place.active && cfg.renderer.enabled;
-    if (!on) { if (this.trail) this.trail.visible = false; return; }
+    if (!on) { if (this.trail) { this.trail.visible = false; this.rest(this.trail, true, cfg.renderer.trailMaterial, false, 0); } return; }
     if (!this.trail) {
       this.trail = new THREE.Mesh(new THREE.BufferGeometry(), createParticleMaterial(true));
       const { trail } = this;
@@ -110,7 +136,7 @@ export class ParticleView {
     sim.lines(lines, lead);
     const points = lines.data.length / 9;
     trail.visible = points > 0;
-    if (!points) return;
+    if (!points) return this.rest(trail, true, cfg.renderer.trailMaterial, false, 0);
     if (!this.strip || this.strip.index.length < points * 6) {
       const n = Math.max(64, points * 2), g = new THREE.BufferGeometry();
       this.strip = { position: new Float32Array(n * 6), color: new Float32Array(n * 8), uv: new Float32Array(n * 4), index: new Uint32Array(n * 6) };
@@ -124,7 +150,8 @@ export class ParticleView {
     for (const a of [...Object.values(trail.geometry.attributes), trail.geometry.index!] as THREE.BufferAttribute[]) a.needsUpdate = true;
     trail.renderOrder = place * 2 + 11;
     const m = cfg.renderer.trailMaterial;
-    if (isCustom(m)) { trail.material = customMaterial(trail.material, m, cfg, true); syncCustom(trail.material, m, sim.time + lead); return; }
+    if (isCustom(m)) { trail.material = customMaterial(trail.material, m, cfg, true); syncCustom(trail.material, m, sim.time + lead); return this.rest(trail, true, m, true, sim.time + lead); }
+    this.rest(trail, true, m, false, 0);
     if (wasCustom(trail.material)) { trail.material.dispose(); trail.material = createParticleMaterial(true); }
     syncMaterial(trail.material, m, false);
   }
@@ -139,6 +166,7 @@ export class ParticleView {
   dispose() {
     this.object.removeFromParent();
     this.source.dispose();
+    for (const x of this.more.flat()) x.material.dispose();
     this.trail?.geometry.dispose();
     this.trail?.material.dispose();
     this.mesh.geometry.dispose();

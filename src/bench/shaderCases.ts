@@ -1,9 +1,15 @@
 import { between, constant, curve, defaultBurst, gradient, key, linearKeys, over, rgba, solid } from '../core/defaults';
 import type { MaterialConfig, MaterialProperty, MinMaxCurve, ParticleSystemConfig, ShaderFile, Vec3, VertexStream } from '../core/types';
+import { loaded } from '../shader/registry';
 import type { BenchCase } from './cases';
+import classic from './shaders/Classic.shader?raw';
+import coords from './shaders/Coords.shader?raw';
 import dissolve from './shaders/Dissolve.shader?raw';
 import language from './shaders/Language.shader?raw';
+import instanced from './shaders/Instanced.shader?raw';
+import passes from './shaders/Passes.shader?raw';
 import shield from './shaders/Shield.shader?raw';
+import shine from './shaders/Shine.shader?raw';
 import streams from './shaders/Streams.shader?raw';
 
 type Edit = (s: ParticleSystemConfig) => void;
@@ -28,7 +34,20 @@ const local = new Map<string, string>();
 export async function loadShaders(read: (path: string) => Promise<ArrayBuffer | null>) {
   await Promise.all(LOCAL.map(async ([id, path]) => { const b = local.has(id) ? null : await read(path); if (b) local.set(id, new TextDecoder().decode(b).replace(/^\uFEFF/, '')); }));
 }
-export const benchShaders = (): ShaderFile[] => [streams, dissolve, shield, language, ...local.values()].map(source => ({ name: nameOf(source), source }));
+/** Any number of shaders by others, each drawn once as it comes: external/samples.json, made by scripts/pack-samples.mjs. */
+interface Samples { repo: string; inc: [string, string][]; files: [string, string][] }
+export const SAMPLES = 'external/samples.json';
+let samples: ShaderFile[] = [], includes: ShaderFile[] = [];
+export async function loadSamples(read: (path: string) => Promise<ArrayBuffer | null>) {
+  const b = await read(SAMPLES);
+  if (!b) return;
+  const all = JSON.parse(new TextDecoder().decode(b)) as Samples[], once = new Map(all.flatMap(r => r.inc).reverse());
+  includes = [...once].map(([name, source]) => ({ name, source }));
+  // Many carry the same name, so each gets one of its own.
+  samples = all.flatMap(r => r.files.map(([file, source], i) => ({ name: `Sample/${r.repo}-${i}-${file.replace(/\.shader$/, '').replace(/[^\w-]+/g, '_')}`, source })))
+    .map(({ name, source }) => ({ name, source: source.replace(/^\uFEFF/, '').replace(/(^|\n)([ \t]*)Shader\s*"[^"]*"/, `$1$2Shader "${name}"`) }));
+}
+export const benchShaders = (): ShaderFile[] => [...[streams, dissolve, shield, language, instanced, passes, coords, classic, shine, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
 
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
@@ -98,11 +117,123 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   add('shader-queue', G, 'Render Queue 不同的兩個 shader', [draw(dissolve, { _MainTex: RAMP, _Amount: 0, _Source: 2, _Dst: 0, _Src: 1 }, s => { s.main.startSize = constant(1.6); }), draw(language, { _M: LETTER }, s => { s.transform.position.z = -1; })], [1]);
 
   // Shield.
+  const axes: Edit = s => { Object.assign(s.main, { startRotation3D: true, startRotationX: constant(35), startRotationY: constant(25), startRotation: constant(10) }); };
   const ball: Edit = s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: BALL }); s.main.startSize = constant(2.6); };
   add('shader-shield', G, '護盾：頂點波動、邊緣光、接觸面', [wall(), draw(shield, {}, ball)], [1, 40]);
   add('shader-shield-roll', G, '護盾，歪的視角', [wall(), draw(shield, { _Rings: 5, _Wave: [0.3, 5, 2, 0] }, ball)], [25], { camera: roll });
   add('shader-shield-bend', G, '護盾，扭曲後面', [wall(), draw(shield, { _Bend: 0.08, _BumpMap: { map: BUMPS, st: [3, 2, 0, 0] }, _Fade: 0 }, all(ball, s => { s.transform.position.z = -1.2; s.main.startSize = constant(1.8); }))], [1]);
   add('shader-shield-billboard', G, '護盾，用在 Billboard', [wall(), draw(shield, { _Wave: [0, 0, 0, 0], _Fade: 1.2 }, s => { s.transform.position.z = -0.3; s.main.startRotation = constant(20); })], [1]);
+
+  // Written by hand: several passes, all eight sets of coordinates, CG for the Built-in pipeline, URP's lighting functions.
+  add('shader-passes', G, '多個 Pass 的取捨與順序', [wall(), draw(passes, { _Map: LETTER }, s => { s.transform.position.z = -1.4; })], [1]);
+  add('shader-passes-two', G, '多個 Pass，兩個系統重疊', [draw(passes, { _Map: RAMP }, s => { s.transform.position.x = -0.5; }), draw(passes, { _Map: LETTER, _Off: 0.9 }, s => { s.transform.position.x = 0.5; s.transform.position.z = -0.5; })], [1]);
+  add('shader-passes-many', G, '多個 Pass，粒子之間重疊', [one(s => { Object.assign(s.main, { startLifetime: constant(2), startSpeed: constant(0) }); s.emission.bursts = [{ ...defaultBurst(), count: constant(5) }]; Object.assign(s.velocityOverLifetime, { enabled: true }); s.shape.enabled = true; Object.assign(s.shape, { shapeType: 'SingleSidedEdge', radius: 1.2, radiusMode: 'BurstSpread', arc: 360 }); look(s.renderer.material, passes, { _Map: RAMP }); })], [10]);
+  add('shader-passes-trail', G, '多個 Pass 的拖尾', [one(s => { s.main.startSpeed = constant(2); s.main.startSize = constant(0.6); s.transform.rotation = xyz(-30, 60, 0); s.trails.enabled = true; look(s.renderer.trailMaterial, passes, { _Map: RAMP }); })], [40]);
+  const eight = all(custom(1, constant(0.1), constant(0.3), constant(0.5), constant(0.7)), custom(2, constant(0.9), constant(0.6), constant(0.4), constant(0.2)));
+  for (const [id, list] of [['few', []], ['four', ['UV2', 'Custom1XYZW', 'Custom2XYZW', 'AgePercent']], ['all', ['UV2', 'Custom1XYZW', 'Custom2XYZW', 'SizeXYZ', 'AgePercent', 'Velocity', 'InvStartLifetime', 'Center', 'SizeX', 'Rotation3D', 'AnimBlend']]] as [string, VertexStream[]][]) for (const mode of ['Billboard', 'Mesh'] as const) for (const last of [0, 1])
+    add(`shader-coords-${id}${mode === 'Mesh' ? '-mesh' : ''}${last ? '-w' : ''}`, G, `TEXCOORD0–7，${id}，${mode}${last ? '，第 4 個數' : ''}`, [draw(coords, { _Last: last }, all(eight, send(...list), s => { s.renderer.renderMode = mode; }))], [20]);
+  for (const k of ['PLAIN', 'GRAY', 'NORMAL', 'LIGHT', 'SCREEN', 'MATH']) add(`shader-classic-${k.toLowerCase()}`, G, `CG 寫法，MODE_${k}`, [draw(classic, { _MainTex: k === 'PLAIN' || k === 'GRAY' ? LETTER : '', _TintColor: [0.8, 0.5, 0.3, 0.45] }, all(k === 'NORMAL' || k === 'LIGHT' ? ball : () => {}, s => { s.renderer.material.keywords = [`MODE_${k}`]; }))], [1]);
+  add('shader-classic-rim', G, 'CG 寫法，兩個關鍵字', [draw(classic, { _TintColor: [0.5, 0.2, 0.2, 0.5], _Cull: 2 }, all(ball, s => { s.renderer.material.keywords = ['RIM_ON', 'MODE_GRAY']; }))], [1]);
+  for (const [how, id] of ['pbr', 'blinn', 'hand', 'unlit'].entries()) add(`shader-shine-${id}`, G, `URP 光照函式，${id}`, [draw(shine, { _How: how }, ball)], [1], { camera: oblique });
+  const turnedMesh: Edit = s => {
+    Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube', pivot: { x: 0.2, y: -0.1, z: 0 } }); s.transform.scale = { x: 1, y: 1.4, z: 0.8 };
+    Object.assign(s.main, { startSize3D: true, startSizeX: constant(1.5), startSizeY: constant(0.9), startSizeZ: constant(1.2), startRotation3D: true, startRotationX: constant(30), startRotationY: constant(40), startRotationZ: constant(15), scalingMode: 'Hierarchy' });
+  };
+  for (const [show, id] of ['place', 'normal', 'back'].entries()) {
+    add(`shader-instanced-${id}`, G, `GPU Instancing，${id}`, [draw(instanced, { _Show: show, _Out: 0.25 }, turnedMesh)], [1], { camera: oblique });
+    add(`shader-instanced-off-${id}`, G, `GPU Instancing 關閉，${id}`, [draw(instanced, { _Show: show, _Out: 0.25 }, all(turnedMesh, s => { s.renderer.enableGPUInstancing = false; }))], [1], { camera: oblique });
+  }
+  add('shader-instanced-billboard', G, 'GPU Instancing 的 shader 用在 Billboard', [draw(instanced, { _Show: 0, _Out: 0.25 })], [1]);
+  add('shader-instanced-many', G, 'GPU Instancing，每顆大小、角度與位置不同', [draw(instanced, { _Show: 0, _Out: 0.3 }, all(turnedMesh, s => {
+    s.emission.rateOverTime = constant(4); s.emission.bursts = []; Object.assign(s.main, { startSpeed: constant(1), startLifetime: constant(2) }); s.transform.position.y = -1; s.transform.rotation = xyz(-90, 0, 0);
+    Object.assign(s.sizeOverLifetime, { enabled: true, size: curve(linearKeys(0.2, 1)) }); Object.assign(s.rotationOverLifetime, { enabled: true, z: constant(120) });
+  }))], [100]);
+  add('shader-shine-metal', G, 'UniversalFragmentPBR，金屬', [draw(shine, { _How: 0, _Metallic: 0.8, _Smoothness: 0.7 }, ball)], [1]);
+  add('shader-shine-rough', G, 'UniversalFragmentPBR，粗糙、半透明、發光', [wall(), draw(shine, { _How: 0, _Smoothness: 0.1, _BaseColor: [0.3, 0.5, 0.9, 0.5], _Glow: [0.3, 0.1, 0, 1] }, all(ball, s => { s.transform.position.z = -1.2; s.main.startSize = constant(1.8); }))], [1]);
+  add('shader-shine-gloss', G, 'UniversalFragmentBlinnPhong，光滑', [draw(shine, { _How: 1, _Smoothness: 0.9 }, ball)], [1]);
+
+  // By others, as they come.
+  for (const { name } of samples) {
+    const props = loaded(name)?.shader?.props ?? [], maps = [LETTER, { map: NOISE, linear: true }, RAMP];
+    const given: Values = Object.fromEntries(props.filter(p => p.kind === '2D').map((p, i) => [p.name, p.value === 'bump' ? { map: BUMPS, linear: true } : maps[i % 3]]));
+    add(`sample-${name.slice(7)}`, '樣本 Shader', name.slice(7), [wall(), one(s => {
+      s.renderer.material.shader = name; s.renderer.material.properties = values(given);
+      s.main.startSize = constant(2.6); s.main.startColor = solid(rgba(0.9, 0.7, 0.5, 0.8)); s.transform.position.z = -1.4;
+      all(custom(1, constant(0.2), constant(0.35), constant(0.15), constant(0.6)), custom(2, constant(0.5), constant(0.3), constant(0.8), constant(0.7)))(s);
+      s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Tangent', 'Color', 'UV', 'UV2', 'Custom1XYZW', 'Custom2XYZW'];
+    })], [20]);
+  }
+
+  // The ones worth a closer look, with their features on.
+  const NUMBERS = { map: NOISE, linear: true }, seven = send('UV2', 'Custom1XYZW', 'Custom2XYZW');
+  const pick = (repo: string, file: string) => samples.find(x => x.name.startsWith(`Sample/${repo}-`) && x.name.endsWith(`-${file}`))?.name;
+  const closer = (id: string, title: string, name: string, v: Values, on: string[], edit: Edit, steps: number[], back: boolean) => add(`shader-${id}`, G, title, [...(back ? [wall()] : []), one(s => {
+    Object.assign(s.renderer.material, { shader: name, properties: values(v), keywords: on });
+    eight(s); edit(s);
+  })], steps);
+  const near: Edit = s => { s.main.startSize = constant(3.2); };
+  const ess = pick('ess', 'VFXEssential');
+  if (ess) {
+    const E = (id: string, v: Values, edit: Edit = () => {}, steps = [1, 40], back = false) => closer(`ess-${id}`, `VFX Essential：${id}`, ess, { _DiffuseTex1: LETTER, ...v }, [], all(seven, edit), steps, back);
+    E('main', { _ColorRGBA: [1.2, 0.6, 0.3, 0.9], _EmissionScaler: 1.5, _Saturation: -0.3, _Contrast: 0.2 });
+    E('scroll', { _DiffuseTex1Speed: [0.3, -0.2, 0, 0], _Diff1Angle: 30, _Diff1AngleSpeed: 20, _Diff1WrapMode: 0, _Diff1WrapModeU: 0 });
+    E('second', { _DiffuseTex2On: 1, _DiffuseTex2: RAMP, _Diff2BlendMode: 1, _Diff2EmissionScaler: 1.4, _Diff2Intensity: 0.7 });
+    E('screen', { _DiffuseTex2On: 1, _DiffuseTex2: RAMP, _Diff2UVMode: 2 });
+    E('dissolve', { _DissolveOn: 1, _DissolveTex: NUMBERS, _DissolveRangeCustom2x: 0.45, _SmoothIntensityCustom2y: 0.1, _DissolveEdgeRange: 0.1, _DissolveEdgeColor: [3, 1, 0.2, 1] });
+    E('dissolve-custom', { _UseCustomData: 1, _DissolveOn: 1, _DissolveTex: NUMBERS, _DissolveMaskOn: 1, _DissolveMask: RAMP, _DissolveBlendType: 2, _DissolveEdgeRange: 0.15, _DissolveEdgeColor: [0.3, 1, 2, 1] });
+    E('noise', { _NoiseTexOn: 1, _NoiseTex: NUMBERS, _NoiseIntensityCustom2z: 0.2, _NoiseSpeed: [0.2, 0.1, 0, 0], _MaskTexOn: 1, _MaskTex: RAMP });
+    E('flow', { _NoiseTexOn: 1, _NoiseTex: BUMPS, _NoiseFlowMode: 1, _NoiseIntensityCustom2z: 0.3, _UseUVMask: 1, _NoiseUVMask: RAMP });
+    E('fresnel', { _DiffuseTex1: '', _RimMode: 1, _FresnelColor: [0.3, 1, 2.5, 1], _FresnelBlendMode: 2, _CullMode: 2 }, ball);
+    E('matcap', { _DiffuseTex1: '', _RimMode: 2, _MatCapTex: LETTER, _MatCapNormalOn: 1, _MatCapNormalTex: { map: BUMPS, linear: true }, _MatCapHue: 60, _CullMode: 2 }, ball);
+    E('offset', { _DiffuseTex1: '', _VertexOffsetOn: 1, _VertexOffsetTex: NUMBERS, _VertexOffsetIntensityCustom2w: 0.4, _OffsetSpeed: [0.2, 0, 0, 0], _CullMode: 2, _ZWriteMode: 1 }, ball);
+    E('depth', { _DepthOn: 1, _DepthSoftness: 0.8 }, near, [1], true);
+    E('edge', { _DepthOn: 1, _EdgeMode: 1, _EdgeColor: [2, 0.5, 0.1, 1], _DepthSoftness: 0.6 }, near, [1], true);
+    E('camera', { _CameraFadeOn: 1, _CameraFadeNear: 3, _CameraFadeFar: 7, _CameraFadeWidth: 3 });
+  }
+  const NOVA_ON = ['_BASE_MAP_MODE_2D', '_PARALLAX_MAP_MODE_2D', '_ALPHA_TRANSITION_MAP_MODE_2D', '_EMISSION_MAP_MODE_2D'];
+  for (const [kind, name] of [['unlit', pick('nova', 'ParticlesUberUnlit')], ['lit', pick('nova', 'ParticlesUberLit')]] as const) if (name) {
+    const lit = kind === 'lit', N = (id: string, v: Values, on: string[], edit: Edit = () => {}, steps = [1], back = false) =>
+      closer(`nova-${kind}-${id}`, `NOVA ${kind}：${id}`, name, { _BaseMap: LETTER, _BlendSrc: 5, _BlendDst: 10, _ZWrite: 0, _Cull: 0, ...v }, [...NOVA_ON, ...(lit ? ['_RECEIVE_SHADOWS_ENABLED', '_SPECULAR_HIGHLIGHTS_ENABLED'] : []), ...on],
+        all(s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Color', 'UV', 'UV2', 'Custom1XYZW', 'Custom2XYZW', 'Tangent']; s.renderer.material.queueOffset = 1000; }, edit), steps, back);
+    const M: Edit = all(ball), clear: Values = { _BaseMap: '', _Cull: 2, _ZWrite: 1 };
+    N('base', { _BaseColor: [0.9, 0.7, 0.4, 0.9] }, []);
+    N('tint', { _TintMap: RAMP, _TintBlendRate: 0.7 }, ['_TINT_AREA_ALL', '_TINT_MAP_ENABLED']);
+    N('dissolve', { _AlphaTransitionMap: NUMBERS, _AlphaTransitionProgress: 0.45, _DissolveSharpness: 0.8 }, ['_DISSOLVE_TRANSITION_ENABLED']);
+    N('emission', { _EmissionMap: RAMP, _EmissionColor: [1.5, 0.4, 0.1, 1], _EmissionIntensity: 0.8 }, ['_EMISSION_AREA_MAP', '_EMISSION_COLOR_COLOR']);
+    N('ball', { ...clear, _TintColor: [0.2, 0.8, 1.6, 1], _TintRimProgress: 0.4 }, ['_TINT_AREA_RIM', '_TINT_COLOR_ENABLED'], M);
+    N('deform', { ...clear, _VertexDeformationMap: NUMBERS, _VertexDeformationIntensity: 0.4 }, ['_VERTEX_DEFORMATION_ENABLED'], M);
+    if (lit) {
+      N('normal', { ...clear, _NormalMap: { map: BUMPS, linear: true, st: [1, 1, 0, 0] }, _Metallic: 0.3, _Smoothness: 0.7 }, ['_NORMAL_MAP_ENABLED'], M);
+      N('specular', { ...clear, _SpecularColor: [0.6, 0.4, 0.2, 1], _Smoothness: 0.6 }, ['_SPECULAR_SETUP'], M);
+      N('matte', { ...clear, _Metallic: 0.9, _Smoothness: 0.2 }, [], M);
+      N('reflect', { ...clear, _Metallic: 0.9, _Smoothness: 0.8 }, ['_ENVIRONMENT_REFLECTIONS_ENABLED'], M);
+      continue;
+    }
+    N('rotate', { _BaseMapRotation: 0.1, _BaseMapRotationCoord: 1, _BaseMapOffsetXCoord: 11 }, []);
+    N('tritone', { _BaseMap: RAMP, _BaseMapToneMode: 1 }, ['_BASE_MAP_TONE_MODE_TRITONE']);
+    N('pentone', { _BaseMap: RAMP, _BaseMapToneMode: 2 }, ['_BASE_MAP_TONE_MODE_PENTONE']);
+    N('gray', {}, ['_GREYSCALE_ENABLED']);
+    N('gradient', { _GradientMap: RAMP }, ['_GRADIENT_MAP_ENABLED']);
+    N('flow', { _FlowMap: BUMPS, _FlowIntensity: 0.3, _FlowMapTarget: 1 }, ['_FLOW_MAP_TARGET_BASE']);
+    N('parallax', { _ParallaxMap: NUMBERS, _ParallaxStrength: 0.8 }, ['_PARALLAX_MAP_TARGET_BASE'], s => { axes(s); });
+    N('fade', { _AlphaTransitionMap: NUMBERS, _AlphaTransitionProgressCoord: 21 }, ['_FADE_TRANSITION_ENABLED']);
+    N('two', { _AlphaTransitionMap: NUMBERS, _AlphaTransitionMapSecondTexture: RAMP, _AlphaTransitionProgress: 0.4, _AlphaTransitionProgressSecondTexture: 0.3 }, ['_DISSOLVE_TRANSITION_ENABLED', '_ALPHA_TRANSITION_BLEND_SECOND_TEX_MULTIPLY', '_ALPHA_TRANSITION_MAP_SECOND_TEXTURE_MODE_2D']);
+    N('vertex-alpha', { _AlphaTransitionMap: NUMBERS }, ['_DISSOLVE_TRANSITION_ENABLED', '_VERTEX_ALPHA_AS_TRANSITION_PROGRESS'], s => { s.main.startColor = solid(rgba(1, 0.8, 0.6, 0.6)); });
+    N('emission-ramp', { _EmissionMap: NUMBERS, _EmissionColorRamp: RAMP, _EmissionIntensityCoord: 2 }, ['_EMISSION_AREA_ALPHA', '_EMISSION_COLOR_MAP']);
+    N('rim', { ...clear, _RimTransparencyProgress: 0.4 }, ['_TRANSPARENCY_BY_RIM'], M);
+    N('luminance', { _BaseMap: RAMP, _LuminanceTransparencyProgress: 0.4 }, ['_TRANSPARENCY_BY_LUMINANCE']);
+    N('soft', { _SoftParticlesIntensity: 1.2 }, ['_SOFT_PARTICLES_ENABLED'], near, [1], true);
+    N('depth-fade', { _DepthFadeNear: 3, _DepthFadeFar: 7, _DepthFadeWidth: 3 }, ['_DEPTH_FADE_ENABLED']);
+    N('modulate', { _BlendSrc: 2, _BlendDst: 0 }, ['_ALPHAMODULATE_ENABLED'], s => { s.transform.position.z = -1.5; }, [1], true);
+  }
+  const INNO: [string, string, Values][] = [
+    ['multi', 'Multi_Dynamic_Particle', { _AlphaTex: LETTER, _MaskTex: RAMP, _DisTex: NUMBERS, _DistTex: BUMPS, _RampBlend: [1, 0.5, 0.2, 0], _RampColor: [0.2, 0.5, 1.5, 1], _DistAlpha: 1, _AlphaTrans: [1, 1, 0.2, 0.1] }],
+    ['multi-glow', 'Multi_Dynamic_Particle', { _AlphaTex: RAMP, _DisTex: NUMBERS, _GlowRed: 1, _ColorTint: [0.2, 0.1, 0.4, 1], _ColorAdd: 0.7, _AlphaRotate: 1, _AlphaSwirl: 0.4 }],
+    ['fluid', 'Fluid_Particle', { _AlphaR: NUMBERS, _AlphaG: LETTER, _Mask: RAMP, _Fusion: 0.8, _Edge: 0.4, _ShadeEdge: 0.6, _LightEnable: 1, _LightHardness: 2 }],
+    ['fluid-custom', 'Fluid_Particle', { _AlphaR: NUMBERS, _AlphaG: RAMP, _useCustom: 1, _multiAlpha: 1, _shrinkM: 0.5, _Fusion: 0.5 }],
+    ['swipe', 'TrueColor_SwipeDistortion_Particle', { _Alpha: LETTER, _Mask: RAMP, _DistortionTex: NUMBERS, _useRed: 1, _useGreen: 0.5, _disHardness: 3 }],
+  ];
+  for (const [id, file, v] of INNO) { const name = pick('inno', file); if (name) closer(`inno-${id}`, `InnoGames：${id}`, name, v, [], seven, [1], false); }
 
   // By others, from Amplify Shader Editor.
   const lty = local.get('LTY'), sinc = local.get('SinC');

@@ -3,8 +3,8 @@ import { DEFAULT_STREAMS, SHADERS, VERTEX_STREAMS } from '../core/types';
 import type { CustomDataStream, EffectFile, MaterialConfig, MaterialProperty, ParticleSystemConfig, VertexStream } from '../core/types';
 import { useEffect } from '../core/defaults';
 import { layout } from '../render/customMaterial';
-import { isInclude, isTexture, loaded, propertyDefault, propertyOf, shaderResult } from '../shader/registry';
-import { choices, parseShader, type ShaderProp } from '../shader/shaderlab';
+import { isInclude, isTexture, loaded, propertyDefault, propertyOf, renderQueue, shaderResult } from '../shader/registry';
+import { choices, parseShader, switches, type ShaderProp, type ShaderSource } from '../shader/shaderlab';
 import { h } from './dom';
 import { check, minMax, minMaxGradient, num, numberInput, row, select, slider, toHex, type Ctx } from './fields';
 
@@ -39,7 +39,7 @@ export async function addShaders(files: Iterable<File>, effect: EffectFile): Pro
 export function shaderPicker(host: Host, m: MaterialConfig): HTMLElement {
   const { ctx, effect, notify } = host, own = effect().shaders.filter(s => !isInclude(s)).map(s => s.name);
   const pick = h('select', { ariaLabel: 'Shader' }, ...SHADERS.map(n => h('option', { value: n }, short(n))), ...own.map(n => h('option', { value: n }, n)), h('option', { value: '\n' }, '上傳 .shader…'));
-  const file = h('input', { type: 'file', accept: '.shader,.hlsl,.cginc,.glslinc', multiple: true, hidden: true });
+  const file = h('input', { type: 'file', accept: '.shader,.hlsl,.cginc,.glslinc,.cg', multiple: true, hidden: true });
   const set = (name: string) => { m.shader = name; ctx.change(); ctx.rebuild(); };
   pick.value = m.shader;
   pick.onchange = () => { if (pick.value !== '\n') return set(pick.value); pick.value = m.shader; file.click(); };
@@ -112,6 +112,21 @@ function property(host: Host, m: MaterialConfig, p: ShaderProp): Rows {
   return [head, p.kind === 'Range' && !int ? slider(ctx, label, one, 'v', p.min, p.max, p.name) : num(ctx, label, one, 'v', { int, step: int ? undefined : 0.01, ...(p.kind === 'Range' ? { min: p.min, max: p.max } : {}) }, p.name)];
 }
 
+/** Keywords without a property. Unity shows them in the Debug view of a material, or behind the shader's own inspector. */
+function keywordRows(ctx: Ctx, m: MaterialConfig, s: ShaderSource): Rows {
+  const sets = switches(s);
+  if (!sets.length) return [];
+  return [h('div', { className: 'sub-head' }, 'Shader Keywords'), hint('這些開關沒有綁在屬性上，在 Unity 由 shader 自己的 Inspector 或程式切換'), ...sets.map(({ names, blank }) => {
+    const now = names.find(n => m.keywords.includes(n)) ?? '';
+    const set = (to: string) => { m.keywords = [...m.keywords.filter(k => !names.includes(k)), ...(to ? [to] : [])]; ctx.change(); ctx.rebuild(); };
+    if (names.length === 1) return check(ctx, names[0], { get v() { return !!now; }, set v(on: boolean) { set(on ? names[0] : ''); } }, 'v');
+    const pick = h('select', { ariaLabel: names[0] }, ...(blank ? [h('option', { value: '' }, '（關）')] : []), ...names.map(n => h('option', { value: n }, n)));
+    pick.value = now || (blank ? '' : names[0]);
+    pick.onchange = () => set(pick.value);
+    return row(names[0].replace(/_[^_]*$/, '') || names[0], pick);
+  })];
+}
+
 /** What a material shows below its shader. */
 export function shaderRows(host: Host, m: MaterialConfig): Rows {
   const l = loaded(m.shader), r = shaderResult(m);
@@ -119,7 +134,8 @@ export function shaderRows(host: Host, m: MaterialConfig): Rows {
     r.error !== undefined ? hint(`無法使用這個 shader，畫面以洋紅色代替：${r.error}`, true) : null,
     ...(r.ok?.notes.map(n => hint(n)) ?? []),
     ...(l?.shader?.props.filter(p => !p.attributes.includes('HideInInspector')).flatMap(p => property(host, m, p)) ?? []),
-    num(host.ctx, 'Sorting Priority', m, 'queueOffset', { int: true, min: -50, max: 50 }, '加在 shader 自己的 Render Queue 上；Order in Layer 相同時，數字大的畫在上面'),
+    ...(l?.shader ? keywordRows(host.ctx, m, l.shader) : []),
+    num(host.ctx, 'Render Queue 加減', m, 'queueOffset', { int: true, min: -5000, max: 5000 }, `加在 shader 自己的 Render Queue 上，現在是 ${renderQueue(m)}；要當半透明畫就要超過 2500。Order in Layer 相同時，數字大的畫在上面`),
   ];
 }
 

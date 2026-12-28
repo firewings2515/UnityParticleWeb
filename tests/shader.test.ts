@@ -4,7 +4,7 @@ import { makeBuffers, ParticleSim } from '../src/core/simulation';
 import type { EffectFile, VertexStream } from '../src/core/types';
 import { layout } from '../src/render/customMaterial';
 import { keywords, propertiesOf, propertyOf, refuse, renderQueue, setShaders, shaderResult } from '../src/shader/registry';
-import { choices, keywordsOf, parseShader, renderState } from '../src/shader/shaderlab';
+import { choices, drawnPasses, keywordsOf, parseShader, renderState, switches } from '../src/shader/shaderlab';
 import { translate } from '../src/shader/translate';
 import { packShaders } from '../src/unity/exportUnity';
 
@@ -25,7 +25,7 @@ const shader = (body: string, { props = '', state = '', extra = '', name = 'Test
       half4 frag(V i) : SV_Target { ${body} }
       ENDHLSL
     } } }`;
-const run = (source: string, on: string[] = [], files = new Map<string, string>()) => translate(parseShader(source), on, files);
+const run = (source: string, on: string[] = [], files = new Map<string, string>()) => translate(parseShader(source), on, files).passes[0];
 
 describe('ShaderLab', () => {
   it('reads properties with their attributes, starts and ranges', () => {
@@ -54,7 +54,7 @@ describe('ShaderLab', () => {
 
 describe('HLSL to GLSL', () => {
   it('translates the shaders of the bench without a note', () => {
-    for (const n of ['Streams', 'Dissolve', 'Shield', 'Language']) {
+    for (const n of ['Streams', 'Dissolve', 'Shield', 'Language', 'Passes', 'Coords', 'Classic', 'Shine']) {
       const t = run(file(n));
       expect(t.notes, n).toEqual([]);
       expect(t.vertex).toContain('void hz_run()');
@@ -113,6 +113,70 @@ describe('Custom Data', () => {
   });
 });
 
+describe('Shaders written by hand', () => {
+  const pass = (color: string, tags = '', extra = '') => `Pass { ${tags && `Tags { ${tags} }`} ${extra} HLSLPROGRAM
+    #pragma vertex vert
+    #pragma fragment frag
+    float4 vert(float4 p : POSITION) : SV_POSITION { return p; }
+    float4 frag() : SV_Target { return ${color}; }
+    ENDHLSL }`;
+  const whole = (...subs: string[]) => `Shader "T/T" { ${subs.join('\n')} }`;
+  const drawn = (...subs: string[]) => translate(parseShader(whole(...subs)), []).passes.map(p => /0\.\d+/.exec(p.fragment.slice(p.fragment.indexOf('hfrag')))?.[0]);
+  const mode = (m: string) => `"LightMode"="${m}"`;
+  it('draws the passes that URP draws, in its order', () => {
+    expect(drawn(`SubShader { ${pass('0.125', mode('UniversalForwardOnly'))} ${pass('0.25', mode('UniversalForward'))} ${pass('0.375', mode('UniversalForward'))} ${pass('0.5', mode('Mine'))} ${pass('0.625')} ${pass('0.75', mode('SRPDefaultUnlit'))} }`)).toEqual(['0.625', '0.25', '0.125']);
+    expect(translate(parseShader(whole(`SubShader { ${pass('0.5', mode('Universal2D'))} }`)), []).notes.length).toBe(1);
+    expect(drawn(`SubShader { GrabPass { "_Grab" } ${pass('0.5')} ${pass('0.25', mode('UniversalForward'))} }`)).toEqual(['0.25']);
+    for (const m of ['ForwardBase', 'Always', 'Vertex']) expect(() => drawn(`SubShader { ${pass('0.5')} ${pass('0.25', mode(m))} }`), m).toThrow();
+    expect(() => drawn(`SubShader { Tags { ${mode('ForwardBase')} } ${pass('0.5')} }`)).toThrow();
+  });
+  it('takes the SubShader that URP takes', () => {
+    const sub = (color: string, tag: string) => `SubShader { ${tag && `Tags { "RenderPipeline"="${tag}" }`} ${pass(color)} }`;
+    expect(drawn(sub('0.125', 'HDRenderPipeline'), sub('0.25', 'UniversalRenderPipeline'), sub('0.5', ''), sub('0.75', 'UniversalPipeline'))).toEqual(['0.5']);
+    expect(drawn(sub('0.125', 'HDRenderPipeline'), sub('0.25', 'LightweightPipeline'))).toEqual(['0.125']);
+  });
+  it('reads a Category and what it hands down', () => {
+    const s = parseShader(whole(`Category { Tags { "Queue"="Overlay" } Blend One One ZWrite Off Fog { Mode Off } SubShader { Cull Front ${pass('0.5', '', 'ZWrite On')} } }`));
+    expect(s.queue).toBe(4000);
+    expect(renderState(drawnPasses(s)[0], () => 0)).toMatchObject({ blend: [1, 1, 1, 1], cull: 1, zWrite: true });
+  });
+  it('lists the switches that no property has', () => {
+    const s = parseShader(shader('return 1;', { props: '[Toggle(_A_ON)]_A("A", Float) = 0 [KeywordEnum(One, Two)]_K("K", Float) = 0', extra: '#pragma shader_feature_local _A_ON\n#pragma shader_feature_local _K_ONE _K_TWO\n#pragma shader_feature_local _FREE\n#pragma multi_compile_local _ X_1 X_2\n#pragma shader_feature Y_1 Y_2\n#pragma multi_compile_fog' }));
+    expect(switches(s)).toEqual([{ names: ['_FREE'], blank: true }, { names: ['X_1', 'X_2'], blank: true }, { names: ['Y_1', 'Y_2'], blank: false }]);
+  });
+  it('lets a shader write to its globals', () => {
+    const t = run(shader('_G *= 2; _H.x = 1; return _G * _H + _I;', { extra: 'float4 _G, _H, _I;' }));
+    expect(t.fragment).toMatch(/uniform vec4 w_h_G;\s*vec4 h_G;/); expect(t.fragment).toContain('uniform vec4 h_I;');
+    expect(t.uniforms.filter(u => u.kind === 'vector').map(u => u.glsl).sort()).toEqual(['h_I', 'w_h_G', 'w_h_H']);
+  });
+  it('keeps what goes into an "in out" parameter', () => {
+    const f = run(shader('float4 c = i.c; Add(c); return c;', { extra: 'void Add(in out float4 c) { c.r += 1; } void Set(out float4 c) { c = 1; }' })).fragment;
+    expect(f).toMatch(/hAdd_\d+\(inout vec4 hc\)/); expect(f).not.toMatch(/hc = vec4\(0/);
+  });
+  it('gives each particle a space of its own where Unity instances them', () => {
+    const extra = '#pragma multi_compile_instancing\n#pragma instancing_options procedural:ParticleInstancingSetup', body = 'return float4(TransformWorldToObject(i.uv.xyz), 1);';
+    const own = run(shader(body, { extra })), plain = run(shader(body, { extra: '#pragma multi_compile_instancing\n#pragma instancing_options renderinglayer' }));
+    expect([own.instanced, plain.instanced]).toEqual([true, false]);
+    expect(own.vertex).toContain('#define hunity_ObjectToWorld hz_object'); expect(own.vertex).toContain('v_hz_unobject = hz_unobject;');
+    expect(own.fragment).toContain('flat in mat4 v_hz_unobject;'); expect(own.uniforms.some(u => /ObjectToWorld|WorldToObject/.test(u.name))).toBe(false);
+    expect(plain.vertex + plain.fragment).not.toMatch(/#define hunity|v_hz_/);
+  });
+  it('finds includes by their name, but not those of Unity', () => {
+    const own = new Map([['Core.hlsl', 'broken('], ['Tools.cg', 'float4 Tool() { return 0.375; }']]);
+    expect(run(shader('return Tool();', { extra: '#include "../Some/Where/Tools.cg"' }), [], own).fragment).toContain('0.375');
+  });
+  it('has the keywords of the material, also after saving', () => {
+    const e = makeEffect('E', [defaultSystem()]), m = e.systems[0].renderer.material;
+    e.shaders = [{ name: 'Test/One', source: shader('\n#ifdef _FREE\nreturn 0.375;\n#else\nreturn 0.625;\n#endif\n', { extra: '#pragma shader_feature_local _FREE' }) }];
+    Object.assign(m, { shader: 'Test/One', keywords: ['_FREE'] });
+    useEffect(e);
+    expect(shaderResult(m).ok!.passes[0].fragment).toContain('0.375');
+    expect(parseEffect(JSON.stringify(e)).systems[0].renderer.material.keywords).toEqual(['_FREE']);
+    const raw = JSON.parse(JSON.stringify(e)); raw.systems[0].renderer.material.keywords = ['_OK', 'not ok', 3, '_OK'];
+    expect(parseEffect(JSON.stringify(raw)).systems[0].renderer.material.keywords).toEqual(['_OK']);
+  });
+});
+
 describe('Shaders of an effect', () => {
   let e: EffectFile;
   const source = shader('return i.c * _Tint * tex2D(_Map, i.uv.xy * _Map_ST.xy);', { props: '[HDR]_Tint("T", Color) = (1,1,1,1) _Map("M", 2D) = "white" {} [Normal]_Bump("B", 2D) = "bump" {}', extra: 'float4 _Tint, _Map_ST; sampler2D _Map;' });
@@ -157,7 +221,7 @@ describe('Shaders of an effect', () => {
   it('says why one cannot be used', () => {
     const m = e.systems[0].renderer.material;
     expect(shaderResult(m).ok).toBeTruthy();
-    expect(refuse('#version 300 es\n' + shaderResult(m).ok!.fragment, 'no such thing')).toBe(true);
+    expect(refuse('#version 300 es\n' + shaderResult(m).ok!.passes[0].fragment, 'no such thing')).toBe(true);
     expect(shaderResult(m).error).toContain('no such thing');
     setShaders([]);
     expect(shaderResult(m).error).toContain('Test/One');

@@ -2,6 +2,7 @@
 //   npm run bench:unity                 with the newest Unity 6 under the Hub's default folder
 //   UNITY_EXE=<path to Unity.exe>       to use another editor
 //   npm run bench:unity -- stretch      only cases whose id matches this regular expression (results.json then holds only those)
+//   BENCH_SAMPLES=1                     also the shaders of others in external/samples.json (docs/BENCH.md)
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

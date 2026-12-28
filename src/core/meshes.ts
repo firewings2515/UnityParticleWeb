@@ -2,6 +2,8 @@ import type { Vec3 } from './types';
 
 /** Unity's axes and winding: front faces are clockwise. Vertices are shared, so there are three numbers per position. */
 export interface MeshData { name: string; positions: number[]; normals: number[]; uvs: number[]; triangles: number[];
+  /** A second set, if there is one that differs. Only Unity's own cube has it here. */
+  uvs2?: number[];
   /** Four per vertex, 0..1. */
   colors?: number[];
   /** First triangle of each submesh, if there is more than one. */
@@ -89,8 +91,11 @@ function cylinder(): MeshData {
   return m;
 }
 
+/** Where each face of Unity's cube lies on a lightmap: the corner at 0, the ways of U and of V. */
+const LIGHTMAP = [[0.691, 0.3472, 1, 0, 0, 1], [0.3097, 0.6528, -1, 0, 0, -1], [0.3472, 0.3472, 1, 0, 0, 1], [0.3472, 0.0041, 1, 0, 0, 1], [0.6903, 0.3097, 0, -1, 1, 0], [0.3097, 0.0041, 0, 1, -1, 0]];
 function box(): MeshData {
   const m = empty('Cube');
+  m.uvs2 = LIGHTMAP.flatMap(([x, y, a, b, c, d]) => [[0, 0], [1, 0], [0, 1], [1, 1]].flatMap(([u, v]) => [x + 0.3056 * (a * u + c * v), y + 0.3056 * (b * u + d * v)]));
   // Four corners of each face, bottom left first as the texture goes, seen from outside.
   const faces: [number[], number[], number[]][] = [[[0, 0, 1], [-1, 0, 0], [0, 1, 0]], [[0, 1, 0], [-1, 0, 0], [0, 0, -1]], [[0, 0, -1], [-1, 0, 0], [0, -1, 0]], [[0, -1, 0], [-1, 0, 0], [0, 0, 1]], [[-1, 0, 0], [0, 0, -1], [0, 1, 0]], [[1, 0, 0], [0, 0, 1], [0, 1, 0]]];
   for (const [n, r, u] of faces) {

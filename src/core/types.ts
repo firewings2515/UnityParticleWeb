@@ -112,6 +112,8 @@ export interface MaterialConfig {
   shader: string;
   /** Of a shader from the effect, where they differ from what the shader starts with. */
   properties: MaterialProperty[];
+  /** Shader keywords that are on besides those that the properties switch. */
+  keywords: string[];
   surfaceType: 'Opaque' | 'Transparent';
   blendingMode: (typeof BLEND_MODES)[number];
   renderFace: 'Front' | 'Back' | 'Both';
@@ -337,6 +339,8 @@ export interface ParticleSystemConfig {
     maxParticleSize: number;
     material: MaterialConfig;
     /** Custom Vertex Streams: which ones, in this order. */
+    /** "Enable Mesh GPU Instancing". Only shaders made for it notice. */
+    enableGPUInstancing: boolean;
     customStreams: boolean;
     vertexStreams: VertexStream[];
     trailMaterial: MaterialConfig;
@@ -380,7 +384,7 @@ export interface ForceField {
 }
 export interface Plane { position: Vec3; rotation: Vec3 }
 
-export const FILE_VERSION = 7;
+export const FILE_VERSION = 8;
 export interface EffectFile {
   format: 'unity-particle-web';
   version: number;

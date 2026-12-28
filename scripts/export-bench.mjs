@@ -18,11 +18,12 @@ try {
   const { loadCharacters } = await vite.ssrLoadModule('/src/bench/models.ts');
   const local = async path => { const at = new URL('../' + path, import.meta.url); if (!existsSync(at)) return null; const b = readFileSync(at); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
   await loadCharacters(local);
-  const { benchShaders, loadShaders } = await vite.ssrLoadModule('/src/bench/shaderCases.ts'), { setShaders } = await vite.ssrLoadModule('/src/shader/registry.ts');
+  const { benchShaders, loadSamples, loadShaders } = await vite.ssrLoadModule('/src/bench/shaderCases.ts'), { setShaders } = await vite.ssrLoadModule('/src/shader/registry.ts');
   await loadShaders(local);
+  if (process.env.BENCH_SAMPLES) await loadSamples(local);
   setShaders(benchShaders());
   // Unity sets _Time by the clock of the editor just before it draws; Bench.cs sets this one by the step.
-  const shaders = benchShaders().map(s => ({ ...s, source: s.source.replace(/\b_Time(Parameters)?\b/g, '_BenchTime$1').replace(/#include "[^"]*(?:ShaderLibrary\/Core)\.hlsl"/g, '$&\nfloat4 _BenchTime, _BenchTimeParameters;') }));
+  const shaders = benchShaders().map(s => ({ ...s, source: s.source.replace(/\b_Time(Parameters)?\b/g, '_BenchTime$1').replace(/^([ \t]*(?:HLSL|CG)(?:PROGRAM|INCLUDE))\b/gm, '$1\n#ifndef BENCH_TIME\n#define BENCH_TIME\nfloat4 _BenchTime, _BenchTimeParameters;\n#endif') }));
   const cases = buildCases();
   for (const id of PIXELFX_CASES) { const { fx, layout } = await lib.loadEffect(id); cases.push(...pixelfxCases(id, () => lib.effectSystem(fx, layout))); }
   const files = new Map();
