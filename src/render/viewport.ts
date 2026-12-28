@@ -1,8 +1,8 @@
-import { getMesh } from '../core/meshes';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { ParticleSystemConfig, Vec3 } from '../core/types';
-import { spaceOf, type Placement } from '../core/hierarchy';
+import type { ParticleSim } from '../core/simulation';
+import { onSurface } from '../core/surface';
 import { quatEuler, rotate } from '../core/math';
 import { ScenePass, sceneUniforms } from './scenePass';
 
@@ -143,11 +143,11 @@ export class Viewport {
   }
 
   /** Emitter shape wireframe for the selected system. */
-  showShape(cfg: ParticleSystemConfig | null, place?: Placement) {
+  showShape(cfg: ParticleSystemConfig | null, sim?: ParticleSim) {
     this.showHelpers(cfg);
-    this.gizmo.visible = !!cfg && !!place && cfg.particles && place.active && cfg.shape.enabled;
-    if (!cfg || !place || !this.gizmo.visible) return;
-    const s = cfg.shape, pts: number[] = [], P = Math.PI;
+    this.gizmo.visible = !!cfg && !!sim && cfg.particles && sim.place.active && cfg.shape.enabled;
+    if (!cfg || !sim || !this.gizmo.visible) return;
+    const { matrix: m, position: p, shape: k } = sim.toWorld, s = cfg.shape, pts: number[] = [], P = Math.PI;
     const line = (a: number[], b: number[]) => pts.push(...a, ...b);
     const ring = (f: (a: number) => number[], from = 0, to = 2 * P) => {
       for (let i = 0; i < 48; i++) line(f(from + (to - from) * i / 48), f(from + (to - from) * (i + 1) / 48));
@@ -169,8 +169,8 @@ export class Viewport {
       for (const k of [-T, T]) ring((a) => [(R + k) * C(a), (R + k) * S(a), 0], 0, arc);
       for (let i = 0; i < 4; i++) { const a = arc * i / 4; ring((b) => [(R + T * C(b)) * C(a), (R + T * C(b)) * S(a), T * S(b)]); }
     } else if (s.shapeType === 'SingleSidedEdge') { line([-R, 0, 0], [R, 0, 0]); for (const x of [-R, 0, R]) line([x, 0, 0], [x, 0.3, 0]); }
-    else if (s.shapeType === 'Mesh') {
-      const m = getMesh(s.mesh), at = (i: number) => [m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]] as [number, number, number];
+    else if (onSurface(s)) {
+      const on = sim.surface, m = on?.mesh ?? { triangles: [], positions: [] }, known: number[][] = [], at = (i: number) => known[i] ??= (on?.vertex?.(i) ?? m.positions.slice(i * 3, i * 3 + 3)).slice(0, 3);
       for (let i = 0; i < Math.min(m.triangles.length, 9000); i += 3) for (let k = 0; k < 3; k++) line(at(m.triangles[i + k]), at(m.triangles[i + (k + 1) % 3]));
     }
     else if (s.shapeType === 'Rectangle') for (const a of [-0.5, 0.5]) { line([-0.5, a, 0], [0.5, a, 0]); line([a, -0.5, 0], [a, 0.5, 0]); }
@@ -183,7 +183,6 @@ export class Viewport {
     const trs = (t: { position: Vec3; rotation: Vec3; scale?: Vec3 }) => new THREE.Matrix4().compose(
       new THREE.Vector3(t.position.x, t.position.y, t.position.z), new THREE.Quaternion(...quatEuler(t.rotation)),
       t.scale ? new THREE.Vector3(t.scale.x, t.scale.y, t.scale.z) : new THREE.Vector3(1, 1, 1));
-    const { matrix: m, position: p, shape: k } = spaceOf(cfg, place);
     const system = new THREE.Matrix4().set(m[0], m[1], m[2], p.x, m[3], m[4], m[5], p.y, m[6], m[7], m[8], p.z, 0, 0, 0, 1);
     g.applyMatrix4(new THREE.Matrix4().makeScale(1, 1, -1).multiply(system).scale(new THREE.Vector3(k.x, k.y, k.z)).multiply(trs(s)));
   }

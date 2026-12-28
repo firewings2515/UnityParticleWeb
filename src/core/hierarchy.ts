@@ -54,10 +54,11 @@ export interface Space {
   /** Of the places of birth alone. */
   shape: Vec3;
 }
-export function spaceOf(c: ParticleSystemConfig, p: Placement): Space {
+/** `p` is the system's own placement or that of the renderer it emits from, which counts as `stretched` if it is a MeshRenderer. */
+export function spaceOf(c: ParticleSystemConfig, p: Placement, from: 'self' | 'renderer' | 'stretched' = 'self'): Space {
   const one = ORIGIN.scale, mode = c.main.scalingMode, own = c.transform.scale;
-  const matrix = mode === 'Hierarchy' ? p.matrix : turnScale(p.rotation, mode === 'Local' ? own : one);
-  return { matrix, inverse: invert(matrix), position: p.position, size: mode === 'Hierarchy' ? p.scale : mode === 'Local' ? own : one, shape: mode === 'Shape' ? p.scale : one };
+  const matrix = mode === 'Hierarchy' ? p.matrix : turnScale(p.rotation, mode === 'Local' && from === 'self' ? own : one);
+  return { matrix, inverse: invert(matrix), position: p.position, size: mode === 'Hierarchy' ? p.scale : mode === 'Local' ? own : one, shape: (from === 'self' ? mode === 'Shape' : from === 'stretched' && mode !== 'Hierarchy') ? p.scale : one };
 }
 
 /**

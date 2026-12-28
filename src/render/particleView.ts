@@ -4,7 +4,7 @@ import { getMesh, tangents } from '../core/meshes';
 import type { ParticleSystemConfig, Vec3 } from '../core/types';
 import { ribbon, type Lines, type RibbonMesh } from '../core/trails';
 import type { InstanceBuffers, ParticleSim } from '../core/simulation';
-import { spaceOf } from '../core/hierarchy';
+import { SourceView } from './sourceView';
 import { createParticleMaterial, syncMaterial, syncParticleMaterial } from './particleMaterial';
 
 const QUAD = new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]);
@@ -19,13 +19,15 @@ export class ParticleView {
   private mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private buffers!: InstanceBuffers;
   private capacity = 0;
+  private source: SourceView;
   /** What the geometry was made for: a mesh, or '' for a billboard. */
   private shape = '';
 
   constructor(private cfg: ParticleSystemConfig, private sim: ParticleSim) {
     this.mesh = new THREE.Mesh(new THREE.InstancedBufferGeometry(), createParticleMaterial());
     this.mesh.frustumCulled = false;
-    this.object.add(this.mesh);
+    this.source = new SourceView(cfg, sim);
+    this.object.add(this.mesh, this.source.object);
   }
 
   private allocate(n: number) {
@@ -58,6 +60,7 @@ export class ParticleView {
 
   /** `place` counts the systems drawn before this one. */
   update(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number) {
+    this.source.update(place * 2 + 10);
     this.updateTrail(camera, forward, up, lead, place);
     const { cfg, mesh } = this;
     mesh.visible = cfg.particles && this.sim.place.active && cfg.renderer.enabled && cfg.renderer.renderMode !== 'None' && this.sim.count > 0;
@@ -73,7 +76,7 @@ export class ParticleView {
       a.needsUpdate = true;
     }
     mesh.renderOrder = place * 2 + 10;
-    syncParticleMaterial(mesh.material, cfg, spaceOf(cfg, this.sim.place).size, this.sim.place.rotation);
+    syncParticleMaterial(mesh.material, cfg, this.sim.toWorld.size, this.sim.home.rotation);
   }
 
   private updateTrail(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number) {
@@ -113,6 +116,7 @@ export class ParticleView {
 
   dispose() {
     this.object.removeFromParent();
+    this.source.dispose();
     this.trail?.geometry.dispose();
     this.trail?.material.dispose();
     this.mesh.geometry.dispose();
@@ -125,10 +129,11 @@ export class ParticleView {
  * queue, then the furthest first. In a tie the one higher in the list is drawn first.
  */
 export function drawOrder(systems: { cfg: ParticleSystemConfig; sim: ParticleSim }[], camera: Vec3, layers: readonly string[]): number[] {
-  const layer = systems.map(({ cfg }) => { const i = layers.indexOf(cfg.renderer.sortingLayer); return i < 0 ? layers.indexOf('Default') : i; });
-  const queue = systems.map(({ cfg: { renderer: { material: m } } }) => (m.shader === 'PixelFX/Sprite' ? 0 : m.queueOffset));
-  const far = systems.map(({ cfg, sim }) => { const p = sim.center(); return Math.fround(Math.hypot(p.x - camera.x, p.y - camera.y, p.z - camera.z) + cfg.renderer.sortingFudge); });
-  return systems.map((_, i) => i).sort((a, b) => layer[a] - layer[b] || systems[a].cfg.renderer.sortingOrder - systems[b].cfg.renderer.sortingOrder || queue[a] - queue[b]
+  const by = systems.map(({ cfg }) => (cfg.particles ? cfg.renderer : cfg.source));
+  const layer = by.map(b => { const i = layers.indexOf(b.sortingLayer); return i < 0 ? layers.indexOf('Default') : i; });
+  const queue = systems.map(({ cfg: { particles, renderer: { material: m } } }) => (!particles || m.shader === 'PixelFX/Sprite' ? 0 : m.queueOffset));
+  const far = systems.map(({ cfg, sim }) => { const p = sim.center(); return Math.fround(Math.hypot(p.x - camera.x, p.y - camera.y, p.z - camera.z) + (cfg.particles ? cfg.renderer.sortingFudge : 0)); });
+  return systems.map((_, i) => i).sort((a, b) => layer[a] - layer[b] || by[a].sortingOrder - by[b].sortingOrder || queue[a] - queue[b]
     || far[b] - far[a] || a - b);
 }
 

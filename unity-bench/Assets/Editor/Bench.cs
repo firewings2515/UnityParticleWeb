@@ -14,8 +14,8 @@ using UnityEngine.Rendering.Universal;
 public static class Bench
 {
     // ---- cases
-    [Serializable] class CaseFile { public MeshData[] meshes; public string[] sortingLayers; public int size; public float fov; public LightData light; public Case[] cases; }
-    [Serializable] class Case { public string id; public Sys[] systems; public int[] steps; public Cam camera; public string background; public string prefab; public bool play; public Move move; }
+    [Serializable] class CaseFile { public MeshData[] meshes; public ModelData[] models; public string[] sortingLayers; public int size; public float fov; public LightData light; public Case[] cases; }
+    [Serializable] class Case { public string id; public Sys[] systems; public int[] steps; public Cam camera; public string background; public string prefab; public bool play; public Move move; /* of the objects without a particle system, on top */ public Move sourceMove; }
     /// <summary>The whole effect goes this way: velocity * t + acceleration * t * t.</summary>
     [Serializable] class Move { public Vector3 velocity, acceleration; }
     [Serializable] class LightData { public Vector2 rotation; public string color, ambient; public float intensity; }
@@ -27,7 +27,8 @@ public static class Bench
     [Serializable] class Result { public string id; public string error; public Shot[] shots; }
     [Serializable] class Report { public string unity, pipeline, colorSpace, graphics; public Result[] results; }
 
-    static string root; static MeshData[] meshes;
+    static string root; static MeshData[] meshes; static ModelData[] models;
+    static readonly List<Action<float>> drive = new List<Action<float>>();
 
     /// <summary>First launch only: settings that need a domain reload to take hold.</summary>
     public static void Setup()
@@ -53,7 +54,7 @@ public static class Bench
         root = Path.GetFullPath(Path.Combine(Application.dataPath, "../Bench"));
         var file = JsonUtility.FromJson<CaseFile>(File.ReadAllText(Path.Combine(root, "cases.json")));
         var output = Path.Combine(root, "unity");
-        SetSortingLayers(file.sortingLayers); meshes = file.meshes;
+        SetSortingLayers(file.sortingLayers); meshes = file.meshes; models = file.models;
         Directory.CreateDirectory(output);
         var only = Environment.GetEnvironmentVariable("BENCH_ONLY");
         // The Ultra level forces 16x on every texture; use what each texture asks for.
@@ -101,6 +102,7 @@ public static class Bench
             for (int step = 0; step <= c.steps.Last(); step++)
             {
                 if (c.steps.Contains(step)) shots.Add(Shoot(c, file, output, cam, step, systems));
+                foreach (var d in drive) d((step + 1) / 60f);
                 yield return true;
             }
             results.Add(new Result { id = c.id, error = "", shots = shots.ToArray() });
@@ -181,6 +183,7 @@ public static class Bench
             for (; step < target; step++)
             {
                 if (player) player.Tick(1f / 60);
+                foreach (var d in drive) d((step + 1) / 60f);
                 if (!player && c.move != null) { float time = (step + 1) / 60f; systems[0].transform.root.position = c.move.velocity * time + c.move.acceleration * time * time; }
                 // Systems that feed each other have to start over together.
                 if (!player && Fed(c)) systems[0].transform.root.GetComponent<ParticleSystem>().Simulate(1f / 60, true, step == 0, false);
@@ -248,9 +251,13 @@ public static class Bench
         int n = ps.GetParticles(list);
         bool local = ps.main.simulationSpace == ParticleSystemSimulationSpace.Local;
         var d = new List<float>(n * 12);
-        var t = ps.transform;
+        var t = ps.transform; var sh = ps.shape; var home = t;
+        if (sh.enabled && sh.shapeType == ParticleSystemShapeType.MeshRenderer && sh.meshRenderer) home = sh.meshRenderer.transform;
+        if (sh.enabled && sh.shapeType == ParticleSystemShapeType.SpriteRenderer && sh.spriteRenderer) home = sh.spriteRenderer.transform;
+        if (sh.enabled && sh.shapeType == ParticleSystemShapeType.SkinnedMeshRenderer && sh.skinnedMeshRenderer) home = sh.skinnedMeshRenderer.rootBone ? sh.skinnedMeshRenderer.rootBone : sh.skinnedMeshRenderer.transform;
+        bool own = !(sh.enabled && sh.shapeType.ToString().EndsWith("Renderer")); t = home;
         var toWorld = ps.main.scalingMode == ParticleSystemScalingMode.Hierarchy ? t.localToWorldMatrix
-            : Matrix4x4.TRS(t.position, t.rotation, ps.main.scalingMode == ParticleSystemScalingMode.Local ? t.localScale : Vector3.one);
+            : Matrix4x4.TRS(t.position, t.rotation, ps.main.scalingMode == ParticleSystemScalingMode.Local && own ? t.localScale : Vector3.one);
         for (int i = 0; i < n; i++)
         {
             // Every module's share counts, as it does for stretched particles.
@@ -266,10 +273,12 @@ public static class Bench
     static List<ParticleSystem> Build(Case c)
     {
         var systems = c.systems.Where(s => s.particles).ToArray();
-        var refs = systems.SelectMany(s => new[] { s.renderer.material, s.renderer.trailMaterial }).SelectMany(m => new[] { m.baseMap, m.emissionMap, m.normalMap, m.specularMap }).Concat(systems.Select(s => s.shape.texture)).Where(n => !string.IsNullOrEmpty(n)).Distinct();
+        var sources = c.systems.Where(s => !s.particles && s.source.kind != "None").ToArray();
+        var used = models.Where(m => sources.Any(s => s.source.kind == "SkinnedMeshRenderer" && s.source.model == m.@ref)).ToArray();
+        var refs = systems.SelectMany(s => new[] { s.renderer.material, s.renderer.trailMaterial }).SelectMany(m => new[] { m.baseMap, m.emissionMap, m.normalMap, m.specularMap }).Concat(systems.SelectMany(s => new[] { s.shape.texture, s.shape.sprite })).Concat(sources.SelectMany(s => new[] { s.source.baseMap, s.source.sprite })).Concat(used.SelectMany(m => m.meshes).SelectMany(p => p.looks).Select(l => l.map)).Where(n => !string.IsNullOrEmpty(n)).Distinct();
         var data = new EffectData
         {
-            format = Importer.Format, version = 4, name = "Bench", systems = c.systems, meshes = meshes.Where(m => systems.Any(s => s.shape.mesh == m.@ref || s.renderer.mesh == m.@ref)).ToArray(),
+            format = Importer.Format, version = 5, name = "Bench", systems = c.systems, meshes = meshes.Where(m => systems.Any(s => s.shape.mesh == m.@ref || s.renderer.mesh == m.@ref) || sources.Any(s => s.source.mesh == m.@ref)).ToArray(), models = used,
             textures = refs.Select(n => new Tex { @ref = n, name = Path.GetFileNameWithoutExtension(n), point = n.Contains(".point."), png = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(root, "textures", n))) }).ToArray(),
         };
         var warnings = new List<string>();
@@ -277,6 +286,11 @@ public static class Bench
         var go = c.play ? UnityEngine.Object.Instantiate(prefab) : (GameObject)PrefabUtility.InstantiatePrefab(prefab);
         foreach (var w in warnings) Debug.LogWarning("BENCH " + c.id + ": " + w);
         if (!c.play) go.GetComponent<ParticleSystem>().Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        // Clips go by the same clock as Simulate().
+        drive.Clear();
+        foreach (var a in go.GetComponentsInChildren<Animation>(true)) { a.enabled = false; float l = a.clip.length; bool loop = a.clip.wrapMode == WrapMode.Loop; drive.Add(time => a.clip.SampleAnimation(a.gameObject, loop ? Mathf.Repeat(time, l) : Mathf.Min(time, l))); }
+        if (c.sourceMove != null && c.sourceMove.velocity + c.sourceMove.acceleration != Vector3.zero)
+            foreach (var s in sources) { var t = go.GetComponentsInChildren<Transform>(true).First(x => x.name == s.name && x.parent == go.transform); var at = t.localPosition; drive.Add(time => t.localPosition = at + c.sourceMove.velocity * time + c.sourceMove.acceleration * time * time); }
         // In the order of the list, after the silent one at the top.
         var made = go.GetComponentsInChildren<ParticleSystem>(true);
         return systems.Select((s, i) =>

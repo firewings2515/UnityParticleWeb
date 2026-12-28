@@ -1,6 +1,6 @@
 import type { MinMaxCurve, ParticleSystemConfig, Vec3 } from './types';
 import { evalMinMax } from './curve';
-import { getMesh, meshSize } from './meshes';
+import { onSurface, ownSurface, type Surface } from './surface';
 import { mul, quatEuler, rotate, type Mat3, type Quat } from './math';
 
 /** Lowest and highest value a curve can give. */
@@ -48,8 +48,9 @@ function turned(q: Quat, x: number, y: number, near: number, far: number): Bound
   return { min: each(k => mid[k] - half[k]), max: each(k => mid[k] + half[k]) };
 }
 
-function meshBox(ref: string, k: Vec3, q: Quat): Bounds {
-  const { center: c, half: h } = meshSize(getMesh(ref)), mid = rotate(q, { x: c.x * k.x, y: c.y * k.y, z: c.z * k.z }), b = turned(q, h.x * k.x, h.y * k.y, -h.z * k.z, h.z * k.z);
+const POINT = { center: { x: 0, y: 0, z: 0 }, half: { x: 0, y: 0, z: 0 } };
+function meshBox({ center: c, half: h }: NonNullable<Surface['box']>, k: Vec3, q: Quat): Bounds {
+  const mid = rotate(q, { x: c.x * k.x, y: c.y * k.y, z: c.z * k.z }), b = turned(q, h.x * k.x, h.y * k.y, -h.z * k.z, h.z * k.z);
   return { min: each(a => b.min[a] + mid[a]), max: each(a => b.max[a] + mid[a]) };
 }
 
@@ -58,7 +59,7 @@ function meshBox(ref: string, k: Vec3, q: Quat): Bounds {
  * Measured with unity-bench. In simulation space, without the size of the particles. `down` is gravity in that space,
  * `spread` scales the places of birth, `back` turns world space into that space.
  */
-export function predictedBounds(c: ParticleSystemConfig, down: Vec3, spread: Vec3, back: Mat3): Bounds {
+export function predictedBounds(c: ParticleSystemConfig, down: Vec3, spread: Vec3, back: Mat3, on = ownSurface(c.shape)): Bounds {
   const s = c.shape, life = Math.max(0, rangeOf(c.main.startLifetime)[1]), [slow, fast] = rangeOf(c.main.startSpeed);
   const q = quatEuler(s.enabled ? s.rotation : { x: 0, y: 0, z: 0 }), sin = Math.sin(s.angle * Math.PI / 180), cos = Math.cos(s.angle * Math.PI / 180);
   // An edge sends its particles along y.
@@ -69,7 +70,7 @@ export function predictedBounds(c: ParticleSystemConfig, down: Vec3, spread: Vec
     if (!s.enabled) return turned(q, 0, 0, Math.min(0, d), Math.max(0, d));
     if (s.shapeType === 'Cone') return turned(q, r * sin, r * sin, Math.min(0, d), Math.max(0, d));
     // Random directions go everywhere, except that a cone keeps to its angle.
-    if (s.shapeType === 'Mesh' || s.shapeType === 'Sphere' || s.shapeType === 'Circle' || s.shapeType === 'Donut' || s.randomDirectionAmount > 0) return turned(q, r, r, -r, r);
+    if (on?.box || s.shapeType === 'Sphere' || s.shapeType === 'Circle' || s.shapeType === 'Donut' || s.randomDirectionAmount > 0) return turned(q, r, r, -r, r);
     const across = s.shapeType === 'Hemisphere' ? r : 0;
     return turned(flight, across, across, Math.min(0, d), Math.max(0, d));
   };
@@ -79,7 +80,7 @@ export function predictedBounds(c: ParticleSystemConfig, down: Vec3, spread: Vec
     const [across, near, far] = s.shapeType === 'Cone' ? [r + l * sin, 0, l * cos] : s.shapeType === 'Box' ? [0.5, -0.5, 0.5]
       : s.shapeType === 'Rectangle' ? [0.5, 0, 0] : s.shapeType === 'Donut' ? [r + s.donutRadius, -s.donutRadius, s.donutRadius]
       : s.shapeType === 'Circle' || s.shapeType === 'SingleSidedEdge' ? [r, -0.1, 0.1] : [r, s.shapeType === 'Sphere' ? -r : 0, r];
-    const k = s.scale, b = s.shapeType === 'Mesh' ? meshBox(s.mesh, k, q) : turned(q, across * k.x, (s.shapeType === 'SingleSidedEdge' ? 0.1 : across) * k.y, Math.min(near * k.z, far * k.z), Math.max(near * k.z, far * k.z));
+    const k = s.scale, b = onSurface(s) ? meshBox(on?.box ?? POINT, k, q) : turned(q, across * k.x, (s.shapeType === 'SingleSidedEdge' ? 0.1 : across) * k.y, Math.min(near * k.z, far * k.z), Math.max(near * k.z, far * k.z));
     const ends = { min: each(k => (b.min[k] + s.position[k]) * spread[k]), max: each(k => (b.max[k] + s.position[k]) * spread[k]) };
     born = { min: each(k => Math.min(ends.min[k], ends.max[k])), max: each(k => Math.max(ends.min[k], ends.max[k])) };
   }

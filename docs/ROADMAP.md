@@ -45,6 +45,14 @@
 - Particles Lit、Simple Lit、Normal Direction
 - Soft Particles、Camera Fading、Distortion
 
+## 階段 6：從模型、角色和圖片的表面發射（完成）
+
+- Hierarchy 的空物件可以顯示網格、Sprite 或角色，當作發射來源
+- Shape 的 Mesh Renderer、Skinned Mesh Renderer、Sprite、Sprite Renderer；Single Material、Use Mesh Colors
+- 讀取 FBX、GLB 的骨架、動畫與貼圖；匯出時可選擇是否包含角色
+
+目標與結果見 [GOAL-SHAPE-SOURCES.md](GOAL-SHAPE-SOURCES.md)。
+
 ## 還沒做
 
 | 項目 | 原因 |
@@ -52,7 +60,9 @@
 | ASE 與手寫 HLSL 的 shader | 需要實際的 shader 當樣本，才能決定要支援哪些節點與語法 |
 | Custom Data | 只有自訂 shader 會用到，和上一項一起做 |
 | Lights | 每顆粒子帶一盞燈，要有場景物件才看得出效果 |
-| Collision 的 World 模式；Shape 的 MeshRenderer、Skinned Mesh、Sprite | 需要 Unity 場景裡的物件 |
+| Collision 的 World 模式 | 需要 Unity 場景裡的物件 |
+| Animator、動畫混合、Blend Shape | 只播放單一動畫 |
+| Sprite 的緊密外框（Tight） | 一律使用整張圖的矩形（Full Rect） |
 | Sprites 模式、Masking | 需要匯入 Sprite 圖集與 Sprite Mask |
 | Sub Emitters 的 Trigger 與 Manual | Manual 由遊戲程式觸發；Trigger 尚未測量 |
 | 力場的 Rotation Randomness 與 Vector Field | 前者尚未測量，後者需要 3D 貼圖 |

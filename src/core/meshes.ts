@@ -1,7 +1,17 @@
 import type { Vec3 } from './types';
 
 /** Unity's axes and winding: front faces are clockwise. Vertices are shared, so there are three numbers per position. */
-export interface MeshData { name: string; positions: number[]; normals: number[]; uvs: number[]; triangles: number[] }
+export interface MeshData { name: string; positions: number[]; normals: number[]; uvs: number[]; triangles: number[];
+  /** Four per vertex, 0..1. */
+  colors?: number[];
+  /** First triangle of each submesh, if there is more than one. */
+  groups?: number[];
+}
+/** First triangle of a submesh and the one after its last. An index that is too high stands for the last submesh. */
+export function submesh(m: MeshData, index: number): [from: number, to: number] {
+  const g = m.groups ?? [0], i = Math.min(g.length - 1, Math.max(0, index));
+  return [g[i], g[i + 1] ?? m.triangles.length / 3];
+}
 
 export const BUILTIN_MESHES = ['Cube', 'Sphere', 'Capsule', 'Cylinder', 'Quad', 'Plane'] as const;
 
@@ -109,14 +119,18 @@ export const MAX_VERTICES = 65535;
 /** Text of a Wavefront OBJ. As Unity does, x is mirrored: the format is right-handed. Throws a message for the user. */
 export function parseObj(text: string, name: string): MeshData {
   const m = empty(name), known = new Map<string, number>(), v: number[][] = [], vt: number[][] = [], vn: number[][] = [];
-  let bare = false;
+  let bare = false, painted = false, group = '';
+  // One submesh for each material, in the order of their first use.
+  const parts = new Map<string, number[]>(), colors: number[] = [];
   for (const line of text.split(/\r?\n/)) {
     const [kind, ...rest] = line.replace(/#.*/, '').trim().split(/\s+/);
     if (kind === 'v' || kind === 'vt' || kind === 'vn') {
       const n = rest.map(Number);
       if (n.length < (kind === 'vt' ? 1 : 3) || n.some(x => !Number.isFinite(x))) throw new Error('OBJ 檔案的數值有錯');
+      if (kind === 'v' && n.length >= 6) painted = true;
       (kind === 'v' ? v : kind === 'vt' ? vt : vn).push(n);
-    } else if (kind === 'f') {
+    } else if (kind === 'usemtl') group = rest.join(' ');
+    else if (kind === 'f') {
       const corners = rest.map(c => {
         const [a, b, n] = c.split('/').map(x => (x ? Number(x) : 0)), pick = (list: number[][], i = 0) => list[i < 0 ? list.length + i : i - 1];
         const p = pick(v, a), t = pick(vt, b) ?? [0, 0], normal = pick(vn, n);
@@ -124,12 +138,17 @@ export function parseObj(text: string, name: string): MeshData {
         if (!normal) bare = true;
         let i = known.get(c);
         if (i === undefined || a < 0) known.set(c, i = vertex(m, -p[0], p[1], p[2], normal ? -normal[0] : 0, normal ? normal[1] : 0, normal ? normal[2] : 0, t[0], t[1] ?? 0));
+        if (colors.length < m.positions.length / 3 * 4) colors.push(...(p.length >= 6 ? p.slice(3, 6).map(x => Math.min(1, Math.max(0, x))) : [1, 1, 1]), 1);
         return i;
       });
-      for (let i = 2; i < corners.length; i++) m.triangles.push(corners[0], corners[i], corners[i - 1]);
+      for (let i = 2; i < corners.length; i++) { const list = parts.get(group); if (list) list.push(corners[0], corners[i], corners[i - 1]); else parts.set(group, [corners[0], corners[i], corners[i - 1]]); }
       if (m.positions.length / 3 > MAX_VERTICES) throw new Error(`模型超過 ${MAX_VERTICES} 個頂點，請先簡化`);
     }
   }
+  const starts: number[] = [];
+  for (const list of parts.values()) { starts.push(m.triangles.length / 3); for (const i of list) m.triangles.push(i); }
+  if (starts.length > 1) m.groups = starts;
+  if (painted) m.colors = colors;
   if (!m.triangles.length) throw new Error('OBJ 檔案裡沒有任何面');
   if (bare) smooth(m);
   return m;
@@ -178,6 +197,15 @@ export function meshSize(m: MeshData): MeshSize {
     sizes.set(m, out = { center: v(k => (lo[k] + hi[k]) / 2), half: v(k => (hi[k] - lo[k]) / 2), areas });
   }
   return out;
+}
+
+const partSizes = new WeakMap<MeshData, MeshSize[]>();
+/** Of the vertices that one submesh uses. */
+export function submeshSize(m: MeshData, index: number): MeshSize {
+  if (!m.groups) return meshSize(m);
+  const known = partSizes.get(m) ?? [], i = Math.min(m.groups.length - 1, Math.max(0, index)), [from, to] = submesh(m, i);
+  if (!partSizes.has(m)) partSizes.set(m, known);
+  return known[i] ??= meshSize({ ...m, positions: m.triangles.slice(from * 3, to * 3).flatMap(v => m.positions.slice(v * 3, v * 3 + 3)), triangles: [] });
 }
 
 const cachedTangents = new WeakMap<MeshData, number[]>();

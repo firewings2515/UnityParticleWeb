@@ -4,9 +4,24 @@ using UnityEngine;
 namespace ParticleWeb
 {
     // The file format: the field names of src/core/types.ts.
-    [Serializable] public class EffectData { public string format; public int version; public string name; public string[] sortingLayers; public Sys[] systems; public Tex[] textures; public MeshData[] meshes; }
+    [Serializable] public class EffectData { public string format; public int version; public string name; public string[] sortingLayers; public Sys[] systems; public Tex[] textures; public MeshData[] meshes; public ModelData[] models; }
     /// <summary>Three numbers per vertex, two for uvs.</summary>
-    [Serializable] public class MeshData { public string @ref, name; public float[] positions, normals, uvs, tangents; public int[] triangles; }
+    [Serializable] public class MeshData { public string @ref, name; public float[] positions, normals, uvs, tangents, colors; public int[] triangles; /* first triangle of each submesh */ public int[] groups; }
+    /// <summary>A character. Without `whole` there is no more than its name.</summary>
+    [Serializable] public class ModelData { public string @ref, name; public bool whole; public ModelNode[] nodes; public ModelPart[] meshes; public ClipData[] clips; }
+    [Serializable] public class ModelNode { public string name; public int parent; public Vector3 t, s; public float[] r; }
+    [Serializable] public class ModelPart { public string name; public int node; public MeshData mesh; public SkinData skin; public Box box; public Look[] looks; }
+    [Serializable] public class Look { public Color color; public string map; }
+    [Serializable] public class SkinData { public int[] bones, indices; public float[] bind, weights; public int root; }
+    [Serializable] public class Box { public Vector3 center, half; }
+    [Serializable] public class ClipData { public string name; public float length; public TrackData[] tracks; }
+    [Serializable] public class TrackData { public int node; public string path; public float[] times, values; }
+    /// <summary>What a node without a particle system shows.</summary>
+    [Serializable] public class Source
+    {
+        public string kind = "None", mesh, baseMap, sprite, sortingLayer = "Default", model, clip; public bool visible = true, flipX, flipY, clipLoop = true; public Color color = Color.white;
+        public float pixelsPerUnit = 100, clipSpeed = 1, clipOffset; public Vector2 pivot; public int sortingOrder;
+    }
     /// <summary>ref is what the material's baseMap or emissionMap says; png is base64.</summary>
     [Serializable] public class Tex { public string @ref, name, png; public bool point; }
     [Serializable] public class Key { public float time, value, inTangent, outTangent, inWeight, outWeight; public int weightedMode; }
@@ -29,6 +44,7 @@ namespace ParticleWeb
         public string arcMode = "Random", radiusMode = "Random"; public float arcSpread, radiusSpread, donutRadius = 0.2f; public Curve arcSpeed, radiusSpeed; public bool alignToDirection;
         public float angle, radius, radiusThickness, arc, length, randomDirectionAmount, sphericalDirectionAmount, randomPositionAmount, normalOffset, textureClipThreshold;
         public string mesh, meshShapeType = "Vertex", meshSpawnMode = "Random", texture, textureClipChannel = "Alpha"; public bool textureColorAffectsParticles = true, textureAlphaAffectsParticles = true, textureBilinearFiltering;
+        public string source, sourceMesh, sprite; public float spritePixelsPerUnit = 100; public Vector2 spritePivot; public bool useMeshMaterialIndex, useMeshColors; public int meshMaterialIndex;
     }
     [Serializable] public class Range { public float min, max = 1; }
     [Serializable] public class VelocityMod { public bool enabled; public Curve x, y, z, orbitalX, orbitalY, orbitalZ, orbitalOffsetX, orbitalOffsetY, orbitalOffsetZ, radial, speedModifier; public string space = "Local"; }
@@ -78,7 +94,7 @@ namespace ParticleWeb
     [Serializable] public class Rend { public bool enabled; public string renderMode, sortMode, mesh = "builtin:Cube"; public float normalDirection = 1, cameraVelocityScale, velocityScale, lengthScale, minParticleSize, maxParticleSize; public int sortingOrder; public string sortingLayer = "Default"; public float sortingFudge; public string alignment = "View"; public bool allowRoll = true; public Vector3 pivot, flip; public Mat material, trailMaterial; }
     [Serializable] public class Sys
     {
-        public string name; public int depth; public bool particles = true; public bool active; public Tr transform; public Main main; public Emission emission; public Shape shape; public ColorMod colorOverLifetime;
+        public string name; public int depth; public bool particles = true; public bool active; public Tr transform; public Source source; public Main main; public Emission emission; public Shape shape; public ColorMod colorOverLifetime;
         public VelocityMod velocityOverLifetime; public LimitMod limitVelocityOverLifetime; public InheritMod inheritVelocity; public EmitterSpeedMod lifetimeByEmitterSpeed; public ForceMod forceOverLifetime;
         public ColorSpeedMod colorBySpeed; public SizeSpeedMod sizeBySpeed; public RotSpeedMod rotationBySpeed; public NoiseMod noise; public ForcesMod externalForces; public CollisionMod collision; public TriggerMod trigger; public TrailMod trails; public SubMod subEmitters;
         public SizeMod sizeOverLifetime; public RotMod rotationOverLifetime; public Sheet textureSheetAnimation; public Rend renderer;

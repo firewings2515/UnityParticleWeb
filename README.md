@@ -25,11 +25,12 @@ npm run dev
 
 ## Unity 一致性測試
 
-`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 553/556 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
+`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 681/685 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
 
 ## 目前支援
 
-- 發射與形狀：Main（含 Ring Buffer）、Emission（Rate over Time／Distance、Bursts）、Shape（Sphere、Hemisphere、Cone、Donut、Box、Circle、Edge、Rectangle、Mesh，以及用貼圖決定顏色）
+- 發射與形狀：Main（含 Ring Buffer）、Emission（Rate over Time／Distance、Bursts）、Shape（Sphere、Hemisphere、Cone、Donut、Box、Circle、Edge、Rectangle、Mesh、Mesh Renderer、Skinned Mesh Renderer、Sprite、Sprite Renderer，以及用貼圖決定顏色）
+- 發射來源：空物件可以顯示網格、Sprite 或會動的角色，粒子從它的表面發射
 - 運動：Velocity／Limit Velocity／Force over Lifetime、Inherit Velocity、Lifetime by Emitter Speed、Noise、External Forces、Collision（Planes）、Triggers（Kill）
 - 外觀：Color／Size／Rotation 的 over Lifetime 與 by Speed、Texture Sheet Animation、Trails、Sub Emitters
 - Renderer：四種 Billboard、Mesh（內建網格或上傳 OBJ）、Render Alignment、Pivot、Flip、Allow Roll、Normal Direction、排序
@@ -41,6 +42,14 @@ npm run dev
 - 播放：暫停、重播、時間軸拖曳、播放速度；同一個亂數種子會得到相同結果
 
 快捷鍵：空白鍵播放／暫停、R 重播、Ctrl+Z／Ctrl+Y、Ctrl+S 下載。
+
+### 從角色身上發射
+
+1. 粒子系統的 Shape 選 **Skinned Mesh Renderer**，Source 選「新增物件…」。
+2. 在 Hierarchy 選新增的 Character，Model 選「上傳 FBX 或 GLB…」，再選要播放的 Clip。檔案上限 64 MB、20 萬個頂點。
+3. 回到粒子系統，在 Skinned Mesh 選擇從哪個部分發射。
+
+模型只存在這個瀏覽器裡；按「儲存」下載的檔案會包含模型，換電腦也能開。FBX 通常沒有內嵌貼圖，要另外在 Base Map 指定。只播放單一動畫，不支援 Animator、動畫混合與 Blend Shape。
 
 ## 程式結構
 

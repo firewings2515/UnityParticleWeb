@@ -11,6 +11,7 @@ import { Viewport } from './render/viewport';
 import type { ToneMap } from './render/viewport';
 import { keepTextures, readPixels, setTextureErrorHandler } from './render/textures';
 import { applyEffect, effectSystem, loadEffect, type Entry } from './pixelfx/library';
+import { fetchModels, readModels, tidyModels, writeFile } from './render/modelStore';
 import { exportUnity } from './unity/exportUnity';
 import { drag, fmt, h, popup } from './ui/dom';
 import { numberInput } from './ui/fields';
@@ -58,7 +59,10 @@ file.onchange = async () => {
   const f = file.files?.[0];
   file.value = '';
   if (!f) return;
-  try { load(parseEffect(await f.text())); notify(`已開啟 ${f.name}`); }
+  try {
+    const text = await f.text(), next = parseEffect(text), kept = await readModels(text);
+    load(next); notify(kept ? `已開啟 ${f.name}` : `已開啟 ${f.name}，但瀏覽器無法保存裡面的模型，重新整理後要再開啟一次`);
+  }
   catch (e) { notify(`無法開啟：${e instanceof SyntaxError ? '檔案不是有效的 JSON' : (e as Error).message}`); }
 };
 setTextureErrorHandler(notify);
@@ -67,10 +71,12 @@ const nameInput = h('input', { className: 'effect-name', ariaLabel: '特效名�
 nameInput.onchange = () => { effect.name = nameInput.value.trim() || 'Effect'; nameInput.value = effect.name; changed(); };
 const undoBtn = button('復原', '復原（Ctrl+Z）', () => undo()), redoBtn = button('重做', '重做（Ctrl+Y）', () => redo());
 
+const unityBtn = button('匯出 Unity', '下載設定檔（含貼圖），在 Unity 用 Tools > Particle Web 匯入', () => toUnity());
+
 document.querySelector('#app')!.append(
   h('nav', { className: 'toolbar' }, h('strong', {}, 'UnityParticleWeb'), nameInput, preset, import.meta.env.DEV && pixelfxBtn, // external/ is not part of a build
     button('開啟', '開啟 JSON 特效檔', () => file.click()), button('儲存', '下載 JSON 特效檔（Ctrl+S）', save),
-    button('匯出 Unity', '下載設定檔（含貼圖），在 Unity 用 Tools > Particle Web 匯入', toUnity), file, undoBtn, redoBtn),
+    unityBtn, file, undoBtn, redoBtn),
   h('aside', { className: 'hierarchy', ariaLabel: 'Hierarchy' },
     h('header', {}, h('h2', {}, 'Hierarchy'),
       button('＋', '新增粒子系統', () => insert([defaultSystem()])),
@@ -140,7 +146,7 @@ function viewOptions() {
   return h('div', { className: 'view-options' }, move, h('label', {}, grid, '格線'), h('label', {}, ground, '地面'), lit, h('label', {}, gizmo, '發射形狀'), bg, tone, button('重設視角', '重設視角', () => viewport.resetCamera()));
 }
 let showGizmo = true;
-const showShape = () => viewport.showShape(showGizmo ? effect.systems[selected] : null, running[selected]?.sim.place);
+const showShape = () => viewport.showShape(showGizmo ? effect.systems[selected] : null, running[selected]?.sim);
 
 // ---- Effect lifecycle ----------------------------------------------------------
 /** Adds nodes behind the selected one and its children, on the same level. */
@@ -196,6 +202,7 @@ function rebuild(seeds: number[] = []) {
   keepTextures(new Set(effect.systems.flatMap((s) => materialMaps(s))));
   seek(time);
   readShapes();
+  readCharacters();
   renderTree();
   inspector.show(effect.systems[selected]);
   refresh();
@@ -288,7 +295,16 @@ const past: string[] = [], future: string[] = [];
 let commitTimer = 0;
 /** The simulation reads the textures of shapes itself; once a new one is there, everything is played again up to now. */
 function readShapes() {
-  readPixels(effect.systems.flatMap((s) => shapeMap(s.shape))).then((fresh) => { if (fresh) seek(time); }, () => notify('無法讀取 Shape 的貼圖'));
+  readPixels(effect.systems.flatMap(shapeMap)).then((fresh) => { if (fresh) seek(time); }, () => notify('無法讀取 Shape 的貼圖'));
+}
+/** Models come out of the browser's storage; once one is there, everything that uses it starts anew. */
+let asked = '';
+async function readCharacters() {
+  const now = effect, { came, lost } = await fetchModels(now);
+  if (now !== effect) return;
+  if (came.length) rebuild();
+  if (lost.length && lost.join() !== asked) notify('這個瀏覽器沒有特效使用的角色模型，請在 Model 欄位重新上傳');
+  asked = lost.join();
 }
 function changed() {
   dirty = true;
@@ -337,11 +353,18 @@ function download(text: string, suffix: string) {
 }
 function save() {
   commit();
-  download(JSON.stringify(effect, null, 2), 'particle.json');
+  download(writeFile(effect), 'particle.json');
 }
-async function toUnity() {
+function toUnity() {
+  if (!effect.systems.some((s) => !s.particles && s.source.kind === 'SkinnedMeshRenderer' && s.source.model.startsWith('model:'))) return void sendToUnity(false);
+  const whole = h('input', { type: 'checkbox' }), close = popup(unityBtn, h('div', { className: 'menu export' },
+    h('label', {}, whole, '包含角色模型'),
+    h('p', {}, '不勾選時，匯入後會使用 prefab 裡原本放的角色，或專案裡同名的模型。'),
+    button('匯出', '下載設定檔', () => { close(); sendToUnity(whole.checked); })));
+}
+async function sendToUnity(withModels: boolean) {
   commit();
-  try { download(await exportUnity(effect), 'unity.json'); notify('已匯出設定檔，在 Unity 用 Tools > Particle Web 匯入'); }
+  try { download(await exportUnity(effect, withModels), 'unity.json'); notify('已匯出設定檔，在 Unity 用 Tools > Particle Web 匯入'); }
   catch (e) { notify(`無法匯出：${(e as Error).message}`); }
 }
 
@@ -378,7 +401,7 @@ function frame(now: number) {
   let count = 0;
   updateViews(running, cam, viewport.cameraForward, viewport.cameraUp, lead, effect.sortingLayers);
   for (const r of running) if (r.sim.place.active) count += r.sim.count;
-  if (path) showShape();
+  if (path || running[selected]?.sim.surface?.vertex) showShape();
   viewport.render();
 
   countLabel.textContent = String(count);
@@ -394,4 +417,5 @@ const saved = localStorage.getItem(STORAGE);
 if (saved) try { effect = parseEffect(saved); } catch { notify('上次的自動存檔無法讀取，已改用範例'); }
 store(JSON.stringify(effect));
 rebuild();
+if (saved) readCharacters().then(() => tidyModels(effect));
 requestAnimationFrame(frame);

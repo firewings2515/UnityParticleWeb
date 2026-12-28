@@ -88,3 +88,4 @@ input[type=color]::-webkit-color-swatch-wrapper { padding: 0; } input[type=color
 .node.empty button { color: var(--dim); }
 .node[data-drop=into] { outline: 1px solid var(--focus); outline-offset: -1px; } .node[data-drop=before] { box-shadow: inset 0 2px var(--focus); } .node[data-drop=after] { box-shadow: inset 0 -2px var(--focus); }
 .layers { display: grid; gap: 4px; padding: 6px; } .layers > div { display: flex; gap: 4px; } .layers input { width: 130px; }
+.menu.export { gap: 6px; padding: 8px 10px; max-width: 260px; } .menu.export label { display: flex; gap: 6px; align-items: center; } .menu.export p { margin: 0; opacity: 0.75; }

@@ -18,6 +18,19 @@ Unity 選單 **Window > Package Manager > ＋ > Install package from disk…**�
 ParticleWeb.Importer.Import("C:/fire.unity.json");
 ```
 
+## 從角色身上發射的特效
+
+網頁匯出時可以勾選「包含角色模型」：
+
+- **包含**：prefab 裡會有整個角色，含骨架、貼圖和選定的一段動畫（用 Animation 元件播放），可以直接使用。
+- **不包含**（預設）：匯入時依序使用
+  1. prefab 裡原本就放在該物件下的角色。你換過的角色、調整過的位置和縮放、加上的元件都會保留。
+  2. 專案裡同名的模型或 prefab。
+
+  兩者都沒有時，Console 會提示。把角色拖到 prefab 裡的那個物件下面，再匯入一次就會接上。角色的動畫由你的專案播放。
+
+粒子優先從同名的 Skinned Mesh Renderer 發射，找不到就用第一個。使用專案裡的模型時，請在模型的匯入設定勾選 Read/Write，否則遊戲建置後可能無法發射粒子。Use Mesh Colors 開啟而模型沒有頂點顏色時，粒子會乘上該模型材質的 `_Color`，換材質可能改變粒子顏色。
+
 ## 要知道的事
 
 - 特效名稱相同就會更新同一組資產：GUID 不變，場景裡的 prefab 不會斷連，但在 Unity 改過的 prefab 和材質設定會被覆蓋。貼圖的匯入設定只在第一次建立時設定，之後保留你的修改。
