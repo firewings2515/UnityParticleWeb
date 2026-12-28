@@ -76,19 +76,20 @@ export class SourceView {
       const model = getModel(s.model);
       this.show((model?.meshes ?? []).map(m => (s.baseMap ? { mesh: m.mesh, looks: m.looks.map(l => ({ ...l, map: s.baseMap })) } : m)), false);
       if (!model) return;
-      const nodes = modelPose(s, model, place, this.sim.time);
+      const { nodes, weights } = modelPose(s, model, place, this.sim.time);
       model.meshes.forEach((part, i) => {
         if (!part.skin) return this.put(i, nodes[part.node].matrix, nodes[part.node].position);
-        const { position, normal } = this.parts[i].geometry.attributes as Record<string, THREE.BufferAttribute>, at = posed(part, nodes, { position: ZERO }, NONE);
+        const { position, normal } = this.parts[i].geometry.attributes as Record<string, THREE.BufferAttribute>, at = posed(part, nodes, { position: ZERO }, NONE, weights[i]);
         for (let v = 0; v < position.count; v++) { const p = at(v); position.setXYZ(v, p[0], p[1], p[2]); normal.setXYZ(v, p[3], p[4], p[5]); }
         position.needsUpdate = normal.needsUpdate = true;
+        if (!part.skin.bones.length) return this.put(i, nodes[part.node].matrix, nodes[part.node].position);
         // Measured: an uneven scale leaves these normals askew, unlike those of other objects.
         this.put(i, NONE, ZERO);
       });
       return;
     }
     const sprite = s.kind === 'SpriteRenderer';
-    this.show([{ mesh: sprite ? spriteMesh(s.sprite, s.pixelsPerUnit, s.pivot) : getMesh(s.mesh), looks: [{ color: s.color, map: sprite ? s.sprite : s.baseMap }] }], sprite);
+    this.show([{ mesh: sprite ? spriteMesh(s.sprite, s.pixelsPerUnit, s.pivot, s.meshType) : getMesh(s.mesh), looks: [{ color: s.color, map: sprite ? s.sprite : s.baseMap }] }], sprite);
     const m = place.matrix, x = sprite && s.flipX ? -1 : 1, y = sprite && s.flipY ? -1 : 1;
     this.put(0, [m[0] * x, m[1] * y, m[2], m[3] * x, m[4] * y, m[5], m[6] * x, m[7] * y, m[8]], place.position);
     this.parts[0].renderOrder = order;

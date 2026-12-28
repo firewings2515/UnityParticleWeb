@@ -932,7 +932,7 @@ export class ParticleSim {
     if (!this.cfg.particles) {
       const s = this.cfg.source, { matrix, position: o } = this.place;
       if (s.kind !== 'SpriteRenderer') return o;
-      const { center: c } = meshSize(spriteMesh(s.sprite, s.pixelsPerUnit, s.pivot)), p = apply(matrix, { x: s.flipX ? -c.x : c.x, y: s.flipY ? -c.y : c.y, z: 0 });
+      const { center: c } = meshSize(spriteMesh(s.sprite, s.pixelsPerUnit, s.pivot, s.meshType)), p = apply(matrix, { x: s.flipX ? -c.x : c.x, y: s.flipY ? -c.y : c.y, z: 0 });
       return { x: p.x + o.x, y: p.y + o.y, z: p.z + o.z };
     }
     const { matrix, position: o, size } = this.space;

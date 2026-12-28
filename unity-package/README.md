@@ -22,12 +22,12 @@ ParticleWeb.Importer.Import("C:/fire.unity.json");
 
 網頁匯出時可以勾選「包含角色模型」：
 
-- **包含**：prefab 裡會有整個角色，含骨架、貼圖和選定的一段動畫（用 Animation 元件播放），可以直接使用。
+- **包含**：prefab 裡會有整個角色，含骨架、Blend Shape、貼圖和動畫，可以直接使用。單一動畫用 Animation 元件播放；網頁選 Animator 時，會建立 Animator Controller（狀態、過渡、Blend Tree）。重新匯入會重建 Controller 的內容，請不要直接在裡面修改。
 - **不包含**（預設）：匯入時依序使用
   1. prefab 裡原本就放在該物件下的角色。你換過的角色、調整過的位置和縮放、加上的元件都會保留。
   2. 專案裡同名的模型或 prefab。
 
-  兩者都沒有時，Console 會提示。把角色拖到 prefab 裡的那個物件下面，再匯入一次就會接上。角色的動畫由你的專案播放。
+  兩者都沒有時，Console 會提示。把角色拖到 prefab 裡的那個物件下面，再匯入一次就會接上。角色的動畫與 Blend Shape 權重由你的專案決定，網頁的設定不會套用。
 
 粒子優先從同名的 Skinned Mesh Renderer 發射，找不到就用第一個。使用專案裡的模型時，請在模型的匯入設定勾選 Read/Write，否則遊戲建置後可能無法發射粒子。Use Mesh Colors 開啟而模型沒有頂點顏色時，粒子會乘上該模型材質的 `_Color`，換材質可能改變粒子顏色。
 
@@ -41,6 +41,7 @@ ParticleWeb.Importer.Import("C:/fire.unity.json");
 - **Soft Particles** 需要在 URP Asset 勾選 Depth Texture，並把 Universal Renderer 的 Depth Texture Mode 改成 After Opaques。維持 After Transparents 時，這些粒子會完全看不到。
 - **Distortion** 需要在 URP Asset 勾選 Opaque Texture。以上設定不對時，匯入會在 Console 提示，但不會替你修改專案設定。
 - 碰撞平面、力場與 Triggers 的碰撞體會建立成 prefab 裡的子物件。
+- Sprite 的 Tight 外框由網頁算好後寫進 Sprite 資產，不是由 Unity 產生。
 - 網頁的燈光與地面只供預覽，不會匯出。Lit、Simple Lit 的粒子會使用 Unity 場景裡的燈光。
 - 使用 PixelFX 貼圖的特效需要先安裝 `com.baroncyrus.pixelfx`。
 - Prewarm 與 Start Delay 同時設定時，Start Delay 會匯入成 0，和網頁及 Unity Inspector 的行為相同。

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { defaultSystem, emptyNode, makeEffect, parseEffect } from '../src/core/defaults';
 import { placeAll } from '../src/core/hierarchy';
-import { getModel, models, parseModel, pose, type ModelData } from '../src/core/model';
+import { getModel, models, parseModel, play, resting, stand, type ModelData } from '../src/core/model';
 import { FIXED_STEP, makeBuffers, ParticleSim } from '../src/core/simulation';
 import { rootBox } from '../src/core/surface';
 import { convert } from '../src/render/modelLoader';
@@ -61,7 +61,7 @@ it('mirrors x, scales to metres and joins the copies of a bone that FBXLoader ma
   expect(Math.min(...made.positions)).toBeCloseTo(-1); expect(made.triangles).toEqual([0, 1, 2]);
   expect(m.clips[0].name).toBe('Wave');
   // The keys take the short way round: halfway is 45 degrees.
-  const half = pose(m, m.clips[0], 0.5, placeAll([emptyNode('x')])[0])[1].rotation; expect(Math.abs(half[2])).toBeCloseTo(Math.sin(Math.PI / 8), 2);
+  const half = stand(m, play(m, resting(m), m.clips[0], 0.5), placeAll([emptyNode('x')])[0])[1].rotation; expect(Math.abs(half[2])).toBeCloseTo(Math.sin(Math.PI / 8), 2);
   expect(parseModel(m)).toBeTruthy();
 });
 

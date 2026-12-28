@@ -138,7 +138,7 @@ namespace ParticleWeb
             go.transform.localScale = s.transform.scale;
         }
 
-        public static ParticleSystem System(Sys s, Material material, Material trailMaterial, List<string> warnings, Func<string, Texture2D> tex, Func<string, Mesh> meshes, Func<Sprite, Sprite> sprites)
+        public static ParticleSystem System(Sys s, Material material, Material trailMaterial, List<string> warnings, Func<string, Texture2D> tex, Func<string, Mesh> meshes, Func<Sprite, Sprite> sprites, OutlineData[] outlines = null)
         {
             var go = new GameObject(s.name);
             Place(go, s);
@@ -174,7 +174,7 @@ namespace ParticleWeb
             h.randomDirectionAmount = sh.randomDirectionAmount; h.sphericalDirectionAmount = sh.sphericalDirectionAmount; h.randomPositionAmount = sh.randomPositionAmount;
 
             if (sh.shapeType == "Mesh") h.mesh = GetMesh(sh.mesh, meshes);
-            if (sh.shapeType == "Sprite" && !string.IsNullOrEmpty(sh.sprite)) h.sprite = sprites(Sources.NewSprite(tex(sh.sprite), sh.spritePixelsPerUnit, sh.spritePivot));
+            if (sh.shapeType == "Sprite" && !string.IsNullOrEmpty(sh.sprite)) h.sprite = sprites(Sources.NewSprite(tex(sh.sprite), sh.spritePixelsPerUnit, sh.spritePivot, sh.spriteMeshType == "Tight" ? outlines?.FirstOrDefault(o => o.@ref == sh.sprite) : null));
             // The renderers are connected by the importer.
             if (sh.shapeType == "Mesh" || sh.shapeType == "MeshRenderer" || sh.shapeType == "SkinnedMeshRenderer" || sh.shapeType.StartsWith("Sprite"))
             {
@@ -280,7 +280,7 @@ namespace ParticleWeb
             if (d.tangents?.Length == d.positions.Length / 3 * 4) m.tangents = Enumerable.Range(0, d.tangents.Length / 4).Select(i => new Vector4(d.tangents[i * 4], d.tangents[i * 4 + 1], d.tangents[i * 4 + 2], d.tangents[i * 4 + 3])).ToArray();
             return m;
         }
-        static Vector3[] Vectors(float[] v) { return Enumerable.Range(0, v.Length / 3).Select(i => new Vector3(v[i * 3], v[i * 3 + 1], v[i * 3 + 2])).ToArray(); }
+        internal static Vector3[] Vectors(float[] v) { return Enumerable.Range(0, v.Length / 3).Select(i => new Vector3(v[i * 3], v[i * 3 + 1], v[i * 3 + 2])).ToArray(); }
 
         internal static Mesh GetMesh(string reference, Func<string, Mesh> meshes)
         {

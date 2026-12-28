@@ -1,5 +1,5 @@
-import { defaultBurst, emptyNode, defaultCollider, defaultField, defaultPlane, defaultSubEmitter, defaultSystem } from '../core/defaults';
-import { ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
+import { defaultBurst, emptyNode, defaultCollider, defaultField, defaultPlane, defaultState, defaultSubEmitter, defaultSystem } from '../core/defaults';
+import { ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
 import type { EffectFile, MaterialConfig, MinMaxCurve, ParticleSystemConfig, Range } from '../core/types';
 import { BUILTIN_MESHES, meshName, parseObj } from '../core/meshes';
 import { addModel } from '../render/modelStore';
@@ -7,6 +7,7 @@ import { BUILTIN_MODELS, getModel, NO_CLIP, pickClip, pickSkinned, skinned } fro
 import { FROM_RENDERER, onSurface, sourceIndex } from '../core/surface';
 import { subTarget, subtreeEnd } from '../core/hierarchy';
 import { BUILTIN_TEXTURES, thumbnail } from '../render/textures';
+import { animatorRows, shapeRows } from './animatorEditor';
 import { curveEditor } from './curveEditor';
 import { h, popup } from './dom';
 import { check, colorField, minMax, minMaxGradient, num, numberInput, row, select, slider, vec3 } from './fields';
@@ -131,7 +132,7 @@ export class Inspector {
       this.section('shape', 'Shape', () => [
         select(x, 'Shape', sh, 'shapeType', SHAPE_TYPES, { SingleSidedEdge: 'Edge', MeshRenderer: 'Mesh Renderer', SkinnedMeshRenderer: 'Skinned Mesh Renderer', SpriteRenderer: 'Sprite Renderer' }, true),
         type in FROM_RENDERER ? this.emitFrom(s) : null, type === 'SkinnedMeshRenderer' ? this.part(s) : null,
-        type === 'Sprite' ? this.texture('Sprite', sh, 'sprite', 'None') : null, type === 'Sprite' ? num(x, 'Pixels Per Unit', sh, 'spritePixelsPerUnit', { min: 0.01, step: 1 }, '多少像素等於一單位') : null,
+        type === 'Sprite' ? this.texture('Sprite', sh, 'sprite', 'None') : null, type === 'Sprite' ? select(x, 'Mesh Type', sh, 'spriteMeshType', SPRITE_MESH_TYPES, {}, false, 'Full Rect 用整張圖，Tight 只用不透明部分的外圍') : null, type === 'Sprite' ? num(x, 'Pixels Per Unit', sh, 'spritePixelsPerUnit', { min: 0.01, step: 1 }, '多少像素等於一單位') : null,
         ...(type === 'Sprite' ? this.pivot(sh.spritePivot) : []),
         type === 'Cone' ? num(x, 'Angle', sh, 'angle', { min: 0, max: 90, step: 0.25 }) : null,
         type === 'Mesh' ? this.mesh('Mesh', sh) : null,
@@ -367,28 +368,33 @@ export class Inspector {
     if (o.kind === 'None') return rows;
     rows.push(check(x, 'Visible', o, 'visible', '隱藏後粒子還是會從它的表面發射'));
     if (o.kind === 'MeshRenderer') return [...rows, this.mesh('Mesh', o), this.texture('Base Map', o, 'baseMap'), colorField(x, 'Color', o.color, false)];
-    if (o.kind === 'SpriteRenderer') return [...rows, this.texture('Sprite', o, 'sprite', 'None'), num(x, 'Pixels Per Unit', o, 'pixelsPerUnit', { min: 0.01, step: 1 }, '多少像素等於一單位'), ...this.pivot(o.pivot), colorField(x, 'Color', o.color, true),
+    if (o.kind === 'SpriteRenderer') return [...rows, this.texture('Sprite', o, 'sprite', 'None'), select(x, 'Mesh Type', o, 'meshType', SPRITE_MESH_TYPES, {}, false, 'Full Rect 用整張圖，Tight 只用不透明部分的外圍'), num(x, 'Pixels Per Unit', o, 'pixelsPerUnit', { min: 0.01, step: 1 }, '多少像素等於一單位'), ...this.pivot(o.pivot), colorField(x, 'Color', o.color, true),
       check(x, 'Flip X', o, 'flipX', '只影響畫面，不影響粒子發射的位置'), check(x, 'Flip Y', o, 'flipY', '只影響畫面，不影響粒子發射的位置'), this.sortingLayer(o), num(x, 'Order in Layer', o, 'sortingOrder', { int: true })];
     const model = getModel(o.model), clips = model?.clips ?? [], pick = h('select', { ariaLabel: 'Clip' }, ...clips.map((c) => h('option', { value: c.name }, `${c.name}（${c.length.toFixed(2)} 秒）`)), h('option', { value: NO_CLIP }, '不播放'));
     pick.value = pickClip(model, o.clip)?.name ?? NO_CLIP;
     pick.onchange = () => { o.clip = pick.value; this.changed(); };
-    return [...rows, this.model(o), this.texture('Base Map', o, 'baseMap', '模型自己的貼圖'), row('Clip', pick, '這個物件播放的動畫'), num(x, 'Speed', o, 'clipSpeed', { step: 0.01 }, '動畫播放的倍速'), num(x, 'Start Time', o, 'clipOffset', { step: 0.01 }, '從動畫的第幾秒開始'), check(x, 'Loop', o, 'clipLoop')];
+    const play = select(x, 'Playback', o, 'playback', ['Clip', 'Animator'], { Clip: '一段動畫' }, true, 'Animator 可以從一段動畫過渡到另一段'), kindOf = play.querySelector('select')!, then = kindOf.onchange;
+    kindOf.onchange = (e) => { if (kindOf.value === 'Animator' && !o.states.length) o.states = [defaultState('State', o.clip)]; then?.call(kindOf, e); };
+    return [...rows, this.model(o), this.texture('Base Map', o, 'baseMap', '模型自己的貼圖'), play, ...(o.playback === 'Animator' ? animatorRows(x, o, model)
+      : [row('Clip', pick, '這個物件播放的動畫'), num(x, 'Speed', o, 'clipSpeed', { step: 0.01 }, '動畫播放的倍速'), num(x, 'Start Time', o, 'clipOffset', { step: 0.01 }, '從動畫的第幾秒開始'), check(x, 'Loop', o, 'clipLoop')]), ...shapeRows(x, o, model)];
   }
 
+  /** Another model has other clips and shapes. */
+  private unplay(o: ParticleSystemConfig['source']) { o.clip = ''; o.playback = 'Clip'; o.states = []; o.shapeWeights = []; }
   private model(o: ParticleSystemConfig['source']): HTMLElement {
     const own = o.model && !o.model.startsWith('builtin:'), pick = h('select', { ariaLabel: 'Model' }, ...BUILTIN_MODELS.map((n) => h('option', { value: `builtin:${n}` }, n)), own ? h('option', { value: o.model }, getModel(o.model)?.name ?? '找不到模型') : null, h('option', { value: '' }, '上傳 FBX 或 GLB…'));
     const file = h('input', { type: 'file', accept: '.fbx,.glb', hidden: true });
     pick.value = o.model;
-    pick.onchange = () => { if (pick.value) { o.model = pick.value; o.clip = ''; this.changed(); this.render(); } else { pick.value = o.model; file.click(); } };
+    pick.onchange = () => { if (pick.value) { o.model = pick.value; this.unplay(o); this.changed(); this.render(); } else { pick.value = o.model; file.click(); } };
     file.onchange = async () => {
       const f = file.files?.[0];
       if (!f) return;
       this.notify(`讀取 ${f.name}…`);
       try {
         const { ref, kept } = await addModel(f), m = getModel(ref)!;
-        o.model = ref; o.clip = '';
+        o.model = ref; this.unplay(o);
         this.changed(); this.render();
-        this.notify(!skinned(m).length ? `${m.name} 沒有骨架，粒子無法從它身上發射` : kept ? `已載入 ${m.name}：${skinned(m).length} 個部分，${m.clips.length} 段動畫${m.meshes.every((p) => p.looks.every((l) => !l.map)) ? '；檔案裡沒有貼圖，可在 Base Map 指定' : ''}` : '瀏覽器無法保存這個模型，重新整理後要再上傳一次；也可以用「儲存」下載含模型的檔案');
+        this.notify(!skinned(m).length ? `${m.name} 沒有骨架也沒有 Blend Shape，粒子無法從它身上發射` : kept ? `已載入 ${m.name}：${skinned(m).length} 個部分，${m.clips.length} 段動畫${m.meshes.every((p) => p.looks.every((l) => !l.map)) ? '；檔案裡沒有貼圖，可在 Base Map 指定' : ''}` : '瀏覽器無法保存這個模型，重新整理後要再上傳一次；也可以用「儲存」下載含模型的檔案');
       } catch (e) { this.notify((e as Error).message); }
     };
     return row('Model', h('div', { className: 'control' }, pick, file));

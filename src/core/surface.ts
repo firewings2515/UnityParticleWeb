@@ -1,8 +1,10 @@
 import type { Placement } from './hierarchy';
 import { images } from './images';
 import { apply, invert, matMul, turnScale, type Mat3 } from './math';
+import { outlineOf } from './outline';
 import { getMesh, meshSize, submeshSize, type MeshData } from './meshes';
-import { clipTime, getModel, pickClip, pickSkinned, pose, type ModelData, type ModelMesh } from './model';
+import { animate } from './animator';
+import { blend, clipTime, getModel, pickClip, pickSkinned, play, resting, stand, type ModelData, type ModelMesh, type Pose } from './model';
 import type { ParticleSystemConfig, SourceConfig, Vec3 } from './types';
 
 /** What a shape emits from that is not a formula: a mesh, a sprite, or the renderer of another node. */
@@ -38,12 +40,17 @@ export function sourceIndex(nodes: readonly { name: string; particles: boolean; 
 }
 
 const sprites = new Map<string, MeshData>();
-/** A sprite whose mesh is the whole picture. Its size is only known once the picture is there. */
-export function spriteMesh(ref: string, perUnit: number, pivot: { x: number; y: number }): MeshData {
-  const picture = images.get(ref), w = (picture?.width ?? 0) / perUnit, h = (picture?.height ?? 0) / perUnit, key = [ref.length, ref.slice(-64), w, h, pivot.x, pivot.y].join();
+/** A sprite: the whole picture, or what is around the parts of it that show. Its size is only known once the picture is there. */
+export function spriteMesh(ref: string, perUnit: number, pivot: { x: number; y: number }, type: 'FullRect' | 'Tight' = 'FullRect'): MeshData {
+  const picture = images.get(ref), w = (picture?.width ?? 0) / perUnit, h = (picture?.height ?? 0) / perUnit, key = [ref.length, ref.slice(-64), w, h, pivot.x, pivot.y, type].join();
   let m = sprites.get(key);
   if (m) return m;
   const l = -pivot.x * w, b = -pivot.y * h;
+  if (picture && type === 'Tight') {
+    const { points, triangles } = outlineOf(picture);
+    m = { name: 'Sprite', positions: [], normals: [], uvs: [], triangles };
+    for (let i = 0; i < points.length; i += 2) { m.positions.push(l + points[i] / perUnit, b + points[i + 1] / perUnit, 0); m.normals.push(0, 0, 1); m.uvs.push(points[i] / picture.width, points[i + 1] / picture.height); }
+  } else
   m = picture ? { name: 'Sprite', positions: [l, b + h, 0, l + w, b + h, 0, l, b, 0, l + w, b, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], uvs: [0, 1, 1, 1, 0, 0, 1, 0], triangles: [0, 1, 2, 2, 1, 3] }
     : { name: '', positions: [], normals: [], uvs: [], triangles: [] };
   if (sprites.size > 200) sprites.clear();
@@ -54,31 +61,39 @@ export function spriteMesh(ref: string, perUnit: number, pivot: { x: number; y: 
 /** A mesh or sprite of the shape's own; undefined for the other shapes. */
 export function ownSurface(s: Shape): Surface | undefined {
   if (s.shapeType === 'Mesh') { const mesh = getMesh(s.mesh); /* Measured: Unity looks at one submesh here, whether or not Single Material is on. */ return { mesh, color: null, box: submeshSize(mesh, s.meshMaterialIndex) }; }
-  return s.shapeType === 'Sprite' ? { mesh: spriteMesh(s.sprite, s.spritePixelsPerUnit, s.spritePivot), color: null, box: null } : undefined;
+  return s.shapeType === 'Sprite' ? { mesh: spriteMesh(s.sprite, s.spritePixelsPerUnit, s.spritePivot, s.spriteMeshType), color: null, box: null } : undefined;
 }
 
-export function modelPose(source: SourceConfig, model: ModelData, place: Placement, time: number): Placement[] {
-  const clip = pickClip(model, source.clip);
-  return pose(model, clip, clip ? clipTime(source, clip, time) : 0, place);
+/** Where the nodes of a model are and how far the blend shapes of each mesh. */
+export function modelPose(source: SourceConfig, model: ModelData, place: Placement, time: number): { nodes: Placement[]; weights: number[][] } {
+  const rest = resting(model, source.shapeWeights);
+  let p: Pose;
+  if (source.playback === 'Animator' && source.states.length) p = blend(animate(model, source.states, time).map(l => ({ pose: play(model, rest, l.clip, l.time), weight: l.weight })));
+  else { const clip = pickClip(model, source.clip); p = play(model, rest, clip, clip ? clipTime(source, clip, time) : 0); }
+  return { nodes: stand(model, p, place), weights: p.weights };
 }
 
 const byte = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255;
 export function outletOf(c: ParticleSystemConfig, host: Host, time: number): Outlet {
   const s = c.shape, source = host.cfg.source, place = host.placeAt(time);
-  if (source.kind === 'SpriteRenderer') return { mesh: spriteMesh(source.sprite, source.pixelsPerUnit, source.pivot), color: null, box: null, frame: place, stretched: c.main.scalingMode === 'Shape' };
+  if (source.kind === 'SpriteRenderer') return { mesh: spriteMesh(source.sprite, source.pixelsPerUnit, source.pivot, source.meshType), color: null, box: null, frame: place, stretched: c.main.scalingMode === 'Shape' };
   if (source.kind === 'MeshRenderer') { const mesh = getMesh(source.mesh), { r, g, b, a } = source.color; return { mesh, color: [[r, g, b, a].map(byte)], box: meshSize(mesh), frame: place, stretched: true }; }
   const model = getModel(source.model), part = pickSkinned(model, s.sourceMesh);
   if (!model || !part) return noOutlet(place);
-  const nodes = modelPose(source, model, place, time), skin = part.skin!, frame = nodes[skin.root < 0 ? part.node : skin.root];
-  const box = rootBox(model, part), k = frame.scale, m = c.main.scalingMode === 'Hierarchy' ? frame.matrix : turnScale(frame.rotation, { x: 1, y: 1, z: 1 });
+  const { nodes, weights } = modelPose(source, model, place, time), skin = part.skin!, frame = nodes[skin.root < 0 ? part.node : skin.root];
+  // Measured: the bounds go through all of the matrix, slant and all, apart from its rotation.
+  const box = rootBox(model, part), still = { x: 1, y: 1, z: 1 }, [x, y, z, w] = frame.rotation, k = matMul(turnScale([-x, -y, -z, w], still), frame.matrix), m = c.main.scalingMode === 'Hierarchy' ? frame.matrix : turnScale(frame.rotation, still);
   return {
-    mesh: part.mesh, color: part.looks.map(({ color: { r, g, b, a } }) => [r, g, b, a].map(byte)), frame, stretched: false, vertex: posed(part, nodes, frame, invert(m)),
-    box: { center: { x: box.center.x * k.x, y: box.center.y * k.y, z: box.center.z * k.z }, half: { x: box.half.x * k.x, y: box.half.y * k.y, z: box.half.z * k.z } },
+    mesh: part.mesh, color: part.looks.map(({ color: { r, g, b, a } }) => [r, g, b, a].map(byte)), frame, stretched: false, vertex: posed(part, nodes, frame, invert(m), weights[model.meshes.indexOf(part)]),
+    box: { center: apply(k, box.center), half: apply(k.map(Math.abs) as Mat3, box.half) },
   };
 }
 
 /** Vertices where the bones take them, seen from `frame` through `back`. Only those that are asked for get worked out. */
-export function posed({ mesh, skin }: ModelMesh, nodes: readonly Placement[], frame: Pick<Placement, 'position'>, back: Mat3): (i: number) => number[] {
+export function posed({ mesh, skin, shapes }: ModelMesh, nodes: readonly Placement[], frame: Pick<Placement, 'position'>, back: Mat3, shaped: readonly number[] = []): (i: number) => number[] {
+  const moved = shapes ? morphed(mesh, shapes, shaped) : mesh;
+  // Measured: without bones the scale of the object does not count, unless the frame has it.
+  if (!skin!.bones.length) return i => [0, 1, 2].map(k => moved.positions[i * 3 + k]).concat([0, 1, 2].map(k => moved.normals[i * 3 + k]));
   const { bones, bind, indices, weights } = skin!, ready: number[][] = [];
   const matrix = (b: number) => {
     if (ready[b]) return ready[b];
@@ -88,7 +103,7 @@ export function posed({ mesh, skin }: ModelMesh, nodes: readonly Placement[], fr
     return ready[b] = [...t, move.x + to.x, move.y + to.y, move.z + to.z];
   };
   return i => {
-    const out = [0, 0, 0, 0, 0, 0], x = mesh.positions[i * 3], y = mesh.positions[i * 3 + 1], z = mesh.positions[i * 3 + 2], u = mesh.normals[i * 3], v = mesh.normals[i * 3 + 1], w = mesh.normals[i * 3 + 2];
+    const out = [0, 0, 0, 0, 0, 0], x = moved.positions[i * 3], y = moved.positions[i * 3 + 1], z = moved.positions[i * 3 + 2], u = moved.normals[i * 3], v = moved.normals[i * 3 + 1], w = moved.normals[i * 3 + 2];
     for (let k = i * 4; k < i * 4 + 4; k++) {
       const by = weights[k];
       if (!by) continue;
@@ -102,22 +117,37 @@ export function posed({ mesh, skin }: ModelMesh, nodes: readonly Placement[], fr
   };
 }
 
+/** A mesh with its blend shapes on. */
+export function morphed(mesh: MeshData, shapes: NonNullable<ModelMesh['shapes']>, weights: readonly number[]): Pick<MeshData, 'positions' | 'normals'> {
+  if (!weights.some(w => w)) return mesh;
+  const out = { positions: mesh.positions.slice(), normals: mesh.normals.slice() };
+  shapes.forEach((s, k) => {
+    const by = (weights[k] ?? 0) / 100;
+    if (by) s.vertices.forEach((v, j) => { for (let c = 0; c < 3; c++) { out.positions[v * 3 + c] += s.positions[j * 3 + c] * by; out.normals[v * 3 + c] += s.normals[j * 3 + c] * by; } });
+  });
+  return out;
+}
+
 const AT_ORIGIN: Placement = { matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], position: { x: 0, y: 0, z: 0 }, rotation: [0, 0, 0, 1], scale: { x: 1, y: 1, z: 1 }, active: true };
 const boxes = new WeakMap<ModelMesh, { center: Vec3; half: Vec3 }>();
 /** SkinnedMeshRenderer.localBounds as Unity's importer makes it: a box around the vertices of every bone, turned with the bone, then one around all of these; as seen from the root bone. */
 export function rootBox(model: ModelData, part: ModelMesh): { center: Vec3; half: Vec3 } {
   let out = boxes.get(part);
   if (!out) {
-    const { bones, bind, root, indices, weights } = part.skin!, p = part.mesh.positions, nodes = pose(model, undefined, 0, AT_ORIGIN), frame = nodes[root < 0 ? part.node : root], away = invert(frame.matrix), at = bones.indexOf(root);
+    const { bones, bind, root, indices, weights } = part.skin!, p = part.mesh.positions, nodes = stand(model, resting(model), AT_ORIGIN), frame = nodes[root < 0 ? part.node : root], away = invert(frame.matrix), at = bones.indexOf(root);
     const around = new Map<number, number[]>(), grow = (b: number[], v: number[]) => v.forEach((x, k) => { b[k] = Math.min(b[k], x); b[k + 3] = Math.max(b[k + 3], x); }), empty = () => [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     const bound = (b: number, x: number, y: number, z: number) => [0, 4, 8].map(r => bind[b * 12 + r] * x + bind[b * 12 + r + 1] * y + bind[b * 12 + r + 2] * z + bind[b * 12 + r + 3]);
-    for (let i = 0; i < indices.length; i++) if (weights[i] > 0) {
-      const v = (i >> 2) * 3;
-      let b = around.get(indices[i]);
-      if (!b) around.set(indices[i], b = empty());
-      grow(b, bound(indices[i], p[v], p[v + 1], p[v + 2]));
-    }
-    const all = empty();
+    const all = empty(), reach = (v: number, x: number, y: number, z: number) => {
+      if (!bones.length) return grow(all, [x, y, z]);
+      for (let i = v * 4; i < v * 4 + 4; i++) if (weights[i] > 0) {
+        let b = around.get(indices[i]);
+        if (!b) around.set(indices[i], b = empty());
+        grow(b, bound(indices[i], x, y, z));
+      }
+    };
+    for (let v = 0; v * 3 < p.length; v++) reach(v, p[v * 3], p[v * 3 + 1], p[v * 3 + 2]);
+    // Each blend shape at 100, one at a time.
+    for (const s of part.shapes ?? []) s.vertices.forEach((v, j) => reach(v, p[v * 3] + s.positions[j * 3], p[v * 3 + 1] + s.positions[j * 3 + 1], p[v * 3 + 2] + s.positions[j * 3 + 2]));
     for (const [b, box] of around) {
       const m = bind.slice(b * 12, b * 12 + 12), back = invert([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]), node = nodes[bones[b]];
       for (let c = 0; c < 8; c++) {

@@ -1,9 +1,9 @@
 import {
-  ALIGNMENTS, BLEND_MODES, CLIP_CHANNELS, COLOR_MODES, CURVE_MODES, FIELD_SHAPES, FILE_VERSION, GRADIENT_MODES, MESH_SHAPE_TYPES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRIGGER_SHAPES, TRAIL_TEXTURE_MODES,
+  ALIGNMENTS, BLEND_MODES, CLIP_CHANNELS, COLOR_MODES, CURVE_MODES, FIELD_SHAPES, FILE_VERSION, GRADIENT_MODES, MESH_SHAPE_TYPES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, PLAYBACKS, MOTIONS, STOP_ACTIONS, SUB_EMITTER_TYPES, TRIGGER_SHAPES, TRAIL_TEXTURE_MODES,
 } from './types';
 import { BUILTIN_MESHES, OBJ_REF } from './meshes';
 import { getModel, MODEL_REF } from './model';
-import type { Burst, Color, EffectFile, ForceField, TriggerCollider, Gradient, Keyframe, MaterialConfig, MinMaxCurve, MinMaxGradient, ParticleSystemConfig, Plane, Range, SourceConfig, SubEmitter } from './types';
+import type { AnimatorState, Burst, Color, EffectFile, ForceField, TriggerCollider, Gradient, Keyframe, MaterialConfig, MinMaxCurve, MinMaxGradient, ParticleSystemConfig, Plane, Range, SourceConfig, SubEmitter } from './types';
 
 export const key = (time: number, value: number, inTangent: number | null = 0, outTangent: number | null = inTangent): Keyframe =>
   ({ time, value, inTangent, outTangent, weightedMode: 0, inWeight: 1 / 3, outWeight: 1 / 3 });
@@ -62,9 +62,10 @@ const defaultMaterial = (baseMap: string): MaterialConfig => ({
 });
 
 const defaultSource = (): SourceConfig => ({
-  kind: 'None', visible: true, mesh: 'builtin:Sphere', color: rgba(0.6, 0.65, 0.75), baseMap: '', sprite: 'builtin:Default-Particle', pixelsPerUnit: 100, pivot: { x: 0.5, y: 0.5 }, flipX: false, flipY: false, sortingLayer: 'Default', sortingOrder: 0,
-  model: '', clip: '', clipSpeed: 1, clipOffset: 0, clipLoop: true,
+  kind: 'None', visible: true, mesh: 'builtin:Sphere', color: rgba(0.6, 0.65, 0.75), baseMap: '', sprite: 'builtin:Default-Particle', meshType: 'FullRect', pixelsPerUnit: 100, pivot: { x: 0.5, y: 0.5 }, flipX: false, flipY: false, sortingLayer: 'Default', sortingOrder: 0,
+  model: '', clip: '', clipSpeed: 1, clipOffset: 0, clipLoop: true, playback: 'Clip', states: [], shapeWeights: [],
 });
+export const defaultState = (name = 'State', clip = ''): AnimatorState => ({ name, motion: 'Clip', clip, loop: true, speed: 1, blend: 0, motions: [], next: '', exitTime: 0.75, duration: 0.25, fixedDuration: true, offset: 0 });
 
 /** Matches what GameObject > Effects > Particle System creates. */
 export function defaultSystem(name = 'Particle System'): ParticleSystemConfig {
@@ -86,7 +87,7 @@ export function defaultSystem(name = 'Particle System'): ParticleSystemConfig {
     shape: {
       enabled: true, shapeType: 'Cone', angle: 25, radius: 1, radiusThickness: 1, arc: 360, arcMode: 'Random', arcSpread: 0, arcSpeed: constant(1), length: 5,
       donutRadius: 0.2, radiusMode: 'Random', radiusSpread: 0, radiusSpeed: constant(1), alignToDirection: false,
-      coneEmitFrom: 'Base', boxEmitFrom: 'Volume', mesh: 'builtin:Cube', source: '', sourceMesh: '', sprite: '', spritePixelsPerUnit: 100, spritePivot: { x: 0.5, y: 0.5 }, useMeshMaterialIndex: false, meshMaterialIndex: 0, useMeshColors: true, meshShapeType: 'Vertex', meshSpawnMode: 'Random', normalOffset: 0,
+      coneEmitFrom: 'Base', boxEmitFrom: 'Volume', mesh: 'builtin:Cube', source: '', sourceMesh: '', sprite: '', spritePixelsPerUnit: 100, spritePivot: { x: 0.5, y: 0.5 }, spriteMeshType: 'FullRect', useMeshMaterialIndex: false, meshMaterialIndex: 0, useMeshColors: true, meshShapeType: 'Vertex', meshSpawnMode: 'Random', normalOffset: 0,
       texture: '', textureClipChannel: 'Alpha', textureClipThreshold: 0, textureColorAffectsParticles: true, textureAlphaAffectsParticles: true, textureBilinearFiltering: false,
       position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 },
       randomDirectionAmount: 0, sphericalDirectionAmount: 0, randomPositionAmount: 0,
@@ -157,7 +158,7 @@ const ENUMS: Record<string, readonly string[]> = {
   animation: ['WholeSheet', 'SingleRow'], rowMode: ['Custom', 'Random'], timeMode: ['Lifetime', 'Speed', 'FPS'], space: ['Local', 'World'], quality: NOISE_QUALITIES, ringBufferMode: RING_BUFFER_MODES, stopAction: STOP_ACTIONS, textureMode: TRAIL_TEXTURE_MODES,
   surfaceType: ['Opaque', 'Transparent'], renderFace: ['Front', 'Back', 'Both'],
   meshShapeType: MESH_SHAPE_TYPES, meshSpawnMode: ['Random', 'Loop', 'PingPong'], textureClipChannel: CLIP_CHANNELS, shape: FIELD_SHAPES, inside: KILL, outside: KILL, enter: KILL, exit: KILL,
-  arcMode: SPREAD_MODES, radiusMode: SPREAD_MODES, alignment: ALIGNMENTS, shader: SHADERS, scalingMode: SCALING_MODES, kind: SOURCE_KINDS,
+  arcMode: SPREAD_MODES, radiusMode: SPREAD_MODES, alignment: ALIGNMENTS, shader: SHADERS, scalingMode: SCALING_MODES, kind: SOURCE_KINDS, spriteMeshType: SPRITE_MESH_TYPES, meshType: SPRITE_MESH_TYPES, playback: PLAYBACKS, motion: MOTIONS,
 };
 /** Hard limits that keep a bad value from hanging or crashing the page. */
 export const LIMITS: Record<string, [number, number]> = {
@@ -211,6 +212,9 @@ function merge(def: unknown, src: unknown, name = ''): unknown {
   if (name === 'colliders') return Array.isArray(src) ? src.slice(0, 6).map((p) => { const c = merge(defaultCollider(), p) as TriggerCollider; c.shape = TRIGGER_SHAPES.find((k) => k === (p as TriggerCollider | null)?.shape) ?? 'Sphere'; return c; }) : def;
   if (name === 'fields') return Array.isArray(src) ? src.slice(0, 8).map((p) => merge(defaultField(), p)) : def;
   if (name === 'items') return Array.isArray(src) ? src.slice(0, 16).map((p) => { const e = merge(defaultSubEmitter(), p) as SubEmitter; if (!SUB_EMITTER_TYPES.includes(e.type)) e.type = 'Birth'; return e; }) : def;
+  if (name === 'states') return Array.isArray(src) ? src.slice(0, 32).map((p, i) => { const s = merge(defaultState(`State ${i + 1}`), p) as AnimatorState, own = isObj(p) ? p : {}; s.speed = clampField('clipSpeed', s.speed); s.exitTime = Math.min(1000, Math.max(0, s.exitTime)); s.duration = Math.min(1000, Math.max(0, num(own.duration, s.duration))); s.offset = Math.min(1, Math.max(0, s.offset)); return s; }) : def;
+  if (name === 'motions') return Array.isArray(src) ? src.slice(0, 32).map(p => merge({ clip: '', threshold: 0 }, p, 'motionItem')).map((p, i) => ({ ...(p as Obj), threshold: num((src[i] as Obj | null)?.threshold, 0) })) : def;
+  if (name === 'shapeWeights') return Array.isArray(src) ? src.filter(isObj).filter(p => typeof p.name === 'string').slice(0, 1000).map(p => ({ name: p.name, weight: Math.min(1000, Math.max(-1000, num(p.weight, 0))) })) : def;
   if (name === 'mesh') return typeof src === 'string' && (OBJ_REF.test(src) || BUILTIN_MESHES.some((n) => src === `builtin:${n}`)) ? src : def;
   if (name === 'model') return typeof src === 'string' && MODEL_REF.test(src) ? src : def;
   if (name === 'baseMap' || name === 'sprite' || name === 'emissionMap' || name === 'texture' || name === 'normalMap' || name === 'specularMap') {
