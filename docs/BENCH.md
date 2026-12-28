@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-27，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**556 個案例中 553 個一致**，其餘 3 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-28，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**685 個案例中 681 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -25,7 +25,7 @@ npm run bench:unity
 
 - **固定案例**：粒子數相同；位置、速度、大小差 ≤ 0.002，旋轉 ≤ 0.05°，顏色 ≤ 0.006；畫面上差超過 8/255 的像素 ≤ 2%。
 - **亂數案例**（發射形狀、範例）：亂數序列不同，不可能逐點相同，只比各數值的分布（Kolmogorov–Smirnov），不比畫面。Noise 屬於這一類。
-- **放寬的案例**：包圍盒中心一般差 ≤ 0.01，有拖尾時 ≤ 0.05，有 Sub Emitters 時 ≤ 0.1；使用內建球體網格的案例，像素標準放寬為 6%。煙火範例由少數幾顆火箭決定所有火花的位置，統計沒有意義，所以不列入，改由 `sub-*` 案例驗證。
+- **放寬的案例**：包圍盒中心一般差 ≤ 0.01，有拖尾時 ≤ 0.05，有 Sub Emitters 時 ≤ 0.1；使用內建球體網格的案例，像素標準放寬為 6%（`src-see-mesh` 為 3%），因為球體的頂點與 Unity 不完全相同。煙火範例由少數幾顆火箭決定所有火花的位置，統計沒有意義，所以不列入，改由 `sub-*` 案例驗證。
 - 「一致」是指通過以上標準，不是每個像素都相同。
 
 ## 依 Unity 實測修正的地方
@@ -93,7 +93,7 @@ npm run bench:unity
 | 項目 | Unity 的行為 |
 |---|---|
 | Shape 的 Scale | 連發射方向一起縮放，速度大小不變 |
-| Shape 的 Mesh | Vertex 平均抽三角形的角；Edge 與 Triangle 依面積抽三角形。Loop／Ping-Pong 每出生一顆前進一個頂點 |
+| Shape 的 Mesh | Vertex 平均抽三角形的角；Edge 與 Triangle 依面積抽三角形。Loop／Ping-Pong 每出生一顆前進一個頂點，同一步裡依出生先後分配，與粒子在陣列中的位置無關。Ping-Pong 在同一步出生超過 4 顆時會跳號：每 4 顆一組，從前一組的編號各加 4，超過結尾就折返一次 |
 | Shape 的 Texture | 以各形狀自己的 UV 取色並乘上 Start Color；低於 Clip Threshold 就不出生 |
 | Mesh 渲染 | Min／Max Particle Size 沒有作用。沒有 3D 旋轉時，繞著發射方向決定的軸旋轉 |
 | Trails | 第一個點是出生那一步結束時的發射器位置；移動超過 Minimum Vertex Distance 才加點，寬度受縮放的立方根影響 |
@@ -101,6 +101,35 @@ npm run bench:unity
 | Triggers | 粒子的球在該步路徑上任何一處碰到碰撞體就算進入 |
 | External Forces | 依序為方向力、重力、旋轉、阻力。多個力場的先後順序在 Unity 每次執行都可能不同 |
 | Sub Emitters | 子系統只由父粒子觸發。Birth 的每顆父粒子有自己的時鐘；Death 與 Collision 只發射時間為 0 的 Burst。繼承的 Lifetime 是父粒子剩下的秒數 |
+
+### 從其他物件的表面發射（Mesh Renderer、Skinned Mesh Renderer、Sprite Renderer）
+
+「來源」是被發射的那個物件，k 是它的 lossyScale。
+
+| 項目 | Unity 的行為 |
+|---|---|
+| 座標 | 整個粒子系統改用來源的座標：位置、軌道中心、Local 空間的重力與速度、拖尾、Local 對齊都是。粒子系統自己的 Transform 沒有作用；例外是 Local 縮放時，粒子大小仍乘上系統自己的 Scale |
+| Hierarchy 縮放 | 用來源的完整矩陣，粒子大小乘 k |
+| Local、Shape 縮放 | 只用來源的位置與旋轉。Mesh Renderer 另外把 k 乘在出生位置，並改變發射方向；Skinned Mesh Renderer 不乘；Sprite Renderer 只有 Shape 縮放才乘 |
+| Rate over Distance、Inherit Velocity、Lifetime by Emitter Speed | 看來源的移動，不看粒子系統 |
+| 來源關閉或隱藏 | 照樣發射 |
+| 沒有指定來源 | 從系統中心往 +Z 發射，白色，不受縮放影響 |
+| Skinned Mesh 的座標 | 以 Root Bone 為準，沒有才用物件自己。頂點是當時真正的位置；法線只用骨骼矩陣轉換，不正規化，所以骨骼放大時 Normal Offset 也會變長 |
+| 依面積抽三角形 | 用變形前的面積 |
+| Use Mesh Colors | 頂點顏色乘上 Start Color；三角形內插時每個角各自無條件捨去到 1/255。模型沒有頂點顏色時用材質的 `_Color`，只有 Shape 選 Mesh 時是白色；用 Loop／Ping-Pong 從頂點發射時也沒有材質顏色 |
+| Single Material | 只影響隨機的 Vertex、Edge、Triangle；編號超出範圍時用最後一個材質；Loop 不受影響 |
+| 排序用的包圍盒 | Shape 選 Mesh 時只看 Mesh Index 那一個材質的部分；Sprite 是一個點；有骨骼的 Skinned Mesh 在 Hierarchy 縮放時會重複乘 k |
+| 匯入模型的 Local Bounds | 每根骨頭先包住受它影響的頂點，再跟著骨頭旋轉，最後合併成一個 |
+| 畫面上的 Skinned Mesh | 不等比縮放時，法線的方向是歪的（與一般網格不同），網頁照做 |
+
+讀取 FBX 時，用 KayKit 的骷髏角色和 Unity 匯入的結果比對：51 根骨頭、9 個部分的所有頂點、Local Bounds、位置誤差都小於 0.00001，95 段動畫也都讀得到。抽查 6 段動畫，播放中的骨頭最多差 6 公釐（角色高約 2 公尺）；關掉 Unity 匯入設定的動畫壓縮後剩 3 公釐以內，其餘來自 Unity 匯入時重新取樣。GLB 與 FBX 讀出來的角色相同。
+
+### 測試角色
+
+不放進版控，下載後放在 `external/models/kaykit/`；沒有這些檔案時，`src-fbx-*` 與 `src-glb-*` 案例會自動略過。
+
+- `Skeleton_Minion.fbx`、`Skeleton_Minion.glb`：Kay Lousberg 的 [KayKit Character Pack: Skeletons](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0)，CC0。
+- 另外用 Khronos 的 [glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets) 測過讀取：RiggedSimple（CC BY 4.0）、Fox（CC0 與 CC BY 4.0）；作者見該專案 `Models/` 下各模型的 README。
 
 ### 材質
 
@@ -129,7 +158,7 @@ npm run bench:unity
 - **Lit 的環境反射**：網頁沒有，只有一盞方向光與單色環境光；測試時 Unity 端也關閉反射。實際場景的 Reflection Probe、天空盒、陰影和其他光源會讓 Lit 粒子看起來不同。
 - **內建網格**：Cube、Quad、Plane、Cylinder 的形狀與 Unity 相同，Sphere 和 Capsule 只是很接近。Cylinder 端面在 Unity 的切線不規則，貼 Normal Map 時會不同。
 - **沒死完的拖尾**：Die with Particles 關閉時，Unity 的粒子數會包含已死亡但拖尾還在的粒子，網頁不包含。
-- **Shape 的 Mesh Ping-Pong**：同一步出生超過 4 顆又剛好折返時，頂點順序不同。
+- **粒子剛好在 Orbital／Radial 的中心出生（`src-mr-center` 未通過）**：這時沒有方向可言。Unity 在 World 模擬時把座標換算的捨入誤差當成方向，這顆粒子會往任意方向偏一點（實測速度差 0.03），無法重現；Local 模擬時一致。
 - **Sub Emitters 的包圍盒**：網頁算出的中心會差一步，只在距離幾乎相同時影響排序。
 - **`Simulate(withChildren)`**：Unity 用它預覽 Sub Emitters 時，子系統會多走步數；網頁以 Play 模式的結果為準。
 - 案例沒有涵蓋的功能不在保證範圍。

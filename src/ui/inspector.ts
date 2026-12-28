@@ -21,7 +21,7 @@ export class Inspector {
   readonly el = h('aside', { className: 'inspector', ariaLabel: 'Inspector' });
   private body = h('div', { className: 'inspector-body' });
   private bottom = h('div');
-  private open = new Set(['main', 'emission', 'shape', 'renderer', 'material', 'trailMaterial']);
+  private open = new Set(['main', 'source', 'emission', 'shape', 'renderer', 'material', 'trailMaterial']);
   private cfg: ParticleSystemConfig | null = null;
   private curve: { label: string; c: MinMaxCurve; signed: boolean } | null = null;
   private ctx: Ctx;
@@ -388,7 +388,7 @@ export class Inspector {
         const { ref, kept } = await addModel(f), m = getModel(ref)!;
         o.model = ref; o.clip = '';
         this.changed(); this.render();
-        this.notify(!skinned(m).length ? `${m.name} 沒有骨架，粒子無法從它身上發射` : kept ? `已載入 ${m.name}：${skinned(m).length} 個部分，${m.clips.length} 段動畫` : '瀏覽器無法保存這個模型，重新整理後要再上傳一次；也可以用「儲存」下載含模型的檔案');
+        this.notify(!skinned(m).length ? `${m.name} 沒有骨架，粒子無法從它身上發射` : kept ? `已載入 ${m.name}：${skinned(m).length} 個部分，${m.clips.length} 段動畫${m.meshes.every((p) => p.looks.every((l) => !l.map)) ? '；檔案裡沒有貼圖，可在 Base Map 指定' : ''}` : '瀏覽器無法保存這個模型，重新整理後要再上傳一次；也可以用「儲存」下載含模型的檔案');
       } catch (e) { this.notify((e as Error).message); }
     };
     return row('Model', h('div', { className: 'control' }, pick, file));

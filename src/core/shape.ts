@@ -48,8 +48,8 @@ function onMesh(s: ParticleSystemConfig['shape'], rng: Rng, turn: Turn, on: Surf
   if (!s.useMeshMaterialIndex) part[1] = m.triangles.length / 3;
   if (s.meshShapeType === 'Vertex') {
     // At random: any corner of any triangle.
-    const k = next % (2 * n), [from, to] = part, pick = () => { const at = from * 3 + Math.floor(rng.next() * (to - from) * 3); triangle = Math.floor(at / 3); return at; };
-    corners[0] = s.meshSpawnMode === 'Random' ? m.triangles[pick()] : s.meshSpawnMode === 'Loop' ? next % n : k < n ? k : 2 * n - 1 - k;
+    const [from, to] = part, pick = () => { const at = from * 3 + Math.floor(rng.next() * (to - from) * 3); triangle = Math.floor(at / 3); return at; };
+    corners[0] = s.meshSpawnMode === 'Random' ? m.triangles[pick()] : s.meshSpawnMode === 'Loop' ? next % n : pingPong(next, turn.index, n);
   } else {
     // By area, for edges too.
     const { areas } = meshSize(m), before = part[0] ? areas[part[0] - 1] : 0, want = before + rng.next() * (areas[part[1] - 1] - before);
@@ -68,6 +68,14 @@ function onMesh(s: ParticleSystemConfig['shape'], rng: Rng, turn: Turn, on: Surf
   // Measured: the offset goes by the mixed normal as it is, which is shorter than 1 between corners.
   const n3 = { x: place(3), y: place(4), z: place(5) }, dir = normalize(n3), o = s.normalOffset;
   return { pos: { x: place(0) + n3.x * o, y: place(1) + n3.y * o, z: place(2) + n3.z * o }, dir, u: mix(m.uvs, 2, 0), v: mix(m.uvs, 2, 1), color };
+}
+
+/** Measured: Unity takes newborns by fours. From the second four on, each goes on by four from the one before it, always upwards, and turns back once at the end. */
+export function pingPong(next: number, index: number, n: number): number {
+  const turned = (v: number) => (v < n ? v : Math.max(0, 2 * n - 1 - v));
+  let v = turned((next - (index & ~3)) % (2 * n));
+  for (let i = index >> 2; i > 0; i--) v = turned(v + 4);
+  return v;
 }
 
 /** Samples a spawn position and direction in the emitter's local space (+Z forward). Null where the texture clips. */
