@@ -60,6 +60,8 @@
 - 讀取 `.shader` 並轉成網頁能執行的 shader；ASE 產生的與手寫的 HLSL 都已驗證，包含多個 Pass、Shader Keywords 與 GPU Instancing
 - 材質欄位依 shader 的 Properties 產生；匯出時連同 shader 一起交給 Unity
 - Custom Data 模組與 Custom Vertex Streams
+- Texture Sheet Animation 的 Sprites 模式：一張圖切成大小不同的 Sprite，或用多張圖片合成
+- Sprite Mask 與 Masking，包含 Custom Range
 
 目標與結果見 [GOAL-SHADERS.md](GOAL-SHADERS.md)。
 
@@ -72,6 +74,5 @@
 | Lights | 每顆粒子帶一盞燈，要有場景物件才看得出效果 |
 | Collision 的 World 模式 | 需要 Unity 場景裡的物件 |
 | Animator 的參數條件、Layer、Avatar Mask、2D Blend Tree | 目前每個狀態只有一個由 Exit Time 觸發的轉換 |
-| Sprites 模式、Masking | 需要匯入 Sprite 圖集與 Sprite Mask |
 | Sub Emitters 的 Trigger 與 Manual | Manual 由遊戲程式觸發；Trigger 尚未測量 |
 | 力場的 Rotation Randomness 與 Vector Field | 前者尚未測量，後者需要 3D 貼圖 |

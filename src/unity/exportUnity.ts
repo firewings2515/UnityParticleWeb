@@ -52,7 +52,7 @@ export const packModels = (systems: ParticleSystemConfig[], whole: boolean) => {
 };
 
 /** The geometry of Tight sprites: Unity would draw an outline of its own. */
-export const packOutlines = (systems: ParticleSystemConfig[]) => [...new Set(systems.flatMap(({ particles, source: o, shape: s }) => (particles ? (s.enabled && s.shapeType === 'Sprite' && s.spriteMeshType === 'Tight' ? [s.sprite] : []) : o.kind === 'SpriteRenderer' && o.meshType === 'Tight' ? [o.sprite] : [])))]
+export const packOutlines = (systems: ParticleSystemConfig[]) => [...new Set(systems.flatMap(({ particles, source: o, shape: s }) => (particles ? (s.enabled && s.shapeType === 'Sprite' && s.spriteMeshType === 'Tight' ? [s.sprite] : []) : (o.kind === 'SpriteRenderer' || o.kind === 'SpriteMask') && o.meshType === 'Tight' ? [o.sprite] : [])))]
   .flatMap(ref => { const p = images.get(ref); return p ? [{ ref, ...outlineOf(p) }] : []; });
 
 /** Only the shaders in use, and their properties in full: Unity need not know what the files start with. */

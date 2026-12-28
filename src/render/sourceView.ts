@@ -6,6 +6,7 @@ import type { ParticleSim } from '../core/simulation';
 import { modelPose, posed, spriteMesh } from '../core/surface';
 import type { ParticleSystemConfig, Vec3 } from '../core/types';
 import { sceneUniforms } from './scenePass';
+import { syncStencil } from './spriteMasks';
 import { getTexture } from './textures';
 
 // In Unity's axes up to the last moment, like the particles.
@@ -68,9 +69,10 @@ export class SourceView {
     for (const x of material) if (!x.transparent) x.side = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g) < 0 ? THREE.BackSide : THREE.FrontSide;
   }
 
-  update(order: number) {
+  /** `inside` of masks, outside, or null for no matter. */
+  update(order: number, inside: boolean | null = null) {
     const s = this.cfg.source, place = this.sim.place;
-    this.object.visible = !this.cfg.particles && s.kind !== 'None' && s.visible && place.active;
+    this.object.visible = !this.cfg.particles && s.kind !== 'None' && s.kind !== 'SpriteMask' && s.visible && place.active;
     if (!this.object.visible) return;
     if (s.kind === 'SkinnedMeshRenderer') {
       const model = getModel(s.model);
@@ -93,6 +95,7 @@ export class SourceView {
     const m = place.matrix, x = sprite && s.flipX ? -1 : 1, y = sprite && s.flipY ? -1 : 1;
     this.put(0, [m[0] * x, m[1] * y, m[2], m[3] * x, m[4] * y, m[5], m[6] * x, m[7] * y, m[8]], place.position);
     this.parts[0].renderOrder = order;
+    for (const x of this.parts[0].material) syncStencil(x, sprite ? inside : null);
   }
 
   dispose() {

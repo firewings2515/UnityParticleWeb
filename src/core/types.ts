@@ -9,7 +9,8 @@ export const SHAPE_TYPES = ['Sphere', 'Hemisphere', 'Cone', 'Box', 'Circle', 'Do
 export const SPRITE_MESH_TYPES = ['FullRect', 'Tight'] as const;
 export const PLAYBACKS = ['Clip', 'Animator'] as const;
 export const MOTIONS = ['Clip', 'BlendTree'] as const;
-export const SOURCE_KINDS = ['None', 'MeshRenderer', 'SkinnedMeshRenderer', 'SpriteRenderer'] as const;
+export const SOURCE_KINDS = ['None', 'MeshRenderer', 'SkinnedMeshRenderer', 'SpriteRenderer', 'SpriteMask'] as const;
+export const MASK_INTERACTIONS = ['None', 'VisibleInsideMask', 'VisibleOutsideMask'] as const;
 export const MESH_SHAPE_TYPES = ['Vertex', 'Edge', 'Triangle'] as const;
 export const CLIP_CHANNELS = ['Red', 'Green', 'Blue', 'Alpha'] as const;
 export const TRIGGER_SHAPES = ['Sphere', 'Box', 'Capsule'] as const;
@@ -301,6 +302,8 @@ export interface ParticleSystemConfig {
   customData: { enabled: boolean; custom1: CustomDataStream; custom2: CustomDataStream };
   textureSheetAnimation: {
     enabled: boolean;
+    /** Unity's Mode: a picture cut into even tiles, or sprites of any size. All of these have to be on one picture, as in Unity. */
+    sheetMode: 'Grid' | 'Sprites'; spriteSheet: string; pixelsPerUnit: number; sprites: SheetSprite[];
     numTilesX: number;
     numTilesY: number;
     animation: 'WholeSheet' | 'SingleRow';
@@ -327,6 +330,7 @@ export interface ParticleSystemConfig {
     sortingLayer: string;
     sortingOrder: number;
     sortingFudge: number;
+    maskInteraction: (typeof MASK_INTERACTIONS)[number];
     alignment: (typeof ALIGNMENTS)[number];
     allowRoll: boolean;
     /** In sizes of the particle. */
@@ -355,6 +359,9 @@ export interface SourceConfig {
   mesh: string; color: Color; baseMap: string;
   /** Of a SpriteRenderer. */
   sprite: string; meshType: (typeof SPRITE_MESH_TYPES)[number]; pixelsPerUnit: number; pivot: { x: number; y: number }; flipX: boolean; flipY: boolean; sortingLayer: string; sortingOrder: number;
+  maskInteraction: (typeof MASK_INTERACTIONS)[number];
+  /** Of a SpriteMask, along with sprite, meshType, pixelsPerUnit and pivot: it only counts for what is sorted after the back and up to the front. */
+  alphaCutoff: number; customRange: boolean; frontLayer: string; frontOrder: number; backLayer: string; backOrder: number;
   /** Of a SkinnedMeshRenderer: a reference to a whole model, with the clip that plays; '' for the first. */
   model: string; clip: string; clipSpeed: number; clipOffset: number; clipLoop: boolean;
   /** One clip, or states that lead from one to the next. The first one starts. */
@@ -384,7 +391,10 @@ export interface ForceField {
 }
 export interface Plane { position: Vec3; rotation: Vec3 }
 
-export const FILE_VERSION = 8;
+/** A part of a picture, in pixels from its bottom left, as Unity's Sprite Editor has it. The pivot is a share of the part. */
+export interface SheetSprite { name: string; x: number; y: number; width: number; height: number; pivot: { x: number; y: number } }
+
+export const FILE_VERSION = 9;
 export interface EffectFile {
   format: 'unity-particle-web';
   version: number;

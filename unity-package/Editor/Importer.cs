@@ -15,7 +15,7 @@ namespace ParticleWeb
     public static class Importer
     {
         public const string Format = "unity-particle-web";
-        const int Version = 8;
+        const int Version = 9;
         const string Root = "Assets/ParticleWeb";
         const string Title = "Particle Web";
 
@@ -326,6 +326,7 @@ namespace ParticleWeb
 
         static IEnumerable<string> ShapeMap(Sys s)
         {
+            if (Builder.SpritesOf(s)) yield return s.textureSheetAnimation.spriteSheet;
             if (s.shape == null || !s.shape.enabled) yield break;
             if (!string.IsNullOrEmpty(s.shape.texture)) yield return s.shape.texture;
             if (s.shape.shapeType == "Sprite" && !string.IsNullOrEmpty(s.shape.sprite)) yield return s.shape.sprite;
@@ -336,7 +337,7 @@ namespace ParticleWeb
             foreach (var s in data.systems.Where(s => !s.particles && s.source != null))
             {
                 if ((s.source.kind == "MeshRenderer" || s.source.kind == "SkinnedMeshRenderer") && !string.IsNullOrEmpty(s.source.baseMap)) yield return s.source.baseMap;
-                if (s.source.kind == "SpriteRenderer" && !string.IsNullOrEmpty(s.source.sprite)) yield return s.source.sprite;
+                if ((s.source.kind == "SpriteRenderer" || s.source.kind == "SpriteMask") && !string.IsNullOrEmpty(s.source.sprite)) yield return s.source.sprite;
                 if (s.source.kind != "SkinnedMeshRenderer" || data.models == null || !string.IsNullOrEmpty(s.source.baseMap)) continue;
                 foreach (var p in data.models.Where(m => m.@ref == s.source.model && m.whole).SelectMany(m => m.meshes).SelectMany(p => p.looks)) if (!string.IsNullOrEmpty(p.map)) yield return p.map;
             }

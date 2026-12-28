@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { ALIGNMENTS, COLOR_MODES, RENDER_MODES } from '../core/types';
 import type { MaterialConfig, ParticleSystemConfig, Vec3 } from '../core/types';
+import { sheetOf } from '../core/defaults';
 import { turnScale, type Quat } from '../core/math';
 import { sceneUniforms } from './scenePass';
 import { getTexture } from './textures';
+import { sheetSize, spriteTable } from './spriteTable';
 
 // Written from Unity's public URP "Particles Unlit" documentation and from
 // measuring its output (docs/BENCH.md), not from its shader source. Output is linear HDR; the viewport does tone mapping and sRGB.
@@ -21,6 +23,8 @@ uniform bool uRoll, uLocal, uEuler, uAligned;
 uniform vec3 uPivot;
 uniform mat3 uTurn;      // rotation of the system, in Unity's axes
 uniform vec2 uTiles;
+uniform bool uCut;            // into sprites instead of tiles
+uniform sampler2D uSprites;   // for each: where on the sheet; size and distance of the middle from the pivot
 uniform vec2 uStretch;   // velocity scale, length scale
 uniform vec2 uSizeLimit; // fractions of the viewport height
 uniform vec3 uScale;     // of the transform
@@ -38,9 +42,11 @@ uniform float uFlat;
 vec3 vAlong; // the way of U, for shaders of the effect's own
 
 vec2 tileUv(float frame) {
+  if (uCut && uMode == 4) return uv; // measured: a mesh gets the whole sheet
   float col = mod(frame, uTiles.x), row = floor(frame / uTiles.x);
   // A mesh is mirrored itself.
   vec2 at = uMode == 4 ? uv : vec2(mod(iExtra.w, 2.0) > 0.5 ? 1.0 - uv.x : uv.x, mod(iExtra.w, 4.0) > 1.5 ? 1.0 - uv.y : uv.y);
+  if (uCut) { vec4 r = texelFetch(uSprites, ivec2(int(frame), 0), 0); return r.xy + at * r.zw; }
   return vec2((col + at.x) / uTiles.x, 1.0 - (row + 1.0 - at.y) / uTiles.y);
 }
 
@@ -92,15 +98,18 @@ void main() {
   vec3 vel = vec3(iVelocity.xy, -iVelocity.z);
   vec4 mv = viewMatrix * vec4(world, 1.0);
   vec2 size = vec2(iMisc.x, iExtra.x);
+  // A sprite is as large as its share of the first one says, around its pivot.
+  vec4 cut = uCut && uMode != 4 ? texelFetch(uSprites, ivec2(int(iMisc.z), 1), 0) : vec4(1.0, 1.0, 0.0, 0.0);
+  vec2 quad = position.xy * cut.xy, pin = uPivot.xy + cut.zw * cut.xy;
   float s = sin(-iMisc.y), c = cos(iMisc.y); // positive rotation is clockwise
   // Horizontal and vertical ones: sized after turning, and the pivot follows a turn of its own (measured, docs/BENCH.md).
-  vec2 corner = (mat2(c, s, -s, c) * position.xy * 0.70710678 + uPivot.xy * vec2(cos(iMisc.y + 0.78539816), sin(iMisc.y + 0.78539816))) * size;
+  vec2 corner = ((mat2(c, s, -s, c) * position.xy) * cut.xy * 0.70710678 + pin * vec2(cos(iMisc.y + 0.78539816), sin(iMisc.y + 0.78539816))) * size;
 
   if (uMode == 0) {
     // Only the scale along x counts for the limits.
     float perUnit = projectionMatrix[1][1] * 0.5 / max(0.001, -mv.z) * max(1e-6, abs(uScale.x));
-    float widest = max(size.x, size.y), limit = widest > 0.0 ? clamp(widest * perUnit, uSizeLimit.x, max(uSizeLimit.x, uSizeLimit.y)) / perUnit / widest : 1.0;
-    vec3 at = turned(vec3(position.xy * size * limit + uPivot.xy * size, uPivot.z * size.x), -1.0); // the other way round
+    float widest = max(size.x * cut.x, size.y * cut.y), limit = widest > 0.0 ? clamp(widest * perUnit, uSizeLimit.x, max(uSizeLimit.x, uSizeLimit.y)) / perUnit / widest : 1.0;
+    vec3 at = turned(vec3(quad * size * limit + pin * size, uPivot.z * size.x), -1.0); // the other way round
     mat3 basis = axes(iPosBlend.xyz);
     // Along the axes of the world, or those of the billboard where every particle has its own.
     mat3 to = uAlign >= 3 ? basis * mat3(uScale.x, 0.0, 0.0, 0.0, uScale.y, 0.0, 0.0, 0.0, uScale.z) : mat3(uScale * basis[0], uScale * basis[1], uScale * basis[2]);
@@ -135,11 +144,11 @@ void main() {
     vec3 side = vec3(cross(along, normalize(mv.xyz)).xy, 0.0);
     float l = length(side);
     side = l > 1e-4 ? side / l : vec3(1.0, 0.0, 0.0);
-    float len = size.y * uStretch.y * uScale.x + speed * uStretch.x;
+    float len = size.y * cut.y * uStretch.y * uScale.x + speed * uStretch.x;
     // Unity lays the texture with +U pointing against the motion.
     // What stands still does not show.
     if (speed < 1e-4) size = vec2(0.0);
-    mv.xyz -= along * (position.x + 0.5) * len + scaled(side * position.y * size.x) + side * uPivot.x * size.x * uScale.x - along * 2.0 * uPivot.y * size.y * uScale.y;
+    mv.xyz -= along * (position.x + 0.5) * len + scaled(side * position.y * size.x * cut.x) + side * uPivot.x * size.x * cut.x * uScale.x - along * 2.0 * uPivot.y * size.y * cut.y * uScale.y;
     // Its corners count as if turned by 45 degrees.
     mat3 back = mat3(transpose(viewMatrix));
     vec3 upward = FLIP * (back * -scaled(side)), onward = FLIP * (back * -along);
@@ -318,7 +327,7 @@ export function createParticleMaterial(trail = false): THREE.ShaderMaterial {
     glslVersion: THREE.GLSL3,
     vertexShader: trail ? trailShader : vertexShader, fragmentShader,
     uniforms: {
-      uMode: { value: 0 }, uTiles: { value: new THREE.Vector2(1, 1) },
+      uMode: { value: 0 }, uTiles: { value: new THREE.Vector2(1, 1) }, uCut: { value: false }, uSprites: { value: null },
       uStretch: { value: new THREE.Vector2() }, uSizeLimit: { value: new THREE.Vector2(0, 0.5) }, uScale: { value: new THREE.Vector3(1, 1, 1) },
       uAlign: { value: 0 }, uRoll: { value: true }, uLocal: { value: true }, uEuler: { value: false }, uAligned: { value: false }, uPivot: { value: new THREE.Vector3() }, uTurn: { value: new THREE.Matrix3() },
       uBaseMap: { value: null }, uEmissionMap: { value: null }, uBaseColor: { value: new THREE.Vector4(1, 1, 1, 1) },
@@ -350,13 +359,17 @@ export function syncLayout(mat: THREE.ShaderMaterial, cfg: ParticleSystemConfig,
   u.uFlat.value = r.normalDirection;
   u.uPivot.value.set(r.pivot.x, r.pivot.y, r.pivot.z);
   u.uTurn.value.set(...turnScale(turn, { x: 1, y: 1, z: 1 }));
-  u.uTiles.value.set(sheet.enabled ? sheet.numTilesX : 1, sheet.enabled ? sheet.numTilesY : 1);
+  const cut = spriteTable(sheet, sheetSize(sheet.spriteSheet)), tiles = sheet.enabled && sheet.sheetMode === 'Grid';
+  u.uCut.value = !!cut; u.uSprites.value = cut;
+  u.uTiles.value.set(tiles ? sheet.numTilesX : 1, tiles ? sheet.numTilesY : 1);
   u.uStretch.value.set(r.velocityScale, r.lengthScale);
   u.uSizeLimit.value.set(r.minParticleSize, r.maxParticleSize);
 }
 export function syncParticleMaterial(mat: THREE.ShaderMaterial, cfg: ParticleSystemConfig, scale: Vec3, turn: Quat) {
   syncLayout(mat, cfg, scale, turn);
   syncMaterial(mat, cfg.renderer.material, cfg.textureSheetAnimation.enabled);
+  // Unity puts the texture of the sprites in the place of the material's.
+  for (const ref of sheetOf(cfg.textureSheetAnimation)) mat.uniforms.uBaseMap.value = getTexture(ref);
 }
 
 /** What comes from the material itself. */

@@ -3,6 +3,7 @@ import { between, constant, curve, defaultBurst, defaultSystem, emptyNode, gradi
 import { motionCases } from './motion';
 import { sourceCases } from './sources';
 import { shaderCases } from './shaderCases';
+import { spriteCases } from './sprites';
 import { images } from '../core/images';
 import { BUILTIN_MESHES } from '../core/meshes';
 import { PRESETS } from '../core/presets';
@@ -392,7 +393,8 @@ export function buildCases(): BenchCase[] {
   })], [1, 60, 120], { random: true, camera: oblique });
 
   motionCases(add, one, many, TILES, oblique);
-  sourceCases(add, one, many, LETTER, OBJ, oblique, png(64, 64, (x, y) => { const r = Math.hypot(x - 28, y - 30); return [255, 200, 90, r < 25 && r > 12 ? 255 : r < 26 && r > 11 ? 120 : 0]; }));
+  const RING = png(64, 64, (x, y) => { const r = Math.hypot(x - 28, y - 30); return [255, 200, 90, r < 25 && r > 12 ? 255 : r < 26 && r > 11 ? 120 : 0]; });
+  sourceCases(add, one, many, LETTER, OBJ, oblique, RING);
 
   {
     const M = '材質進階', UNLIT = 'Universal Render Pipeline/Particles/' as const, wall = (edit: (s: ParticleSystemConfig) => void = () => {}) => one(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube' }); axes3(s, 20, 35, 10); s.main.startSize = constant(1.6); Object.assign(s.renderer.material, { surfaceType: 'Opaque', baseMap: LETTER }); edit(s); });
@@ -441,7 +443,8 @@ export function buildCases(): BenchCase[] {
   {
     const lattice = Array.from({ length: 81 }, (_, i) => ((i * 7919 + 13) * 104729 % 1009) / 1009), smooth = (t: number) => t * t * (3 - 2 * t), at = (x: number, y: number) => lattice[(y & 7) * 8 + (x & 7)];
     const NOISE = png(64, 64, (x, y) => { const X = x >> 3, Y = y >> 3, u = smooth((x & 7) / 8), v = smooth((y & 7) / 8), n = Math.round(255 * ((at(X, Y) * (1 - u) + at(X + 1, Y) * u) * (1 - v) + (at(X, Y + 1) * (1 - u) + at(X + 1, Y + 1) * u) * v)); return [n, n, n, 255]; });
-    shaderCases(add, one, () => one(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube' }); axes3(s, 20, 35, 10); s.main.startSize = constant(1.6); Object.assign(s.renderer.material, { surfaceType: 'Opaque', baseMap: LETTER }); }), { LETTER, RAMP, BUMPS, NOISE }, oblique, views.roll);
+    const own = shaderCases(add, one, () => one(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube' }); axes3(s, 20, 35, 10); s.main.startSize = constant(1.6); Object.assign(s.renderer.material, { surfaceType: 'Opaque', baseMap: LETTER }); }), { LETTER, RAMP, BUMPS, NOISE }, oblique, views.roll);
+    spriteCases(add, one, png, { LETTER, RAMP, RING, TILES, BUMPS, OBJ }, oblique, own);
   }
 
   for (const [name, make] of Object.entries(PRESETS)) {

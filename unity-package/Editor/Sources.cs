@@ -29,9 +29,22 @@ namespace ParticleWeb
             {
                 var r = go.AddComponent<SpriteRenderer>();
                 if (!string.IsNullOrEmpty(o.sprite)) r.sprite = SaveSprite(NewSprite(tex(o.sprite), o.pixelsPerUnit, o.pivot, o.meshType == "Tight" ? outlines?.FirstOrDefault(x => x.@ref == o.sprite) : null), folder);
+                r.maskInteraction = (SpriteMaskInteraction)Enum.Parse(typeof(SpriteMaskInteraction), o.maskInteraction);
                 r.color = o.color; r.flipX = o.flipX; r.flipY = o.flipY; r.sortingOrder = o.sortingOrder; r.enabled = o.visible;
                 if (SortingLayer.layers.Any(l => l.name == o.sortingLayer)) r.sortingLayerName = o.sortingLayer;
                 else warnings.Add(s.name + "：專案沒有 Sorting Layer「" + o.sortingLayer + "」，改用 Default。");
+            }
+            else if (o.kind == "SpriteMask")
+            {
+                var r = go.AddComponent<SpriteMask>();
+                if (!string.IsNullOrEmpty(o.sprite)) r.sprite = SaveSprite(NewSprite(tex(o.sprite), o.pixelsPerUnit, o.pivot, o.meshType == "Tight" ? outlines?.FirstOrDefault(x => x.@ref == o.sprite) : null), folder);
+                r.alphaCutoff = o.alphaCutoff; r.enabled = o.visible; r.isCustomRangeActive = o.customRange;
+                int Layer(string name)
+                {
+                    if (o.customRange && SortingLayer.layers.All(l => l.name != name)) warnings.Add(s.name + "：專案沒有 Sorting Layer「" + name + "」，改用 Default。");
+                    return SortingLayer.NameToID(name);
+                }
+                r.frontSortingLayerID = Layer(o.frontLayer); r.frontSortingOrder = o.frontOrder; r.backSortingLayerID = Layer(o.backLayer); r.backSortingOrder = o.backOrder;
             }
             else if (o.kind == "SkinnedMeshRenderer")
             {
@@ -63,9 +76,9 @@ namespace ParticleWeb
         }
 
         /// <summary>The whole picture on two triangles, or with the outline that the web version uses.</summary>
-        public static Sprite NewSprite(Texture2D t, float perUnit, Vector2 pivot, OutlineData outline)
+        public static Sprite NewSprite(Texture2D t, float perUnit, Vector2 pivot, OutlineData outline, Rect? part = null)
         {
-            var s = Sprite.Create(t, new Rect(0, 0, t.width, t.height), pivot, perUnit, 0, SpriteMeshType.FullRect);
+            var s = Sprite.Create(t, part ?? new Rect(0, 0, t.width, t.height), pivot, perUnit, 0, SpriteMeshType.FullRect);
             if (outline?.points == null || outline.points.Length < 6) return s;
             int n = outline.points.Length / 2;
             using (var at = new NativeArray<Vector3>(n, Allocator.Temp))
@@ -81,7 +94,9 @@ namespace ParticleWeb
         public static Sprite SaveSprite(Sprite made, string folder)
         {
             // Pivot and scale belong to the sprite, so each combination is one of its own.
-            string name = (made.texture ? made.texture.name : "Sprite") + " " + made.pixelsPerUnit + " " + (made.pivot.x / made.rect.width).ToString("0.###") + " " + (made.pivot.y / made.rect.height).ToString("0.###") + (made.uv.SequenceEqual(new[] { new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 0), new Vector2(1, 0) }) ? "" : " Tight");
+            var full = made.rect;
+            bool cut = made.texture && (full.x != 0 || full.y != 0 || full.width != made.texture.width || full.height != made.texture.height);
+            string name = (made.texture ? made.texture.name : "Sprite") + (cut ? " " + full.x + " " + full.y + " " + full.width + " " + full.height : "") + " " + made.pixelsPerUnit + " " + (made.pivot.x / made.rect.width).ToString("0.###") + " " + (made.pivot.y / made.rect.height).ToString("0.###") + (cut || made.uv.SequenceEqual(new[] { new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 0), new Vector2(1, 0) }) ? "" : " Tight");
             string path = folder + "/" + Importer.Safe(name, "Sprite") + ".asset";
             made.name = Path.GetFileNameWithoutExtension(path);
             var old = AssetDatabase.LoadAssetAtPath<Sprite>(path);

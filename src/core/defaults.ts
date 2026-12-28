@@ -1,10 +1,10 @@
 import {
-  ALIGNMENTS, CUSTOM_MODES, DEFAULT_STREAMS, VERTEX_STREAMS, BLEND_MODES, CLIP_CHANNELS, COLOR_MODES, CURVE_MODES, FIELD_SHAPES, FILE_VERSION, GRADIENT_MODES, MESH_SHAPE_TYPES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, PLAYBACKS, MOTIONS, STOP_ACTIONS, SUB_EMITTER_TYPES, TRIGGER_SHAPES, TRAIL_TEXTURE_MODES,
+  ALIGNMENTS, CUSTOM_MODES, DEFAULT_STREAMS, VERTEX_STREAMS, BLEND_MODES, CLIP_CHANNELS, COLOR_MODES, CURVE_MODES, FIELD_SHAPES, FILE_VERSION, GRADIENT_MODES, MESH_SHAPE_TYPES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, MASK_INTERACTIONS, PLAYBACKS, MOTIONS, STOP_ACTIONS, SUB_EMITTER_TYPES, TRIGGER_SHAPES, TRAIL_TEXTURE_MODES,
 } from './types';
 import { BUILTIN_MESHES, OBJ_REF } from './meshes';
 import { getModel, MODEL_REF } from './model';
 import { isCustom, propertiesOf, setShaders } from '../shader/registry';
-import type { AnimatorState, CustomDataStream, MaterialProperty, ShaderFile, VertexStream, Burst, Color, EffectFile, ForceField, TriggerCollider, Gradient, Keyframe, MaterialConfig, MinMaxCurve, MinMaxGradient, ParticleSystemConfig, Plane, Range, SourceConfig, SubEmitter } from './types';
+import type { AnimatorState, CustomDataStream, MaterialProperty, ShaderFile, SheetSprite, VertexStream, Burst, Color, EffectFile, ForceField, TriggerCollider, Gradient, Keyframe, MaterialConfig, MinMaxCurve, MinMaxGradient, ParticleSystemConfig, Plane, Range, SourceConfig, SubEmitter } from './types';
 
 export const key = (time: number, value: number, inTangent: number | null = 0, outTangent: number | null = inTangent): Keyframe =>
   ({ time, value, inTangent, outTangent, weightedMode: 0, inWeight: 1 / 3, outWeight: 1 / 3 });
@@ -63,9 +63,11 @@ const defaultMaterial = (baseMap: string): MaterialConfig => ({
 });
 
 const defaultSource = (): SourceConfig => ({
-  kind: 'None', visible: true, mesh: 'builtin:Sphere', color: rgba(0.6, 0.65, 0.75), baseMap: '', sprite: 'builtin:Default-Particle', meshType: 'FullRect', pixelsPerUnit: 100, pivot: { x: 0.5, y: 0.5 }, flipX: false, flipY: false, sortingLayer: 'Default', sortingOrder: 0,
+  kind: 'None', visible: true, mesh: 'builtin:Sphere', color: rgba(0.6, 0.65, 0.75), baseMap: '', sprite: 'builtin:Default-Particle', meshType: 'FullRect', pixelsPerUnit: 100, pivot: { x: 0.5, y: 0.5 }, flipX: false, flipY: false, sortingLayer: 'Default', sortingOrder: 0, maskInteraction: 'None',
+  alphaCutoff: 0.2, customRange: false, frontLayer: 'Default', frontOrder: 0, backLayer: 'Default', backOrder: 0,
   model: '', clip: '', clipSpeed: 1, clipOffset: 0, clipLoop: true, playback: 'Clip', states: [], shapeWeights: [],
 });
+export const defaultSprite = (name = 'Sprite 1'): SheetSprite => ({ name, x: 0, y: 0, width: 64, height: 64, pivot: { x: 0.5, y: 0.5 } });
 export const defaultState = (name = 'State', clip = ''): AnimatorState => ({ name, motion: 'Clip', clip, loop: true, speed: 1, blend: 0, motions: [], next: '', exitTime: 0.75, duration: 0.25, fixedDuration: true, offset: 0 });
 
 const defaultStream = (): CustomDataStream => ({ customMode: 'Disabled', components: 4, x: constant(0), y: constant(0), z: constant(0), w: constant(0), color: solid(rgba(1, 1, 1)) });
@@ -129,11 +131,11 @@ export function defaultSystem(name = 'Particle System'): ParticleSystemConfig {
     subEmitters: { enabled: false, items: [] },
     customData: { enabled: false, custom1: defaultStream(), custom2: defaultStream() },
     textureSheetAnimation: {
-      enabled: false, numTilesX: 1, numTilesY: 1, animation: 'WholeSheet', rowMode: 'Random', rowIndex: 0,
+      enabled: false, sheetMode: 'Grid', spriteSheet: '', pixelsPerUnit: 100, sprites: [], numTilesX: 1, numTilesY: 1, animation: 'WholeSheet', rowMode: 'Random', rowIndex: 0,
       timeMode: 'Lifetime', fps: 30, speedRange: unit(), frameOverTime: curve(linearKeys(0, 1)), startFrame: constant(0), cycleCount: 1,
     },
     renderer: {
-      enabled: true, renderMode: 'Billboard', mesh: 'builtin:Cube', cameraVelocityScale: 0, velocityScale: 0, lengthScale: 2, sortMode: 'None', sortingLayer: 'Default', sortingOrder: 0, sortingFudge: 0,
+      enabled: true, renderMode: 'Billboard', mesh: 'builtin:Cube', cameraVelocityScale: 0, velocityScale: 0, lengthScale: 2, sortMode: 'None', sortingLayer: 'Default', sortingOrder: 0, sortingFudge: 0, maskInteraction: 'None',
       alignment: 'View', allowRoll: true, normalDirection: 1, pivot: { x: 0, y: 0, z: 0 }, flip: { x: 0, y: 0, z: 0 }, minParticleSize: 0, maxParticleSize: 0.5,
       enableGPUInstancing: true, customStreams: false, vertexStreams: [...DEFAULT_STREAMS], trailMaterial: defaultMaterial(''),
       material: defaultMaterial('builtin:Default-Particle'),
@@ -159,7 +161,7 @@ const KILL = ['Ignore', 'Kill'];
 const ENUMS: Record<string, readonly string[]> = {
   shapeType: SHAPE_TYPES, renderMode: RENDER_MODES, sortMode: SORT_MODES, blendingMode: BLEND_MODES, colorMode: COLOR_MODES,
   simulationSpace: ['Local', 'World'], coneEmitFrom: ['Base', 'Volume'], boxEmitFrom: ['Volume', 'Shell', 'Edge'],
-  animation: ['WholeSheet', 'SingleRow'], rowMode: ['Custom', 'Random'], timeMode: ['Lifetime', 'Speed', 'FPS'], space: ['Local', 'World'], quality: NOISE_QUALITIES, ringBufferMode: RING_BUFFER_MODES, stopAction: STOP_ACTIONS, textureMode: TRAIL_TEXTURE_MODES,
+  sheetMode: ['Grid', 'Sprites'], maskInteraction: MASK_INTERACTIONS, animation: ['WholeSheet', 'SingleRow'], rowMode: ['Custom', 'Random'], timeMode: ['Lifetime', 'Speed', 'FPS'], space: ['Local', 'World'], quality: NOISE_QUALITIES, ringBufferMode: RING_BUFFER_MODES, stopAction: STOP_ACTIONS, textureMode: TRAIL_TEXTURE_MODES,
   surfaceType: ['Opaque', 'Transparent'], renderFace: ['Front', 'Back', 'Both'],
   meshShapeType: MESH_SHAPE_TYPES, meshSpawnMode: ['Random', 'Loop', 'PingPong'], textureClipChannel: CLIP_CHANNELS, shape: FIELD_SHAPES, inside: KILL, outside: KILL, enter: KILL, exit: KILL,
   arcMode: SPREAD_MODES, radiusMode: SPREAD_MODES, alignment: ALIGNMENTS, customMode: CUSTOM_MODES, scalingMode: SCALING_MODES, kind: SOURCE_KINDS, spriteMeshType: SPRITE_MESH_TYPES, meshType: SPRITE_MESH_TYPES, playback: PLAYBACKS, motion: MOTIONS,
@@ -174,9 +176,9 @@ export const LIMITS: Record<string, [number, number]> = {
   ratio: [0, 1], minVertexDistance: [0.001, 10000], ribbonCount: [1, 1000], radiusScale: [0, 10000], minKillSpeed: [0, 1e6], maxKillSpeed: [0, 1e6],
   dampen: [0, 1], frequency: [0.0001, 1000], octaveCount: [1, 4], octaveMultiplier: [0, 1], octaveScale: [1, 4],
   normalScale: [-100, 100], metallic: [0, 1], smoothness: [0, 1], softNear: [0, 1e6], softFar: [0, 1e6], cameraNear: [0, 1e6], cameraFar: [0, 1e6], distortionStrength: [0, 100], distortionBlend: [0, 1], normalDirection: [0, 1],
-  emissionIntensity: [-10, 10], hueShift: [-180, 180], intensity: [0, 8], queueOffset: [-5000, 5000], depth: [0, 31], sortingOrder: [-32768, 32767], fps: [0, 1000], components: [1, 4], minParticleSize: [0, 10], maxParticleSize: [0, 10], randomSeed: [0, 0xffffffff],
+  emissionIntensity: [-10, 10], hueShift: [-180, 180], intensity: [0, 8], queueOffset: [-5000, 5000], depth: [0, 31], sortingOrder: [-32768, 32767], frontOrder: [-32768, 32767], backOrder: [-32768, 32767], alphaCutoff: [0, 1], fps: [0, 1000], components: [1, 4], minParticleSize: [0, 10], maxParticleSize: [0, 10], randomSeed: [0, 0xffffffff],
 };
-const WHOLE = new Set(['components', 'ribbonCount', 'octaveCount', 'queueOffset', 'sortingOrder', 'depth', 'meshMaterialIndex']);
+const WHOLE = new Set(['components', 'ribbonCount', 'octaveCount', 'queueOffset', 'sortingOrder', 'frontOrder', 'backOrder', 'depth', 'meshMaterialIndex']);
 export const clampField = (name: string, v: number) => {
   const l = LIMITS[name];
   if (WHOLE.has(name)) v = Math.round(v);
@@ -216,6 +218,7 @@ function merge(def: unknown, src: unknown, name = ''): unknown {
   if (name === 'properties') return Array.isArray(src) ? src.filter(isObj).filter(p => typeof p.name === 'string' && /^\w{1,200}$/.test(p.name)).slice(0, 1000).map((p): MaterialProperty => ({
     name: p.name as string, value: Array.isArray(p.value) && p.value.length ? p.value.slice(0, 4).map(v => num(v, 0)) : [0], texture: merge('', p.texture, 'baseMap') as string, linear: p.linear === true })) : def;
   if (name === 'bursts') return Array.isArray(src) ? src.slice(0, 64).map((b) => merge(defaultBurst(), b)) : def;
+  if (name === 'sprites') return Array.isArray(src) ? src.slice(0, 256).map((p, i) => { const s = merge(defaultSprite(`Sprite ${i + 1}`), p) as SheetSprite, whole = (v: number, least: number) => Math.min(16384, Math.max(least, Math.round(v))); return { ...s, name: s.name.slice(0, 80), x: whole(s.x, 0), y: whole(s.y, 0), width: whole(s.width, 1), height: whole(s.height, 1) }; }) : def;
   if (name === 'planes') return Array.isArray(src) ? src.slice(0, 6).map((p) => merge(defaultPlane(), p)) : def;
   // Its shapes are not those of a force field.
   if (name === 'colliders') return Array.isArray(src) ? src.slice(0, 6).map((p) => { const c = merge(defaultCollider(), p) as TriggerCollider; c.shape = TRIGGER_SHAPES.find((k) => k === (p as TriggerCollider | null)?.shape) ?? 'Sphere'; return c; }) : def;
@@ -226,7 +229,7 @@ function merge(def: unknown, src: unknown, name = ''): unknown {
   if (name === 'shapeWeights') return Array.isArray(src) ? src.filter(isObj).filter(p => typeof p.name === 'string').slice(0, 1000).map(p => ({ name: p.name, weight: Math.min(1000, Math.max(-1000, num(p.weight, 0))) })) : def;
   if (name === 'mesh') return typeof src === 'string' && (OBJ_REF.test(src) || BUILTIN_MESHES.some((n) => src === `builtin:${n}`)) ? src : def;
   if (name === 'model') return typeof src === 'string' && MODEL_REF.test(src) ? src : def;
-  if (name === 'baseMap' || name === 'sprite' || name === 'emissionMap' || name === 'texture' || name === 'normalMap' || name === 'specularMap') {
+  if (name === 'baseMap' || name === 'sprite' || name === 'spriteSheet' || name === 'emissionMap' || name === 'texture' || name === 'normalMap' || name === 'specularMap') {
     return typeof src === 'string' && /^(|builtin:[\w -]+|pixelfx:[\w-]+\/[\w-]+|data:image\/(png|jpeg|webp);base64,[\w+/=]+)$/.test(src) ? src : def;
   }
   if (isObj(def)) {
@@ -272,13 +275,15 @@ export const makeEffect = (name: string, systems: ParticleSystemConfig[]): Effec
   ({ format: 'unity-particle-web', version: FILE_VERSION, name, sortingLayers: ['Default'], systems, shaders: [] });
 
 /** Every texture a system uses, '' for none. */
-export const materialMaps = ({ particles, source: o, shape, trails, renderer: r }: ParticleSystemConfig): string[] => !particles ? [...(o.kind === 'MeshRenderer' || o.kind === 'SkinnedMeshRenderer' ? [o.baseMap] : []), ...(o.kind === 'SkinnedMeshRenderer' && !o.baseMap ? getModel(o.model)?.meshes.flatMap(m => m.looks.map(l => l.map)) ?? [] : []), ...spriteOf(o)] :
-  [...(shape.enabled ? [shape.texture, shape.shapeType === 'Sprite' ? shape.sprite : ''].filter(Boolean) : []), ...(trails.enabled ? [r.material, r.trailMaterial] : [r.material]).flatMap((m) => (isCustom(m) ? propertiesOf(m).map(p => p.at.texture) : m.shader === 'PixelFX/Sprite' ? [m.baseMap] : [m.baseMap, m.emissionMap, ...dataMaps(m)]))];
+export const materialMaps = ({ particles, source: o, shape, trails, renderer: r, textureSheetAnimation: t }: ParticleSystemConfig): string[] => !particles ? [...(o.kind === 'MeshRenderer' || o.kind === 'SkinnedMeshRenderer' ? [o.baseMap] : []), ...(o.kind === 'SkinnedMeshRenderer' && !o.baseMap ? getModel(o.model)?.meshes.flatMap(m => m.looks.map(l => l.map)) ?? [] : []), ...spriteOf(o)] :
+  [...(shape.enabled ? [shape.texture, shape.shapeType === 'Sprite' ? shape.sprite : ''].filter(Boolean) : []), ...sheetOf(t), ...(trails.enabled ? [r.material, r.trailMaterial] : [r.material]).flatMap((m) => (isCustom(m) ? propertiesOf(m).map(p => p.at.texture) : m.shader === 'PixelFX/Sprite' ? [m.baseMap] : [m.baseMap, m.emissionMap, ...dataMaps(m)]))];
 /** Those that hold numbers instead of colours. */
 export const dataMaps = (m: MaterialConfig): string[] => isCustom(m) ? propertiesOf(m).filter(p => p.at.linear).map(p => p.at.texture).filter(Boolean) : [...(isLit(m) || m.distortion ? [m.normalMap] : []), ...(isLit(m) ? [m.specularMap] : [])].filter(Boolean);
 export const isLit = (m: MaterialConfig) => !isCustom(m) && m.shader.endsWith('Lit');
-const spriteOf = (o: SourceConfig) => (o.kind === 'SpriteRenderer' && o.sprite ? [o.sprite] : []);
+/** The picture that the sprites of a system are on. */
+export const sheetOf = (t: ParticleSystemConfig['textureSheetAnimation']) => (t.enabled && t.sheetMode === 'Sprites' && t.sprites.length && t.spriteSheet ? [t.spriteSheet] : []);
+const spriteOf = (o: SourceConfig) => ((o.kind === 'SpriteRenderer' || o.kind === 'SpriteMask') && o.sprite ? [o.sprite] : []);
 /** The pictures that the simulation itself has to read: of the place where particles are born. */
-export const shapeMap = ({ particles, source, shape: s }: ParticleSystemConfig): string[] => (!particles ? spriteOf(source) : s.enabled ? [s.texture, s.shapeType === 'Sprite' ? s.sprite : ''].filter(Boolean) : []);
+export const shapeMap = ({ particles, source, shape: s, textureSheetAnimation: t }: ParticleSystemConfig): string[] => (!particles ? spriteOf(source) : [...sheetOf(t), ...(s.enabled ? [s.texture, s.shapeType === 'Sprite' ? s.sprite : ''].filter(Boolean) : [])]);
 /** Every mesh a system draws or emits from. */
 export const meshes = ({ particles, source: o, shape: s, renderer: r }: ParticleSystemConfig): string[] => !particles ? (o.kind === 'MeshRenderer' ? [o.mesh] : []) : [...(r.renderMode === 'Mesh' ? [r.mesh] : []), ...(s.enabled && s.shapeType === 'Mesh' ? [s.mesh] : [])];

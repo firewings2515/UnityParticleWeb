@@ -967,8 +967,9 @@ export class ParticleSim {
     this.locate();
     if (!this.cfg.particles) {
       const s = this.cfg.source, { matrix, position: o } = this.place;
-      if (s.kind !== 'SpriteRenderer') return o;
-      const { center: c } = meshSize(spriteMesh(s.sprite, s.pixelsPerUnit, s.pivot, s.meshType)), p = apply(matrix, { x: s.flipX ? -c.x : c.x, y: s.flipY ? -c.y : c.y, z: 0 });
+      if (s.kind !== 'SpriteRenderer' && s.kind !== 'SpriteMask') return o;
+      const turn = s.kind === 'SpriteRenderer';
+      const { center: c } = meshSize(spriteMesh(s.sprite, s.pixelsPerUnit, s.pivot, s.meshType)), p = apply(matrix, { x: turn && s.flipX ? -c.x : c.x, y: turn && s.flipY ? -c.y : c.y, z: 0 });
       return { x: p.x + o.x, y: p.y + o.y, z: p.z + o.z };
     }
     const { matrix, position: o, size } = this.space;
@@ -1004,9 +1005,10 @@ export class ParticleSim {
   /** [frame, next frame, blend] for texture sheet animation. */
   private frame(seed: number, t: number, age: number, o: number): [number, number, number] {
     const s = this.cfg.textureSheetAnimation, out = this.frameOut;
-    if (!s.enabled) { out[0] = out[1] = out[2] = 0; return out; }
-    const row = s.animation === 'SingleRow';
-    const n = row ? s.numTilesX : s.numTilesX * s.numTilesY;
+    const cut = s.sheetMode === 'Sprites';
+    if (!s.enabled || (cut && !(s.sprites.length && s.spriteSheet))) { out[0] = out[1] = out[2] = 0; return out; }
+    const row = !cut && s.animation === 'SingleRow';
+    const n = cut ? s.sprites.length : row ? s.numTilesX : s.numTilesX * s.numTilesY;
     const start = evalMinMax(shortOf(s.startFrame), 0, particleRandom(seed, Salt.StartFrame)) * n;
     let f: number;
     if (s.timeMode === 'FPS') f = age * s.fps + start;
@@ -1021,7 +1023,7 @@ export class ParticleSim {
     const once = s.timeMode === 'Lifetime' && s.cycleCount === 1 && start === 0;
     f = once ? Math.min(Math.max(f, 0), n - 1e-4) : ((f % n) + n) % n;
     const a = Math.min(n - 1, Math.floor(f));
-    const b = once ? Math.min(n - 1, a + 1) : (a + 1) % n;
+    const b = once && !cut ? Math.min(n - 1, a + 1) : (a + 1) % n;
     const r = !row ? 0 : s.numTilesX * (s.rowMode === 'Random'
       ? Math.floor(particleRandom(seed, Salt.Row) * s.numTilesY) : Math.min(s.rowIndex, s.numTilesY - 1));
     out[0] = a + r; out[1] = b + r; out[2] = f - a;

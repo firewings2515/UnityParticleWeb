@@ -185,6 +185,33 @@ Unity 的 Tight 外框由內部演算法產生，沒有公開規則。網頁用�
 | Custom Data | 比粒子年齡慢一個模擬步；每個分量有各自的亂數；Color 不轉 Linear，也不限制在 1 以內；沒用到的分量是 0 |
 | 四邊形 | 沿左上到右下的對角線切開 |
 
+### Texture Sheet Animation 的 Sprites 模式
+
+| 項目 | Unity 的行為 |
+|---|---|
+| 大小 | 粒子大小對應**第一個** Sprite 的寬度，其他 Sprite 依像素比例放大或縮小；Pixels Per Unit 沒有作用 |
+| Pivot | Sprite 的 Pivot 落在粒子的位置，再加上 Renderer 的 Pivot（以粒子大小為單位，不隨 Sprite 長寬改變）。Stretch 不看 Sprite 的 Pivot，而 Renderer 的 Pivot 會乘上 Sprite 的長寬比例 |
+| Horizontal／Vertical Billboard | 先旋轉再乘 Sprite 的長寬，所以不是正方形的 Sprite 旋轉後會變形 |
+| Min／Max Particle Size | 比較 Sprite 實際的長邊 |
+| 貼圖 | Sprite 的貼圖會取代材質的主貼圖：shader 裡標了 `[MainTexture]` 的那張，沒有標就是 `_MainTex`；其他貼圖不變。`_TexelSize` 也跟著換，Tiling 與 Offset 照樣作用 |
+| Mesh 模式 | 整張貼圖貼在網格上，不會切成 Sprite |
+| Flip-Book Blending | 最後一個 Sprite 會混回第一個；Grid 模式則停在最後一格 |
+| Single Row、Tiles | 沒有作用 |
+| 沒有 Sprite | 四個角都讀貼圖的同一點，整顆粒子是單一顏色 |
+
+### Sprite Mask
+
+| 項目 | Unity 的行為 |
+|---|---|
+| Visible Inside Mask | 在任何一個遮罩內就畫；沒有遮罩時完全不畫 |
+| Visible Outside Mask | 在所有遮罩外才畫；沒有遮罩時照常畫 |
+| 遮罩的前後與清單順序 | 沒有 Custom Range 時沒有影響，只看畫面上的位置 |
+| Alpha Cutoff | 透明度低於這個值的地方不算遮罩內 |
+| 不透明材質 | 比遮罩更早畫，所以 Inside 整個消失，Outside 不受影響 |
+| 自訂 shader | 不需要寫 Stencil 就會被遮罩，每個 Pass 與拖尾都是 |
+| Custom Range | 遮罩在 Back 與 Front 各有一個「開始」與「結束」，和一般物件一起排序：Sorting Layer、Order、Render Queue（3000）、到遮罩包圍盒中心的距離。所以 Order 剛好等於 Back 時，遮罩比粒子遠才有作用；等於 Front 時則是遮罩比較近才有作用 |
+| 距離也相同時 | 先 Sprite Renderer，再粒子，最後遮罩，與清單順序無關 |
+
 ### 手寫的 shader
 
 | 項目 | Unity（URP）的行為 |

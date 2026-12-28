@@ -199,6 +199,18 @@ namespace ParticleWeb
             t.enabled = sheet.enabled; t.numTilesX = sheet.numTilesX; t.numTilesY = sheet.numTilesY;
             t.animation = Parse<ParticleSystemAnimationType>(sheet.animation); t.rowMode = Parse<ParticleSystemAnimationRowMode>(sheet.rowMode); t.rowIndex = sheet.rowIndex;
             t.timeMode = Parse<ParticleSystemAnimationTimeMode>(sheet.timeMode); t.fps = sheet.fps; t.frameOverTime = Conv(sheet.frameOverTime); t.startFrame = Conv(sheet.startFrame); t.cycleCount = sheet.cycleCount;
+            if (sheet.sheetMode == "Sprites") t.mode = ParticleSystemAnimationMode.Sprites;
+            if (SpritesOf(s))
+            {
+                var sheetTexture = tex(sheet.spriteSheet);
+                foreach (var p in sheet.sprites)
+                {
+                    // Unity refuses what is not on the picture.
+                    float width = Mathf.Min(p.width, sheetTexture.width - p.x), height = Mathf.Min(p.height, sheetTexture.height - p.y);
+                    if (width < p.width || height < p.height) warnings.Add(s.name + "：Sprite「" + p.name + "」超出圖片範圍，" + (width < 1 || height < 1 ? "已略過。" : "已裁掉超出的部分。"));
+                    if (width >= 1 && height >= 1) t.AddSprite(sprites(Sources.NewSprite(sheetTexture, sheet.pixelsPerUnit, p.pivot, null, new Rect(p.x, p.y, width, height))));
+                }
+            }
 
             // Files from before version 4 have none of it.
             if (!string.IsNullOrEmpty(s.emission.rateOverDistance?.mode)) Motion(ps, s);
@@ -212,7 +224,7 @@ namespace ParticleWeb
             else { r.sortMode = ParticleSystemSortMode.Distance; warnings.Add(s.name + "：這個 Unity 版本沒有 Sort Mode「" + s.renderer.sortMode + "」，改用 By Distance。"); }
             r.velocityScale = s.renderer.velocityScale; r.lengthScale = s.renderer.lengthScale; r.minParticleSize = s.renderer.minParticleSize; r.maxParticleSize = s.renderer.maxParticleSize;
             r.alignment = Parse<ParticleSystemRenderSpace>(s.renderer.alignment); r.allowRoll = s.renderer.allowRoll; r.pivot = s.renderer.pivot; r.normalDirection = s.renderer.normalDirection; r.enableGPUInstancing = s.renderer.enableGPUInstancing; r.flip = s.renderer.flip;
-            r.sortingOrder = s.renderer.sortingOrder; r.sortingFudge = s.renderer.sortingFudge;
+            r.sortingOrder = s.renderer.sortingOrder; r.sortingFudge = s.renderer.sortingFudge; r.maskInteraction = Parse<SpriteMaskInteraction>(s.renderer.maskInteraction);
             if (SortingLayer.layers.Any(l => l.name == s.renderer.sortingLayer)) r.sortingLayerName = s.renderer.sortingLayer;
             else warnings.Add(s.name + "：專案沒有 Sorting Layer「" + s.renderer.sortingLayer + "」，改用 Default。請在 Project Settings > Tags and Layers 建立後重新匯入。");
             r.sharedMaterial = material;
@@ -230,6 +242,8 @@ namespace ParticleWeb
             return ps;
         }
 
+        /// <summary>Whether Texture Sheet Animation goes through sprites instead of tiles.</summary>
+        public static bool SpritesOf(Sys s) { var t = s.textureSheetAnimation; return t != null && t.enabled && t.sheetMode == "Sprites" && !string.IsNullOrEmpty(t.spriteSheet) && t.sprites != null && t.sprites.Length > 0; }
         /// <summary>Marks a reference to a texture that is imported as a normal map, or without sRGB.</summary>
         public const string Normal = "normal|", Data = "data|";
 
