@@ -2,6 +2,7 @@
 import { between, constant, curve, defaultBurst, defaultSystem, emptyNode, gradient, key, linearKeys, over, rgba, smoothKeys, solid, growing, spinning } from '../core/defaults';
 import { motionCases } from './motion';
 import { sourceCases } from './sources';
+import { shaderCases } from './shaderCases';
 import { images } from '../core/images';
 import { BUILTIN_MESHES } from '../core/meshes';
 import { PRESETS } from '../core/presets';
@@ -435,6 +436,12 @@ export function buildCases(): BenchCase[] {
       else { add('simple-spec', M, 'Simple Lit，Specular Color', [body({ surfaceType: 'Opaque', specularColor: rgba(0.2, 0.9, 0.4), smoothness: 0.3 })], [1]); add('simple-nospec', M, 'Simple Lit，關閉 Specular Highlights', [body({ surfaceType: 'Opaque', specularHighlights: false })], [1]); }
       add(`${L}-trail`, M, `${shader}，拖尾`, [one(s => { s.main.startSpeed = constant(2); s.main.startSize = constant(0.6); s.transform.rotation = xyz(-30, 60, 0); s.main.gravityModifier = constant(0.2); s.trails.enabled = true; Object.assign(s.renderer.trailMaterial, { shader: UNLIT + shader, baseMap: '' }); })], [40]);
     }
+  }
+
+  {
+    const lattice = Array.from({ length: 81 }, (_, i) => ((i * 7919 + 13) * 104729 % 1009) / 1009), smooth = (t: number) => t * t * (3 - 2 * t), at = (x: number, y: number) => lattice[(y & 7) * 8 + (x & 7)];
+    const NOISE = png(64, 64, (x, y) => { const X = x >> 3, Y = y >> 3, u = smooth((x & 7) / 8), v = smooth((y & 7) / 8), n = Math.round(255 * ((at(X, Y) * (1 - u) + at(X + 1, Y) * u) * (1 - v) + (at(X, Y + 1) * (1 - u) + at(X + 1, Y + 1) * u) * v)); return [n, n, n, 255]; });
+    shaderCases(add, one, () => one(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube' }); axes3(s, 20, 35, 10); s.main.startSize = constant(1.6); Object.assign(s.renderer.material, { surfaceType: 'Opaque', baseMap: LETTER }); }), { LETTER, RAMP, BUMPS, NOISE }, oblique, views.roll);
   }
 
   for (const [name, make] of Object.entries(PRESETS)) {

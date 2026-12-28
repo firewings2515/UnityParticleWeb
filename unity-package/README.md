@@ -43,5 +43,9 @@ ParticleWeb.Importer.Import("C:/fire.unity.json");
 - 碰撞平面、力場與 Triggers 的碰撞體會建立成 prefab 裡的子物件。
 - Sprite 的 Tight 外框由網頁算好後寫進 Sprite 資產，不是由 Unity 產生。
 - 網頁的燈光與地面只供預覽，不會匯出。Lit、Simple Lit 的粒子會使用 Unity 場景裡的燈光。
+- **自訂 shader** 會寫進同一個資料夾，重新匯入時覆蓋。專案其他地方已經有同名的 shader 時，直接使用專案裡的那份，並在 Console 提示。
+- 舊版 ASE 產生的 shader 會重複宣告 `_CameraDepthTexture_TexelSize`，在 Unity 6 無法編譯；匯入時會拿掉那一行。
+- shader 會讀場景深度時，需要在 URP Asset 勾選 Depth Texture。
+- 專案要先啟用 URP 再匯入，否則 Render Queue 會不對。
 - 使用 PixelFX 貼圖的特效需要先安裝 `com.baroncyrus.pixelfx`。
 - Prewarm 與 Start Delay 同時設定時，Start Delay 會匯入成 0，和網頁及 Unity Inspector 的行為相同。

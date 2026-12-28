@@ -14,7 +14,7 @@ using UnityEngine.Rendering.Universal;
 public static class Bench
 {
     // ---- cases
-    [Serializable] class CaseFile { public MeshData[] meshes; public ModelData[] models; public OutlineData[] outlines; public string[] sortingLayers; public int size; public float fov; public LightData light; public Case[] cases; }
+    [Serializable] class CaseFile { public ShaderFile[] shaders; public MeshData[] meshes; public ModelData[] models; public OutlineData[] outlines; public string[] sortingLayers; public int size; public float fov; public LightData light; public Case[] cases; }
     [Serializable] class Case { public string id; public Sys[] systems; public int[] steps; public Cam camera; public string background; public string prefab; public bool play; public Move move; /* of the objects without a particle system, on top */ public Move sourceMove; }
     /// <summary>The whole effect goes this way: velocity * t + acceleration * t * t.</summary>
     [Serializable] class Move { public Vector3 velocity, acceleration; }
@@ -27,7 +27,7 @@ public static class Bench
     [Serializable] class Result { public string id; public string error; public Shot[] shots; }
     [Serializable] class Report { public string unity, pipeline, colorSpace, graphics; public Result[] results; }
 
-    static string root; static MeshData[] meshes; static ModelData[] models; static OutlineData[] outlines;
+    static string root; static MeshData[] meshes; static ModelData[] models; static OutlineData[] outlines; static ShaderFile[] shaders;
     static readonly List<Action<float>> drive = new List<Action<float>>();
 
     /// <summary>First launch only: settings that need a domain reload to take hold.</summary>
@@ -54,7 +54,9 @@ public static class Bench
         root = Path.GetFullPath(Path.Combine(Application.dataPath, "../Bench"));
         var file = JsonUtility.FromJson<CaseFile>(File.ReadAllText(Path.Combine(root, "cases.json")));
         var output = Path.Combine(root, "unity");
-        SetSortingLayers(file.sortingLayers); meshes = file.meshes; models = file.models; outlines = file.outlines;
+        SetSortingLayers(file.sortingLayers); meshes = file.meshes; models = file.models; outlines = file.outlines; shaders = file.shaders;
+        // Otherwise a shader's first picture is a stand-in.
+        ShaderUtil.allowAsyncCompilation = false;
         Directory.CreateDirectory(output);
         var only = Environment.GetEnvironmentVariable("BENCH_ONLY");
         // The Ultra level forces 16x on every texture; use what each texture asks for.
@@ -125,6 +127,8 @@ public static class Bench
         EditorApplication.Exit(0);
     }
 
+    static bool Reads(Mat m, string what) => shaders != null && shaders.Any(s => s.name == m.shader && System.Text.RegularExpressions.Regex.IsMatch(s.source, what));
+
     static Camera MakeCamera(Case c, CaseFile file)
     {
         var cam = new GameObject("Camera").AddComponent<Camera>();
@@ -142,8 +146,8 @@ public static class Bench
         extra.antialiasing = AntialiasingMode.None;
         // For soft particles and distortion.
         var materials = (c.systems ?? new Sys[0]).SelectMany(s => new[] { s.renderer.material, s.renderer.trailMaterial }).Where(m => m != null).ToArray();
-        extra.requiresDepthTexture = materials.Any(m => m.softParticles);
-        extra.requiresColorTexture = materials.Any(m => m.distortion);
+        extra.requiresDepthTexture = materials.Any(m => m.softParticles || Reads(m, "_CameraDepthTexture|SCENE_DEPTH|SampleSceneDepth"));
+        extra.requiresColorTexture = materials.Any(m => m.distortion || Reads(m, "_CameraOpaqueTexture|SCENE_COLOR|SampleSceneColor"));
         Color Parsed(string html) { ColorUtility.TryParseHtmlString(html, out var v); return v; }
         if (extra.requiresDepthTexture)
         {
@@ -199,6 +203,9 @@ public static class Bench
 
     static Shot Shoot(Case c, CaseFile file, string output, Camera cam, int step, List<ParticleSystem> systems)
     {
+        // Shaders read this in place of _Time, which goes by the clock of the editor (scripts/export-bench.mjs).
+        float time = step / 60f;
+        Shader.SetGlobalVector("_BenchTime", new Vector4(time / 20, time, time * 2, time * 3)); Shader.SetGlobalVector("_BenchTimeParameters", new Vector4(time, Mathf.Sin(time), Mathf.Cos(time), 0));
         var rt = cam.targetTexture;
         cam.Render();
         var old = RenderTexture.active;
@@ -275,10 +282,10 @@ public static class Bench
         var systems = c.systems.Where(s => s.particles).ToArray();
         var sources = c.systems.Where(s => !s.particles && s.source.kind != "None").ToArray();
         var used = models.Where(m => sources.Any(s => s.source.kind == "SkinnedMeshRenderer" && s.source.model == m.@ref)).ToArray();
-        var refs = systems.SelectMany(s => new[] { s.renderer.material, s.renderer.trailMaterial }).SelectMany(m => new[] { m.baseMap, m.emissionMap, m.normalMap, m.specularMap }).Concat(systems.SelectMany(s => new[] { s.shape.texture, s.shape.sprite })).Concat(sources.SelectMany(s => new[] { s.source.baseMap, s.source.sprite })).Concat(used.SelectMany(m => m.meshes).SelectMany(p => p.looks).Select(l => l.map)).Where(n => !string.IsNullOrEmpty(n)).Distinct();
+        var refs = systems.SelectMany(s => new[] { s.renderer.material, s.renderer.trailMaterial }).SelectMany(m => new[] { m.baseMap, m.emissionMap, m.normalMap, m.specularMap }.Concat((m.properties ?? new Prop[0]).Select(p => p.texture))).Concat(systems.SelectMany(s => new[] { s.shape.texture, s.shape.sprite })).Concat(sources.SelectMany(s => new[] { s.source.baseMap, s.source.sprite })).Concat(used.SelectMany(m => m.meshes).SelectMany(p => p.looks).Select(l => l.map)).Where(n => !string.IsNullOrEmpty(n)).Distinct();
         var data = new EffectData
         {
-            format = Importer.Format, version = 6, name = "Bench", systems = c.systems, meshes = meshes.Where(m => systems.Any(s => s.shape.mesh == m.@ref || s.renderer.mesh == m.@ref) || sources.Any(s => s.source.mesh == m.@ref)).ToArray(), models = used, outlines = outlines,
+            format = Importer.Format, version = 7, shaders = shaders, name = "Bench", systems = c.systems, meshes = meshes.Where(m => systems.Any(s => s.shape.mesh == m.@ref || s.renderer.mesh == m.@ref) || sources.Any(s => s.source.mesh == m.@ref)).ToArray(), models = used, outlines = outlines,
             textures = refs.Select(n => new Tex { @ref = n, name = Path.GetFileNameWithoutExtension(n), point = n.Contains(".point."), png = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(root, "textures", n))) }).ToArray(),
         };
         var warnings = new List<string>();

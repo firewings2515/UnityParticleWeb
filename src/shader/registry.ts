@@ -1,0 +1,68 @@
+// The shaders of the effect that is open, by name. Materials refer to them by that name, as in Unity.
+import type { MaterialConfig, MaterialProperty, ShaderFile } from '../core/types';
+import { SHADERS } from '../core/types';
+import { keywordsOf, parseShader, type ShaderProp, type ShaderSource } from './shaderlab';
+import { translate, type Translated } from './translate';
+
+export type Loaded = { source: string; shader: ShaderSource; error?: undefined } | { source: string; error: string; shader?: undefined };
+let files: readonly ShaderFile[] = [];
+let known = new Map<string, Loaded>();
+let includes = new Map<string, string>();
+let results = new Map<string, Result>();
+export type Result = { ok: Translated; error?: undefined } | { ok?: undefined; error: string };
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const isInclude = (f: { name: string }) => /\.(?:hlsl|cginc|glslinc)$/i.test(f.name);
+
+/** Takes the place of all those from before. What did not change is not read again. */
+export function setShaders(list: readonly ShaderFile[]) {
+  if (list.length === files.length && list.every((f, i) => f.name === files[i].name && f.source === files[i].source)) return;
+  const next = new Map<string, Loaded>();
+  for (const f of list) {
+    if (isInclude(f)) continue;
+    const old = known.get(f.name);
+    if (old?.source === f.source) { next.set(f.name, old); continue; }
+    try { next.set(f.name, { source: f.source, shader: parseShader(f.source) }); } catch (e) { next.set(f.name, { source: f.source, error: message(e) }); }
+  }
+  files = list.map(f => ({ ...f })); known = next; results = new Map();
+  includes = new Map(list.filter(isInclude).map(f => [f.name, f.source]));
+}
+export const shaderNames = () => [...known.keys()];
+export const loaded = (name: string): Loaded | undefined => known.get(name);
+export const isCustom = (m: MaterialConfig) => !(SHADERS as readonly string[]).includes(m.shader);
+
+/** What a new material of the shader starts with. */
+export function propertyDefault(p: ShaderProp): MaterialProperty {
+  return { name: p.name, value: p.kind === '2D' ? [1, 1, 0, 0] : Array.isArray(p.value) ? [...p.value] : [typeof p.value === 'number' ? p.value : 0], texture: '', linear: p.attributes.includes('Normal') || p.value === 'bump' };
+}
+export function propertyOf(m: MaterialConfig, p: ShaderProp): MaterialProperty {
+  const own = m.properties.find(x => x.name === p.name), first = propertyDefault(p);
+  // A place for a normal map never takes colours.
+  return !own ? first : first.linear && !own.linear ? { ...own, linear: true } : own;
+}
+export const isTexture = (p: ShaderProp) => p.kind === '2D';
+
+/** The properties of a material whose shader is the effect's own, with everything filled in. */
+export function propertiesOf(m: MaterialConfig): { prop: ShaderProp; at: MaterialProperty }[] {
+  return isCustom(m) ? known.get(m.shader)?.shader?.props.map(prop => ({ prop, at: propertyOf(m, prop) })) ?? [] : [];
+}
+export function keywords(m: MaterialConfig): string[] {
+  const s = known.get(m.shader)?.shader;
+  return s ? keywordsOf(s.props, p => propertyOf(m, p).value[0]) : [];
+}
+export function shaderResult(m: MaterialConfig): Result {
+  const l = known.get(m.shader);
+  if (!l) return { error: `特效裡沒有 shader「${m.shader}」` };
+  if (l.error !== undefined) return { error: l.error };
+  const on = keywords(m), key = `${m.shader}\n${on.join(' ')}`;
+  let r = results.get(key);
+  if (!r) { try { r = { ok: translate(l.shader!, on, includes) }; } catch (e) { r = { error: message(e) }; } results.set(key, r); }
+  return r;
+}
+/** A translation that the graphics card refused: its materials turn magenta, as in Unity. True if one of the shaders here was it. */
+export function refuse(fragment: string, why: string): boolean {
+  let found = false;
+  for (const [key, r] of results) if (r.ok && fragment.includes(r.ok.fragment.trim())) { results.set(key, { error: `轉換後無法編譯：${why}` }); found = true; }
+  return found;
+}
+export const renderQueue = (m: MaterialConfig) => (isCustom(m) ? (known.get(m.shader)?.shader?.queue ?? 3000) + m.queueOffset : 3000 + m.queueOffset);

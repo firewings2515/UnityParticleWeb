@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace ParticleWeb
 {
@@ -218,9 +220,11 @@ namespace ParticleWeb
             {
                 r.trailMaterial = trailMaterial;
                 var trails = ps.trails;
-                trails.generateLightingData = s.renderer.trailMaterial.shader.EndsWith("Lit") || !string.IsNullOrEmpty(s.renderer.trailMaterial.normalMap);
+                trails.generateLightingData = Lit(s.renderer.trailMaterial) || !string.IsNullOrEmpty(s.renderer.trailMaterial.normalMap);
             }
-            var streams = Streams(s.renderer.material);
+            // Files from before version 7 have none.
+            if (!string.IsNullOrEmpty(s.customData?.custom1?.customMode)) Custom(ps, s.customData);
+            var streams = Own(s.renderer.material) ? s.renderer.customStreams && s.renderer.vertexStreams != null ? s.renderer.vertexStreams.Select(Parse<ParticleSystemVertexStream>).ToList() : null : Streams(s.renderer.material);
             if (streams != null) r.SetActiveVertexStreams(streams);
             go.SetActive(s.active);
             return ps;
@@ -232,7 +236,7 @@ namespace ParticleWeb
         /// <summary>What the material needs beyond the renderer's defaults, in the order in which URP's shaders read them.</summary>
         static List<ParticleSystemVertexStream> Streams(Mat m)
         {
-            bool lit = m.shader.EndsWith("Lit"), bumped = (lit || m.distortion) && !string.IsNullOrEmpty(m.normalMap);
+            bool lit = Lit(m), bumped = (lit || m.distortion) && !string.IsNullOrEmpty(m.normalMap);
             if (!m.flipbookBlending && !lit && !bumped) return null;
             var all = new List<ParticleSystemVertexStream> { ParticleSystemVertexStream.Position };
             if (lit || bumped) all.Add(ParticleSystemVertexStream.Normal);
@@ -289,8 +293,60 @@ namespace ParticleWeb
             return Resources.GetBuiltinResource<Mesh>((name == "Cube" || name == "Quad" ? name : "New-" + name) + ".fbx");
         }
 
-        public static Material Material(Mat m, Func<string, Texture2D> tex)
+        /// <summary>Neither URP's particle shaders nor PixelFX: the shader comes with the effect.</summary>
+        public static bool Own(Mat m) { return !m.shader.StartsWith("Universal Render Pipeline/Particles/") && m.shader != "PixelFX/Sprite"; }
+        public static bool Lit(Mat m) { return !Own(m) && m.shader.EndsWith("Lit"); }
+        /// <summary>How the texture of a property is to be read: as a normal map, as numbers or as colours.</summary>
+        public static string Kind(Prop p, Shader shader)
         {
+            int i = shader ? shader.FindPropertyIndex(p.name) : -1;
+            if (i >= 0 && shader.GetPropertyType(i) == ShaderPropertyType.Texture && (shader.GetPropertyTextureDefaultName(i) == "bump" || (shader.GetPropertyFlags(i) & ShaderPropertyFlags.Normal) != 0)) return Normal;
+            return p.linear ? Data : "";
+        }
+        static Material OwnMaterial(Mat m, Shader shader, Func<string, Texture2D> tex)
+        {
+            var mat = new Material(shader);
+            foreach (var p in m.properties ?? new Prop[0])
+            {
+                int i = shader.FindPropertyIndex(p.name);
+                if (i < 0 || p.value == null || p.value.Length == 0) continue;
+                float At(int k) { return k < p.value.Length ? p.value[k] : k == 3 ? 1 : 0; }
+                switch (shader.GetPropertyType(i))
+                {
+                    case ShaderPropertyType.Color: mat.SetColor(p.name, new Color(At(0), At(1), At(2), At(3))); break;
+                    case ShaderPropertyType.Vector: mat.SetVector(p.name, new Vector4(At(0), At(1), At(2), At(3))); break;
+                    case ShaderPropertyType.Texture:
+                        if (!string.IsNullOrEmpty(p.texture)) mat.SetTexture(p.name, tex(Kind(p, shader) + p.texture));
+                        if (p.value.Length == 4) { mat.SetTextureScale(p.name, new Vector2(p.value[0], p.value[1])); mat.SetTextureOffset(p.name, new Vector2(p.value[2], p.value[3])); }
+                        break;
+                    case ShaderPropertyType.Int: mat.SetInteger(p.name, Mathf.RoundToInt(p.value[0])); break;
+                    default: mat.SetFloat(p.name, p.value[0]); break;
+                }
+            }
+            // Switches the keywords of [Toggle] and [KeywordEnum], as clicking them in the Inspector would.
+            MaterialEditor.ApplyMaterialPropertyDrawers(mat);
+            if (m.queueOffset != 0) mat.renderQueue = shader.renderQueue + m.queueOffset;
+            return mat;
+        }
+        static void Custom(ParticleSystem ps, CustomMod c)
+        {
+            var d = ps.customData;
+            foreach (var (which, s) in new[] { (ParticleSystemCustomData.Custom1, c.custom1), (ParticleSystemCustomData.Custom2, c.custom2) })
+            {
+                var mode = Parse<ParticleSystemCustomDataMode>(s.customMode);
+                d.SetMode(which, mode);
+                if (mode == ParticleSystemCustomDataMode.Color) d.SetColor(which, Conv(s.color));
+                if (mode != ParticleSystemCustomDataMode.Vector) continue;
+                d.SetVectorComponentCount(which, s.components);
+                var all = new[] { s.x, s.y, s.z, s.w };
+                for (int i = 0; i < s.components; i++) d.SetVector(which, i, Conv(all[i]));
+            }
+            d.enabled = c.enabled;
+        }
+
+        public static Material Material(Mat m, Func<string, Texture2D> tex, Func<string, Shader> shaders = null)
+        {
+            if (Own(m)) return OwnMaterial(m, shaders(m.shader), tex);
             var mat = new Material(Shader.Find(m.shader));
             if (m.shader == "PixelFX/Sprite")
             {
@@ -302,7 +358,7 @@ namespace ParticleWeb
             }
             mat.SetFloat("_Surface", m.surfaceType == "Transparent" ? 1 : 0);
             mat.SetFloat("_Blend", Array.IndexOf(new[] { "Alpha", "Premultiply", "Additive", "Multiply" }, m.blendingMode));
-            bool lit = m.shader.EndsWith("Lit"), simple = m.shader.EndsWith("Simple Lit");
+            bool lit = Lit(m), simple = m.shader.EndsWith("Simple Lit");
             mat.SetFloat("_BlendModePreserveSpecular", lit && !simple && m.preserveSpecular ? 1 : 0);
             mat.SetFloat("_Cull", m.renderFace == "Front" ? 2 : m.renderFace == "Back" ? 1 : 0);
             mat.SetFloat("_AlphaClip", m.alphaClipping ? 1 : 0);

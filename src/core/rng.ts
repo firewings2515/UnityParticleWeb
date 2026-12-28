@@ -22,4 +22,4 @@ export const newSeed = () => (Math.random() * 0xffffffff) >>> 0;
 
 // Salts keep each module's per-particle random independent.
 export const enum Salt { Color = 1, Size, Rotation, Frame, StartFrame, Row, Gravity, FlipU, FlipV, VelocityX, VelocityY, VelocityZ, OrbitX, OrbitY, OrbitZ, CenterX, CenterY, CenterZ, Radial, SpeedModifier,
-  LimitX, LimitY, LimitZ, Drag, ForceX, ForceY, ForceZ, Inherit, ColorSpeed, SizeSpeed, RotationSpeed, Noise, NoisePosition, NoiseRotation, NoiseSize, TrailRatio, TrailLife, TrailWidth, Bounce, Dampen, LifetimeLoss, FlipW, /** And the 64 after it. */ Field = 100 }
+  LimitX, LimitY, LimitZ, Drag, ForceX, ForceY, ForceZ, Inherit, ColorSpeed, SizeSpeed, RotationSpeed, Noise, NoisePosition, NoiseRotation, NoiseSize, TrailRatio, TrailLife, TrailWidth, Bounce, Dampen, LifetimeLoss, FlipW, CustomColor, CustomColor2, /** And the 7 after it. */ Custom = 60, /** And the 3 after it. */ Stable = 70, /** And the 64 after it. */ Field = 100 }

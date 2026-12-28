@@ -24,6 +24,15 @@ export const COLOR_MODES = ['Multiply', 'Additive', 'Subtractive', 'Overlay', 'C
 
 export const SHADERS = ['Universal Render Pipeline/Particles/Unlit', 'Universal Render Pipeline/Particles/Simple Lit', 'Universal Render Pipeline/Particles/Lit', 'PixelFX/Sprite'] as const;
 
+/** What a vertex can carry, by the names of ParticleSystemVertexStream, and how many numbers each takes. */
+export const VERTEX_STREAMS = {
+  Position: 0, Normal: 0, Tangent: 0, Color: 0, UV: 2, UV2: 2, UV3: 2, UV4: 2, AnimBlend: 1, AnimFrame: 1, Center: 3, VertexID: 1, SizeX: 1, SizeXY: 2, SizeXYZ: 3, Rotation: 1, Rotation3D: 3, Velocity: 3, Speed: 1,
+  AgePercent: 1, InvStartLifetime: 1, StableRandomX: 1, StableRandomXY: 2, StableRandomXYZ: 3, StableRandomXYZW: 4, Custom1X: 1, Custom1XY: 2, Custom1XYZ: 3, Custom1XYZW: 4, Custom2X: 1, Custom2XY: 2, Custom2XYZ: 3, Custom2XYZW: 4,
+} as const;
+export type VertexStream = keyof typeof VERTEX_STREAMS;
+export const DEFAULT_STREAMS: VertexStream[] = ['Position', 'Normal', 'Color', 'UV'];
+export const CUSTOM_MODES = ['Disabled', 'Vector', 'Color'] as const;
+
 export const NOISE_QUALITIES = ['Low', 'Medium', 'High'] as const;
 export const TRAIL_TEXTURE_MODES = ['Stretch', 'Tile', 'DistributePerSegment', 'RepeatPerSegment', 'Static'] as const;
 export const RING_BUFFER_MODES = ['Disabled', 'PauseUntilReplaced', 'LoopUntilReplaced'] as const;
@@ -88,8 +97,21 @@ export interface Burst {
   probability: number;
 }
 
+/** One value of a material with a shader of the effect's own. */
+export interface MaterialProperty {
+  name: string;
+  /** One number, or four for a colour or vector, as Unity keeps them; tiling and offset for a texture. */
+  value: number[];
+  texture: string;
+  /** The texture holds numbers: "sRGB (Color Texture)" is off. */
+  linear: boolean;
+}
+
 export interface MaterialConfig {
-  shader: (typeof SHADERS)[number];
+  /** One of SHADERS or the name of a shader in the effect. */
+  shader: string;
+  /** Of a shader from the effect, where they differ from what the shader starts with. */
+  properties: MaterialProperty[];
   surfaceType: 'Opaque' | 'Transparent';
   blendingMode: (typeof BLEND_MODES)[number];
   renderFace: 'Front' | 'Back' | 'Both';
@@ -134,6 +156,9 @@ export interface MaterialConfig {
 }
 
 /** A node of the effect: a GameObject, with a particle system on it unless `particles` is false. */
+/** Four numbers per particle for shaders. */
+export interface CustomDataStream { customMode: (typeof CUSTOM_MODES)[number]; /** How many of the curves count. */ components: number; x: MinMaxCurve; y: MinMaxCurve; z: MinMaxCurve; w: MinMaxCurve; color: MinMaxGradient }
+
 export interface ParticleSystemConfig {
   name: string;
   /** Levels below the top; see hierarchy.ts. */
@@ -271,6 +296,7 @@ export interface ParticleSystemConfig {
     sizeAffectsWidth: boolean; sizeAffectsLifetime: boolean; inheritParticleColor: boolean; colorOverLifetime: MinMaxGradient; widthOverTrail: MinMaxCurve; colorOverTrail: MinMaxGradient;
   };
   subEmitters: { enabled: boolean; items: SubEmitter[] };
+  customData: { enabled: boolean; custom1: CustomDataStream; custom2: CustomDataStream };
   textureSheetAnimation: {
     enabled: boolean;
     numTilesX: number;
@@ -310,6 +336,9 @@ export interface ParticleSystemConfig {
     minParticleSize: number;
     maxParticleSize: number;
     material: MaterialConfig;
+    /** Custom Vertex Streams: which ones, in this order. */
+    customStreams: boolean;
+    vertexStreams: VertexStream[];
     trailMaterial: MaterialConfig;
   };
 }
@@ -351,7 +380,7 @@ export interface ForceField {
 }
 export interface Plane { position: Vec3; rotation: Vec3 }
 
-export const FILE_VERSION = 6;
+export const FILE_VERSION = 7;
 export interface EffectFile {
   format: 'unity-particle-web';
   version: number;
@@ -359,4 +388,7 @@ export interface EffectFile {
   /** From back to front, as in the project's Tags and Layers. */
   sortingLayers: string[];
   systems: ParticleSystemConfig[];
+  /** Unity .shader files that the materials use, and the files that those include. */
+  shaders: ShaderFile[];
 }
+export interface ShaderFile { /** What the file calls the shader; for an included file, its own name. */ name: string; source: string }

@@ -4,7 +4,13 @@ using UnityEngine;
 namespace ParticleWeb
 {
     // The file format: the field names of src/core/types.ts.
-    [Serializable] public class EffectData { public string format; public int version; public string name; public string[] sortingLayers; public Sys[] systems; public Tex[] textures; public MeshData[] meshes; public ModelData[] models; public OutlineData[] outlines; }
+    [Serializable] public class EffectData { public string format; public int version; public string name; public string[] sortingLayers; public Sys[] systems; public Tex[] textures; public MeshData[] meshes; public ModelData[] models; public OutlineData[] outlines; public ShaderFile[] shaders; }
+    /// <summary>A .shader file by the name it gives itself, or a file it includes.</summary>
+    [Serializable] public class ShaderFile { public string name, source; }
+    /// <summary>One value of a material whose shader comes with the effect: one number, four, or tiling and offset of a texture.</summary>
+    [Serializable] public class Prop { public string name, texture; public float[] value; public bool linear; }
+    [Serializable] public class CustomStream { public string customMode = "Disabled"; public int components = 4; public Curve x, y, z, w; public MGrad color; }
+    [Serializable] public class CustomMod { public bool enabled; public CustomStream custom1, custom2; }
     /// <summary>The geometry of a Tight sprite: two numbers for every point, in pixels from the bottom left.</summary>
     [Serializable] public class OutlineData { public string @ref; public float[] points; public int[] triangles; }
     /// <summary>Three numbers per vertex, two for uvs.</summary>
@@ -97,14 +103,14 @@ namespace ParticleWeb
     {
         public string shader, surfaceType, blendingMode, renderFace, colorMode, baseMap, emissionMap; public bool alphaClipping, emission, flipbookBlending, specularHighlights, preserveSpecular = true, softParticles, cameraFading, distortion;
         public string normalMap, specularMap; public float normalScale = 1, metallic, smoothness = 0.5f, softNear, softFar = 1, cameraNear = 1, cameraFar = 2, distortionStrength = 1, distortionBlend = 0.5f; public Color specularColor = Color.white;
-        public float threshold, emissionIntensity, hueShift, intensity; public int queueOffset; public Color baseColor, emissionColor;
+        public float threshold, emissionIntensity, hueShift, intensity; public int queueOffset; public Color baseColor, emissionColor; public Prop[] properties;
     }
-    [Serializable] public class Rend { public bool enabled; public string renderMode, sortMode, mesh = "builtin:Cube"; public float normalDirection = 1, cameraVelocityScale, velocityScale, lengthScale, minParticleSize, maxParticleSize; public int sortingOrder; public string sortingLayer = "Default"; public float sortingFudge; public string alignment = "View"; public bool allowRoll = true; public Vector3 pivot, flip; public Mat material, trailMaterial; }
+    [Serializable] public class Rend { public bool enabled; public string renderMode, sortMode, mesh = "builtin:Cube"; public float normalDirection = 1, cameraVelocityScale, velocityScale, lengthScale, minParticleSize, maxParticleSize; public int sortingOrder; public string sortingLayer = "Default"; public float sortingFudge; public string alignment = "View"; public bool allowRoll = true; public Vector3 pivot, flip; public Mat material, trailMaterial; public bool customStreams; public string[] vertexStreams; }
     [Serializable] public class Sys
     {
         public string name; public int depth; public bool particles = true; public bool active; public Tr transform; public Source source; public Main main; public Emission emission; public Shape shape; public ColorMod colorOverLifetime;
         public VelocityMod velocityOverLifetime; public LimitMod limitVelocityOverLifetime; public InheritMod inheritVelocity; public EmitterSpeedMod lifetimeByEmitterSpeed; public ForceMod forceOverLifetime;
-        public ColorSpeedMod colorBySpeed; public SizeSpeedMod sizeBySpeed; public RotSpeedMod rotationBySpeed; public NoiseMod noise; public ForcesMod externalForces; public CollisionMod collision; public TriggerMod trigger; public TrailMod trails; public SubMod subEmitters;
+        public ColorSpeedMod colorBySpeed; public SizeSpeedMod sizeBySpeed; public RotSpeedMod rotationBySpeed; public NoiseMod noise; public ForcesMod externalForces; public CollisionMod collision; public TriggerMod trigger; public TrailMod trails; public SubMod subEmitters; public CustomMod customData;
         public SizeMod sizeOverLifetime; public RotMod rotationOverLifetime; public Sheet textureSheetAnimation; public Rend renderer;
     }
 }

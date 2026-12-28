@@ -61,7 +61,11 @@ export function maxOf(c: MinMaxCurve): number {
   return m;
 }
 
-export function evalGradient(g: Gradient, t: number, out: Color, fixed = g.mode === 'Fixed'): Color {
+/** Between two numbers in 8 bits, as Unity's renderer does it (measured, docs/BENCH.md). */
+const lerp8 = (a: number, b: number, u: number) => { const from = Math.round(a * 255); return (from + Math.round((Math.round(b * 255) - from) * Math.floor(u * 255) / 256)) / 255; };
+
+/** `bytes`: with the precision that reaches the screen. */
+export function evalGradient(g: Gradient, t: number, out: Color, fixed = g.mode === 'Fixed', bytes = false): Color {
   const ck = g.colorKeys, ak = g.alphaKeys;
   let i = 0;
   while (i < ck.length && ck[i].time < t) i++;
@@ -70,28 +74,30 @@ export function evalGradient(g: Gradient, t: number, out: Color, fixed = g.mode 
     out.r = k.r; out.g = k.g; out.b = k.b;
   } else {
     const a = ck[i - 1], b = ck[i], u = (t - a.time) / (b.time - a.time);
-    out.r = a.r + (b.r - a.r) * u; out.g = a.g + (b.g - a.g) * u; out.b = a.b + (b.b - a.b) * u;
+    if (bytes) { out.r = lerp8(a.r, b.r, u); out.g = lerp8(a.g, b.g, u); out.b = lerp8(a.b, b.b, u); }
+    else { out.r = a.r + (b.r - a.r) * u; out.g = a.g + (b.g - a.g) * u; out.b = a.b + (b.b - a.b) * u; }
   }
   i = 0;
   while (i < ak.length && ak[i].time < t) i++;
   if (i === 0 || i === ak.length || fixed) out.a = ak[Math.min(i, ak.length - 1)].alpha;
   else {
     const a = ak[i - 1], b = ak[i];
-    out.a = a.alpha + (b.alpha - a.alpha) * (t - a.time) / (b.time - a.time);
+    const u = (t - a.time) / (b.time - a.time);
+    out.a = bytes ? lerp8(a.alpha, b.alpha, u) : a.alpha + (b.alpha - a.alpha) * u;
   }
   return out;
 }
 
 const tmp: Color = { r: 0, g: 0, b: 0, a: 0 };
-export function evalMinMaxGradient(g: MinMaxGradient, t: number, rand: number, out: Color): Color {
+export function evalMinMaxGradient(g: MinMaxGradient, t: number, rand: number, out: Color, bytes = false): Color {
   switch (g.mode) {
     case 'Color': return Object.assign(out, g.colorMax);
-    case 'Gradient': return evalGradient(g.gradientMax, t, out);
+    case 'Gradient': return evalGradient(g.gradientMax, t, out, undefined, bytes);
     case 'RandomColor': return evalGradient(g.gradientMax, rand, out, true);
     case 'TwoColors': return mix(g.colorMin, g.colorMax, rand, out);
     case 'TwoGradients':
-      evalGradient(g.gradientMin, t, tmp);
-      evalGradient(g.gradientMax, t, out);
+      evalGradient(g.gradientMin, t, tmp, undefined, bytes);
+      evalGradient(g.gradientMax, t, out, undefined, bytes);
       return mix(tmp, out, rand, out);
   }
 }

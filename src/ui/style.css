@@ -90,3 +90,8 @@ input[type=color]::-webkit-color-swatch-wrapper { padding: 0; } input[type=color
 .layers { display: grid; gap: 4px; padding: 6px; } .layers > div { display: flex; gap: 4px; } .layers input { width: 130px; }
 .menu.export { gap: 6px; padding: 8px 10px; max-width: 260px; } .menu.export label { display: flex; gap: 6px; align-items: center; } .menu.export p { margin: 0; opacity: 0.75; }
 .shape-weights { max-height: 260px; overflow: auto; }
+
+.hint.inset { margin: 2px 10px 4px 14px; } .hint.bad { color: #ff9c9c; white-space: pre-wrap; overflow-wrap: anywhere; }
+.narrow { flex: none; }
+.stream { display: flex; align-items: center; gap: 4px; padding: 1px 4px 1px 6px; } .stream span { flex: 1; } .stream code { color: var(--dim); } .stream button:disabled { opacity: .3; }
+.burst > .split { padding: 3px 6px 5px; }

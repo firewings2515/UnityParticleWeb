@@ -15,7 +15,7 @@ namespace ParticleWeb
     public static class Importer
     {
         public const string Format = "unity-particle-web";
-        const int Version = 6;
+        const int Version = 7;
         const string Root = "Assets/ParticleWeb";
         const string Title = "Particle Web";
 
@@ -87,13 +87,15 @@ namespace ParticleWeb
             var systems = data.systems.Where(s => s.particles).ToArray();
             foreach (var m in systems.SelectMany(Used))
             {
-                if (!Shader.Find(m.shader)) throw new Exception(m.shader == "PixelFX/Sprite" ? "找不到 shader「PixelFX/Sprite」，請先安裝 PixelFX 套件（com.baroncyrus.pixelfx）。" : "找不到 shader「" + m.shader + "」，這個專案需要使用 URP。");
-                foreach (var r in Maps(m)) Bytes(data, r, out _, out _);
+                if (Builder.Own(m)) { if (ShaderText(data, m.shader) == null && !Shader.Find(m.shader)) throw new Exception("設定檔裡沒有 shader「" + m.shader + "」，這個專案裡也沒有。"); }
+                else if (!Shader.Find(m.shader)) throw new Exception(m.shader == "PixelFX/Sprite" ? "找不到 shader「PixelFX/Sprite」，請先安裝 PixelFX 套件（com.baroncyrus.pixelfx）。" : "找不到 shader「" + m.shader + "」，這個專案需要使用 URP。");
+                foreach (var r in Maps(m, null)) Bytes(data, r, out _, out _);
             }
             foreach (var r in systems.SelectMany(ShapeMap).Concat(SourceMaps(data))) Bytes(data, r, out _, out _);
             if (data.systems.Any(s => !s.particles && s.source != null && (s.source.kind == "MeshRenderer" || s.source.kind == "SkinnedMeshRenderer")) && !Shader.Find("Universal Render Pipeline/Simple Lit")) throw new Exception("找不到 shader「Universal Render Pipeline/Simple Lit」，這個專案需要使用 URP。");
             var order = SortingLayer.layers.Select(l => l.name).Where(n => data.sortingLayers != null && data.sortingLayers.Contains(n)).ToArray();
             if (data.sortingLayers != null && !data.sortingLayers.Where(order.Contains).SequenceEqual(order)) warnings.Add("Sorting Layer 的順序和網頁不同，畫面前後可能不一樣。網頁的順序由後到前是：" + string.Join("、", data.sortingLayers) + "。");
+            if (!UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline) warnings.Add("專案沒有啟用 URP（Project Settings > Graphics），材質不會正確顯示，自訂 shader 的 Render Queue 也可能不對；啟用後請重新匯入。");
             if (QualitySettings.activeColorSpace != ColorSpace.Linear) warnings.Add("專案的 Color Space 是 Gamma，顏色會和網頁不同；網頁以 Linear 顯示。");
 
             // Read by name, so that this package does without a reference to URP.
@@ -110,9 +112,11 @@ namespace ParticleWeb
             if (clear.Any(m => m.distortion) && Off("m_RequireOpaqueTexture")) warnings.Add("Distortion 需要在 URP Asset 勾選 Opaque Texture（或在相機上開啟）。");
 
             MakeFolder(folder);
+            var shaders = Shaders(data, systems.SelectMany(Used), folder, warnings);
+            if (systems.SelectMany(Used).Where(Builder.Own).Any(m => ReadsDepth(data, m.shader)) && Off("m_RequireDepthTexture")) warnings.Add("有 shader 會讀場景深度，需要在 URP Asset 勾選 Depth Texture（或在相機上開啟）。");
             string name = Safe(data.name, "Effect");
             var textures = new Dictionary<string, Texture2D>();
-            foreach (var r in systems.SelectMany(Used).SelectMany(Maps).Concat(systems.SelectMany(ShapeMap)).Concat(SourceMaps(data)).Distinct()) textures[r] = SaveTexture(data, r, folder, textures.Values);
+            foreach (var r in systems.SelectMany(Used).SelectMany(m => Maps(m, shaders)).Concat(systems.SelectMany(ShapeMap)).Concat(SourceMaps(data)).Distinct()) textures[r] = SaveTexture(data, r, folder, textures.Values);
             // Unity can only emit from a texture that scripts may read.
             foreach (var r in systems.Where(s => s.shape != null && s.shape.enabled && !string.IsNullOrEmpty(s.shape.texture)).Select(s => s.shape.texture).Distinct())
             {
@@ -163,7 +167,7 @@ namespace ParticleWeb
                         if (materials.TryGetValue(key, out var material)) return material;
                         string file = Safe(called, "Particle System"), free = file;
                         for (int i = 2; !used.Add(free); i++) free = file + " " + i;
-                        return materials[key] = SaveMaterial(Builder.Material(m, TextureOf), folder + "/" + free + ".mat");
+                        return materials[key] = SaveMaterial(Builder.Material(m, TextureOf, n => shaders[n]), folder + "/" + free + ".mat");
                     }
                     var both = Used(s).Select((m, i) => Get(m, i == 0 ? s.name : s.name + " Trail")).ToArray();
                     var made = Builder.System(s, both[0], both.Length > 1 ? both[1] : null, warnings, TextureOf, MeshOf, sprite => Sources.SaveSprite(sprite, folder), data.outlines).transform;
@@ -241,14 +245,56 @@ namespace ParticleWeb
             yield return s.renderer.material;
             if (s.trails != null && s.trails.enabled && !string.IsNullOrEmpty(s.renderer.trailMaterial?.shader)) yield return s.renderer.trailMaterial;
         }
-        static IEnumerable<string> Maps(Mat m)
+        static ShaderFile ShaderText(EffectData data, string name) { return data.shaders?.FirstOrDefault(s => s.name == name); }
+        static bool ReadsDepth(EffectData data, string name) { var s = ShaderText(data, name); return s != null && Regex.IsMatch(s.source, "_CameraDepthTexture|SCENE_DEPTH|SampleSceneDepth"); }
+
+        /// <summary>The shaders that come with the effect. One of the same name that the project has already is used as it is.</summary>
+        static Dictionary<string, Shader> Shaders(EffectData data, IEnumerable<Mat> used, string folder, List<string> warnings)
         {
+            var found = new Dictionary<string, Shader>();
+            foreach (var name in used.Where(Builder.Own).Select(m => m.shader).Distinct())
+            {
+                var text = ShaderText(data, name);
+                string path = folder + "/" + Safe(name.Split('/').Last(), "Shader") + ".shader";
+                for (int i = 2; found.Values.Any(s => AssetDatabase.GetAssetPath(s) == path); i++) path = folder + "/" + Safe(name.Split('/').Last(), "Shader") + " " + i + ".shader";
+                var there = Shader.Find(name);
+                if (there && (text == null || AssetDatabase.GetAssetPath(there) != path)) { found[name] = there; if (text != null) warnings.Add("專案裡已經有 shader「" + name + "」，直接使用它，沒有用設定檔裡的。"); continue; }
+                foreach (var s in data.shaders.Where(s => Regex.IsMatch(s.name, @"\.(hlsl|cginc|glslinc)$"))) Write(folder + "/" + Safe(s.name, "Include.hlsl"), s.source);
+                var source = text.source;
+#if UNITY_6000_0_OR_NEWER
+                // Older versions of Amplify Shader Editor declare what URP declares itself since Unity 6.
+                source = Regex.Replace(source, @"^[ \t]*uniform\s+float4\s+_CameraDepthTexture_TexelSize\s*;[ \t]*\r?$", "", RegexOptions.Multiline);
+#endif
+                Write(path, source);
+                var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+                if (!shader) throw new Exception("shader「" + name + "」無法匯入。");
+                if (ShaderUtil.ShaderHasError(shader)) warnings.Add("shader「" + name + "」有編譯錯誤，請看 Console。");
+                found[name] = shader;
+            }
+            return found;
+        }
+        static void Write(string path, string text)
+        {
+            string full = Path.GetFullPath(path);
+            if (File.Exists(full) && File.ReadAllText(full) == text) return;
+            File.WriteAllText(full, text);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+        }
+
+        /// <summary>Without the shaders this only tells which pictures there are, not how they are read.</summary>
+        static IEnumerable<string> Maps(Mat m, Dictionary<string, Shader> shaders)
+        {
+            if (Builder.Own(m))
+            {
+                foreach (var p in m.properties ?? new Prop[0]) if (!string.IsNullOrEmpty(p.texture)) yield return Builder.Kind(p, shaders == null ? null : shaders[m.shader]) + p.texture;
+                yield break;
+            }
             if (!string.IsNullOrEmpty(m.baseMap)) yield return m.baseMap;
             if (m.shader != "PixelFX/Sprite" && !string.IsNullOrEmpty(m.emissionMap)) yield return m.emissionMap;
             // Numbers instead of colours, so these need import settings (and a file) of their own.
             if (m.shader == "PixelFX/Sprite") yield break;
-            if ((m.shader.EndsWith("Lit") || m.distortion) && !string.IsNullOrEmpty(m.normalMap)) yield return Builder.Normal + m.normalMap;
-            if (m.shader.EndsWith("Lit") && !string.IsNullOrEmpty(m.specularMap)) yield return Builder.Data + m.specularMap;
+            if ((Builder.Lit(m) || m.distortion) && !string.IsNullOrEmpty(m.normalMap)) yield return Builder.Normal + m.normalMap;
+            if (Builder.Lit(m) && !string.IsNullOrEmpty(m.specularMap)) yield return Builder.Data + m.specularMap;
         }
 
         static IEnumerable<string> ShapeMap(Sys s)

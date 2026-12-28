@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-28，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**748 個案例中 744 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-28，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**872 個案例中 868 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -166,7 +166,34 @@ Unity 的 Tight 外框由內部演算法產生，沒有公開規則。網頁用�
 | Normal Direction | 正面與角落方向的混合比例是 `cos(值 × 90°)`，Billboard 再乘 √½；數值 1 是平面。法線會受粒子大小與縮放影響，但不正規化 |
 | 視線方向與副切線 | 在頂點計算後內插 |
 
+### 自訂 shader 與 Vertex Streams
+
+| 項目 | Unity 的行為 |
+|---|---|
+| 預設資料 | Position、Normal、Color、UV；拖尾也一樣 |
+| TEXCOORD 沒填滿 | 缺的 z 是 0、w 是 1。整組都沒有時，讀到的是前一組的內容 |
+| 沒有加入的資料 | Normal 是 (0,0,1)、Tangent 是 (1,0,0,1)、Color 是白色。Mesh 粒子即使沒加 Tangent，仍會讀到網格自己的切線 |
+| 位置 | 頂點已經在世界座標，物件轉世界的矩陣是單位矩陣，Mesh 也一樣 |
+| Center、Size | Center 是世界座標；Size 是粒子自己的大小，不含物件縮放 |
+| AnimFrame | 影格編號加上混合比例，例如 1.9998 |
+| Mesh 的第二組 UV | 沒有時用第一組 |
+| Frame over Time、Start Frame | 數值最多是 0.9999，所以剛好在交界時還是前一格 |
+| 粒子顏色 | 漸層與 sRGB 轉 Linear 都只有 8 位元精度，捨入方式也照著做；腳本讀到的 `GetCurrentColor` 會差 1～2 |
+| 材質的 Color | 轉成 Linear；大於 1 的部分用 2.2 次方。標記 `[HDR]` 的顏色與 Vector 不轉換 |
+| 沒指定貼圖 | 用 shader 寫的預設；寫 `""` 時是灰色 |
+| Custom Data | 比粒子年齡慢一個模擬步；每個分量有各自的亂數；Color 不轉 Linear，也不限制在 1 以內；沒用到的分量是 0 |
+| 四邊形 | 沿左上到右下的對角線切開 |
+
+測試用的 shader：
+
+- `src/bench/shaders/` 是自己寫的，在版控裡。
+- `shader-lty-*` 與 `shader-sinc-*` 使用兩個實際的 ASE 特效 shader，找不到作者的授權說明，所以只在本機使用，放在 `external/shaders/`（`LTY.shader`、`SinC.shader`），不進版控。沒有檔案時這些案例會自動略過。
+- 時間相關的案例，Unity 端把 `_Time` 換成測試指定的時間，才能在同一刻截圖。
+
 ## 仍有的差異
+
+- **自訂 shader 的範圍**：只畫第一個會顯示的 Pass。不支援 Tessellation、Geometry、Surface Shader、Shader Graph、2D 以外的貼圖。霧、陰影與附加光源當成沒有。
+- **Vertex Streams**：不支援 RotationSpeed、Varying Random、Noise、MeshIndex 等幾種；拖尾只有預設資料。
 
 - **Animator 的範圍**：每個狀態只有一個轉換，由 Exit Time 觸發。沒有參數條件、多個 Layer、Avatar Mask、2D Blend Tree 與中斷過渡。
 - **比一格還短的狀態或過渡**：Unity 每格最多轉換一次，結果隨幀率改變，網頁不模擬。

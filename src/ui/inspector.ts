@@ -1,5 +1,5 @@
 import { defaultBurst, emptyNode, defaultCollider, defaultField, defaultPlane, defaultState, defaultSubEmitter, defaultSystem } from '../core/defaults';
-import { ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
+import { ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
 import type { EffectFile, MaterialConfig, MinMaxCurve, ParticleSystemConfig, Range } from '../core/types';
 import { BUILTIN_MESHES, meshName, parseObj } from '../core/meshes';
 import { addModel } from '../render/modelStore';
@@ -12,6 +12,8 @@ import { curveEditor } from './curveEditor';
 import { h, popup } from './dom';
 import { check, colorField, minMax, minMaxGradient, num, numberInput, row, select, slider, vec3 } from './fields';
 import type { Ctx } from './fields';
+import { customDataRows, shaderPicker, shaderRows, streamRows, type Host } from './shaderEditor';
+import { isCustom } from '../shader/registry';
 
 const SPACES = ['Local', 'World'] as const;
 const MAX_IMAGE = 4 * 1024 * 1024;
@@ -26,6 +28,7 @@ export class Inspector {
   private cfg: ParticleSystemConfig | null = null;
   private curve: { label: string; c: MinMaxCurve; signed: boolean } | null = null;
   private ctx: Ctx;
+  private host: Host;
 
   constructor(private changed: () => void, private notify: (msg: string) => void, private effect: () => EffectFile) {
     this.el.append(this.body, this.bottom);
@@ -39,6 +42,7 @@ export class Inspector {
       },
       isCurveOpen: (c) => this.curve?.c === c,
     };
+    this.host = { ctx: this.ctx, effect, notify, texture: (label, o, none) => this.texture(label, o, 'texture', none) };
   }
 
   show(cfg: ParticleSystemConfig | null) {
@@ -261,6 +265,7 @@ export class Inspector {
         minMax(x, 'Start Frame', t.startFrame, { min: 0, max: 1, step: 0.01 }, '0 到 1，代表整張圖的進度'),
         t.timeMode !== 'FPS' ? num(x, 'Cycles', t, 'cycleCount', { min: 0 }) : null,
       ], t),
+      this.section('customData', 'Custom Data', () => customDataRows(x, s), s.customData),
       this.section('renderer', 'Renderer', () => [
         select(x, 'Render Mode', r, 'renderMode', RENDER_MODES, { Stretch: 'Stretched Billboard' }, true),
         r.renderMode === 'Mesh' ? this.mesh('Mesh', r) : null,
@@ -277,6 +282,7 @@ export class Inspector {
         r.renderMode === 'Billboard' ? num(x, 'Min Particle Size', r, 'minParticleSize', { min: 0, step: 0.01 }, '佔畫面高度的比例') : null,
         r.renderMode === 'Billboard' ? num(x, 'Max Particle Size', r, 'maxParticleSize', { min: 0, step: 0.01 }, '佔畫面高度的比例') : null,
         r.renderMode !== 'Mesh' && r.renderMode !== 'None' ? slider(x, 'Normal Direction', r, 'normalDirection', 0, 1, '受光材質用：1 當成平面，0 當成圓球') : null,
+        ...streamRows(x, r),
       ], r),
       h('h2', {}, 'Material'),
       this.material('material', '', r.material),
@@ -287,14 +293,14 @@ export class Inspector {
 
   private material(id: string, prefix: string, mat: MaterialConfig): HTMLElement {
     const x = this.ctx, lit = mat.shader.endsWith('Simple Lit') ? 'Simple Lit' : mat.shader.endsWith('Lit') ? 'Lit' : '', clear = mat.surfaceType === 'Transparent';
-    return this.section(id, prefix + (mat.shader === 'PixelFX/Sprite' ? mat.shader : mat.shader.replace('Universal Render Pipeline/Particles/', 'URP / Particles / ')), () => mat.shader === 'PixelFX/Sprite' ? [
-        select(x, 'Shader', mat, 'shader', SHADERS, {}, true),
+    return this.section(id, prefix + mat.shader.replace('Universal Render Pipeline/Particles/', 'URP / Particles / '), () => isCustom(mat) ? [shaderPicker(this.host, mat), ...shaderRows(this.host, mat)] : mat.shader === 'PixelFX/Sprite' ? [
+        shaderPicker(this.host, mat),
         this.texture('Sprite Texture', mat, 'baseMap'),
         colorField(x, 'Tint', mat.baseColor),
         slider(x, 'Intensity', mat, 'intensity', 0, 8, '亮度，大於 1 會進入 HDR'),
         slider(x, 'Hue Shift', mat, 'hueShift', -180, 180, '旋轉色相的角度'),
       ] : [
-        select(x, 'Shader', mat, 'shader', SHADERS, {}, true),
+        shaderPicker(this.host, mat),
         select(x, 'Surface Type', mat, 'surfaceType', ['Opaque', 'Transparent'], {}, true),
         mat.surfaceType === 'Transparent' ? select(x, 'Blending Mode', mat, 'blendingMode', BLEND_MODES, {}, true) : null,
         lit === 'Lit' && clear && (mat.blendingMode === 'Alpha' || mat.blendingMode === 'Additive') ? check(x, 'Preserve Specular Lighting', mat, 'preserveSpecular', '透明的地方也保留完整反光') : null,

@@ -1,11 +1,12 @@
-import { materialMaps, meshes, shapeMap } from '../core/defaults';
+import { materialMaps, meshes, shapeMap, useEffect } from '../core/defaults';
+import { isInclude, loaded } from '../shader/registry';
 import { getMesh, tangents, type MeshData } from '../core/meshes';
 import { images } from '../core/images';
 import { getModel, pickClip, type ModelData } from '../core/model';
 import { outlineOf } from '../core/outline';
 import { rootBox } from '../core/surface';
 import { encodePNG, toBase64 } from '../core/png';
-import type { EffectFile, ParticleSystemConfig } from '../core/types';
+import type { EffectFile, MaterialConfig, ParticleSystemConfig } from '../core/types';
 import { loadSheet } from '../pixelfx/library';
 import { builtin, readPixels } from '../render/textures';
 
@@ -54,10 +55,19 @@ export const packModels = (systems: ParticleSystemConfig[], whole: boolean) => {
 export const packOutlines = (systems: ParticleSystemConfig[]) => [...new Set(systems.flatMap(({ particles, source: o, shape: s }) => (particles ? (s.enabled && s.shapeType === 'Sprite' && s.spriteMeshType === 'Tight' ? [s.sprite] : []) : o.kind === 'SpriteRenderer' && o.meshType === 'Tight' ? [o.sprite] : [])))]
   .flatMap(ref => { const p = images.get(ref); return p ? [{ ref, ...outlineOf(p) }] : []; });
 
+/** Only the shaders in use, and their properties in full: Unity need not know what the files start with. */
+export function packShaders(effect: EffectFile): Pick<EffectFile, 'shaders' | 'systems'> {
+  const used = new Set(effect.systems.filter(s => s.particles).flatMap(({ renderer: r }) => [r.material.shader, r.trailMaterial.shader]));
+  const own = effect.shaders.filter(s => used.has(s.name) && !isInclude(s));
+  const slim = (m: MaterialConfig): MaterialConfig => { const props = loaded(m.shader)?.shader?.props; return { ...m, properties: m.properties.filter(p => props?.some(x => x.name === p.name)) }; };
+  return { shaders: own.length ? [...own, ...effect.shaders.filter(isInclude)] : [], systems: effect.systems.map(s => ({ ...s, renderer: { ...s.renderer, material: slim(s.renderer.material), trailMaterial: slim(s.renderer.trailMaterial) } })) };
+}
+
 /** The effect with every texture packed in, for the tool in unity-package/. The editor can open the file too. */
 export async function exportUnity(effect: EffectFile, withModels = false): Promise<string> {
+  useEffect(effect);
   await readPixels(effect.systems.flatMap(shapeMap));
   const packed = packModels(effect.systems, withModels), refs = new Set([...effect.systems.flatMap(materialMaps)].filter(Boolean));
   const textures = (await Promise.all([...refs].map(pack))).filter(t => t !== null);
-  return JSON.stringify({ ...effect, textures, meshes: packMeshes(effect.systems), models: packed, outlines: packOutlines(effect.systems) });
+  return JSON.stringify({ ...effect, ...packShaders(effect), textures, meshes: packMeshes(effect.systems), models: packed, outlines: packOutlines(effect.systems) });
 }

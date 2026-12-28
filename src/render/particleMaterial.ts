@@ -8,7 +8,7 @@ import { getTexture } from './textures';
 // Written from Unity's public URP "Particles Unlit" documentation and from
 // measuring its output (docs/BENCH.md), not from its shader source. Output is linear HDR; the viewport does tone mapping and sRGB.
 
-const vertexShader = /* glsl */ `
+export const vertexShader = /* glsl */ `
 in vec4 iPosBlend;
 in vec3 iVelocity;
 in vec4 iMisc;
@@ -35,6 +35,7 @@ out vec3 vNormal;  // in Unity's world, like vWorld
 out vec3 vWorld;
 out float vDepth;  // in front of the camera
 uniform float uFlat;
+vec3 vAlong; // the way of U, for shaders of the effect's own
 
 vec2 tileUv(float frame) {
   float col = mod(frame, uTiles.x), row = floor(frame / uTiles.x);
@@ -105,6 +106,7 @@ void main() {
     mat3 to = uAlign >= 3 ? basis * mat3(uScale.x, 0.0, 0.0, 0.0, uScale.y, 0.0, 0.0, 0.0, uScale.z) : mat3(uScale * basis[0], uScale * basis[1], uScale * basis[2]);
     vec3 across = to * turned(vec3(1.0, 0.0, 0.0), -1.0), upward = to * turned(vec3(0.0, 1.0, 0.0), -1.0);
     vNormal = cornered(upward * size.y - across * size.x, upward * size.y + across * size.x, (across * position.x * size.x + upward * position.y * size.y) * 2.0, 0.70710678);
+    vAlong = normalize(across);
     vec3 off = to * at;
     mv = viewMatrix * vec4(world + FLIP * off, 1.0);
   } else if (uMode == 4) {
@@ -119,9 +121,10 @@ void main() {
     if (uEuler) n = turned(n, uAligned ? -1.0 : 1.0);
     else { float a = iMisc.y; n = n * cos(a) + cross(iMesh.xyz, n) * sin(a) + iMesh.xyz * dot(iMesh.xyz, n) * (1.0 - cos(a)); }
     vNormal = normalize(basis * (n / uScale));
-    vec3 along = tangent.xyz * mirror * vec3(size, iMesh.w);
-    if (uEuler) along = turned(along, uAligned ? -1.0 : 1.0);
-    else { float a = iMisc.y; along = along * cos(a) + cross(iMesh.xyz, along) * sin(a) + iMesh.xyz * dot(iMesh.xyz, along) * (1.0 - cos(a)); }
+    vec3 along = tangent.xyz * mirror * vec3(size, iMesh.w), along2 = tangent.xyz * mirror / max(vec3(size, iMesh.w), vec3(1e-6));
+    if (uEuler) { along = turned(along, uAligned ? -1.0 : 1.0); along2 = turned(along2, uAligned ? -1.0 : 1.0); }
+    else { float a = iMisc.y; along = along * cos(a) + cross(iMesh.xyz, along) * sin(a) + iMesh.xyz * dot(iMesh.xyz, along) * (1.0 - cos(a)); along2 = along2 * cos(a) + cross(iMesh.xyz, along2) * sin(a) + iMesh.xyz * dot(iMesh.xyz, along2) * (1.0 - cos(a)); }
+    vAlong = normalize(basis * (along2 / uScale));
     vTangent = normalize(basis * (uScale * along));
     vBitangent = cross(vNormal, vTangent) * tangent.w;
   } else if (uMode == 1) {
@@ -140,11 +143,13 @@ void main() {
     // Its corners count as if turned by 45 degrees.
     mat3 back = mat3(transpose(viewMatrix));
     vec3 upward = FLIP * (back * -scaled(side)), onward = FLIP * (back * -along);
+    vAlong = onward;
     vNormal = cornered(upward, onward, uv.x + uv.y > 1.5 ? onward : uv.y > 0.5 ? upward : uv.x > 0.5 ? -upward : -onward, 1.0);
   } else if (uMode == 2) {
     // Unity draws horizontal and vertical billboards at sqrt(1/2) of the particle size.
     mv = viewMatrix * vec4(world + uScale * vec3(corner.x, uPivot.z * size.x, -corner.y), 1.0);
     vec2 left = mat2(c, s, -s, c) * vec2(-0.5, 0.5) * size, over = mat2(c, s, -s, c) * vec2(0.5, 0.5) * size, way = mat2(c, s, -s, c) * position.xy * size;
+    vAlong = normalize(uScale * vec3(over.x - left.x, 0.0, over.y - left.y));
     vNormal = cornered(uScale * vec3(left.x, 0.0, left.y), uScale * vec3(over.x, 0.0, over.y), uScale * vec3(way.x, 0.0, way.y), 1.0);
   } else {
     // Not the camera's right: Unity's axis turns away from it as the camera pitches (measured, docs/BENCH.md).
@@ -154,6 +159,7 @@ void main() {
     vec3 right = flat_ > 1e-4 ? normalize(vec3(back.z, 0.0, -back.x / flat_)) : vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]);
     mv = viewMatrix * vec4(world + uScale * (right * corner.x + vec3(0.0, corner.y, 0.0) + vec3(-right.z, 0.0, right.x) * uPivot.z * size.x), 1.0);
     vec2 left = mat2(c, s, -s, c) * vec2(-0.5, 0.5) * size, over = mat2(c, s, -s, c) * vec2(0.5, 0.5) * size, way = mat2(c, s, -s, c) * position.xy * size;
+    vAlong = normalize(FLIP * uScale * (right * (over.x - left.x) + vec3(0.0, over.y - left.y, 0.0)));
     vNormal = cornered(FLIP * uScale * (right * left.x + vec3(0.0, left.y, 0.0)), FLIP * uScale * (right * over.x + vec3(0.0, over.y, 0.0)), FLIP * uScale * (right * way.x + vec3(0.0, way.y, 0.0)), 1.0);
   }
   vWorld = FLIP * (inverse(viewMatrix) * mv).xyz;
@@ -163,11 +169,12 @@ void main() {
   vUv = tileUv(iMisc.z);
   vUvNext = tileUv(iMisc.w);
   vBlend = iPosBlend.w;
-  // Unity multiplies particle colours in gamma space, then converts to linear.
-  vColor = vec4(mix(iColor.rgb / 12.92, pow((max(iColor.rgb, 0.0) + 0.055) / 1.055, vec3(2.4)), step(0.04045, iColor.rgb)), iColor.a);
+  // Unity multiplies particle colours in gamma space, then converts to linear. Both times it keeps 8 bits (measured, docs/BENCH.md).
+  vec4 c8 = clamp(iColor, 0.0, 1.0);
+  vColor = vec4(floor(mix(c8.rgb / 12.92, pow((c8.rgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, c8.rgb)) * 255.0 + 0.5) / 255.0, c8.a);
 }`;
 
-const trailShader = /* glsl */ `
+export const trailShader = /* glsl */ `
 in vec4 color;
 out vec2 vUv;
 out vec2 vUvNext;
@@ -329,7 +336,8 @@ export function createParticleMaterial(trail = false): THREE.ShaderMaterial {
 }
 
 const color = new THREE.Color();
-export function syncParticleMaterial(mat: THREE.ShaderMaterial, cfg: ParticleSystemConfig, scale: Vec3, turn: Quat) {
+/** How the vertices are laid out. */
+export function syncLayout(mat: THREE.ShaderMaterial, cfg: ParticleSystemConfig, scale: Vec3, turn: Quat) {
   const r = cfg.renderer, u = mat.uniforms, sheet = cfg.textureSheetAnimation;
   u.uMode.value = RENDER_MODES.indexOf(r.renderMode);
   u.uScale.value.set(scale.x, scale.y, scale.z);
@@ -345,7 +353,10 @@ export function syncParticleMaterial(mat: THREE.ShaderMaterial, cfg: ParticleSys
   u.uTiles.value.set(sheet.enabled ? sheet.numTilesX : 1, sheet.enabled ? sheet.numTilesY : 1);
   u.uStretch.value.set(r.velocityScale, r.lengthScale);
   u.uSizeLimit.value.set(r.minParticleSize, r.maxParticleSize);
-  syncMaterial(mat, r.material, sheet.enabled);
+}
+export function syncParticleMaterial(mat: THREE.ShaderMaterial, cfg: ParticleSystemConfig, scale: Vec3, turn: Quat) {
+  syncLayout(mat, cfg, scale, turn);
+  syncMaterial(mat, cfg.renderer.material, cfg.textureSheetAnimation.enabled);
 }
 
 /** What comes from the material itself. */

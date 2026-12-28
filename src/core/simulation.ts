@@ -27,6 +27,8 @@ const PX = 0, PY = 1, PZ = 2, VX = 3, VY = 4, VZ = 5, AGE = 6, LIFE = 7, SIZE = 
 
 /** Per-instance output, in Unity (left-handed) world space. */
 export interface InstanceBuffers {
+  /** Colours in the 8 bits that Unity draws with, rather than what its scripts report. */
+  bytes?: boolean;
   posBlend: Float32Array;
   velocity: Float32Array;
   /** size, rotation (radians), frame, next frame */
@@ -36,8 +38,15 @@ export interface InstanceBuffers {
   extra: Float32Array;
   /** Only for meshes: axis of rotation, depth */
   mesh: Float32Array;
+  /** Only for shaders that ask for them. */
+  custom1: Float32Array;
+  custom2: Float32Array;
+  /** Share of its life, 1 / lifetime, frame of the sheet with its fraction */
+  life: Float32Array;
+  random: Float32Array;
 }
-export const makeBuffers = (n: number): InstanceBuffers => ({
+export const makeBuffers = (n: number, streams = false): InstanceBuffers => ({
+  custom1: new Float32Array(streams ? n * 4 : 0), custom2: new Float32Array(streams ? n * 4 : 0), life: new Float32Array(streams ? n * 3 : 0), random: new Float32Array(streams ? n * 4 : 0),
   posBlend: new Float32Array(n * 4), velocity: new Float32Array(n * 3), misc: new Float32Array(n * 4), color: new Float32Array(n * 4), extra: new Float32Array(n * 4), mesh: new Float32Array(n * 4),
 });
 
@@ -62,6 +71,11 @@ const NONE: Vec3 = { x: 0, y: 0, z: 0 };
 /** Where a speed is in the range of a module. */
 const within = (r: Range, speed: number) => r.max > r.min ? Math.min(1, Math.max(0, (speed - r.min) / (r.max - r.min))) : 0;
 const constantMode = (c: MinMaxCurve) => c.mode === 'Constant' || c.mode === 'TwoConstants';
+
+/** Unity keeps the numbers of a sheet's frames just short of the end (measured, docs/BENCH.md). */
+const SHORT = 0.9999, short = {} as MinMaxCurve;
+const shortOf = (c: MinMaxCurve): MinMaxCurve => (c.constantMin <= SHORT && c.constantMax <= SHORT && c.curveMultiplier <= SHORT ? c
+  : Object.assign(short, c, { constantMin: Math.min(c.constantMin, SHORT), constantMax: Math.min(c.constantMax, SHORT), curveMultiplier: Math.min(c.curveMultiplier, SHORT) }));
 
 /**
  * Deterministic CPU simulation of one particle system. Works in Unity's
@@ -285,7 +299,22 @@ export class ParticleSim {
     for (let i = 0; i < n; i++) this.substep(dt / n);
   }
 
+  /** Length of the last small step. */
+  private lag = 0;
+  /** Custom data as Unity has it: from where the particle was one small step ago (measured, docs/BENCH.md). */
+  private custom(which: 0 | 1, seed: number, t: number, out: Float32Array, at: number) {
+    const c = this.cfg.customData, s = which ? c.custom2 : c.custom1;
+    out[at] = out[at + 1] = out[at + 2] = out[at + 3] = 0;
+    if (!c.enabled || s.customMode === 'Disabled') return;
+    if (s.customMode === 'Color') {
+      const q = evalMinMaxGradient(s.color, t, particleRandom(seed, Salt.CustomColor + which), this.customColor);
+      out[at] = q.r; out[at + 1] = q.g; out[at + 2] = q.b; out[at + 3] = q.a;
+    } else for (let k = 0; k < s.components; k++) out[at + k] = evalMinMax([s.x, s.y, s.z, s.w][k], t, particleRandom(seed, Salt.Custom + which * 4 + k));
+  }
+  private customColor: Color = { r: 1, g: 1, b: 1, a: 1 };
+
   private substep(dt: number) {
+    this.lag = dt;
     this.clock = this.emitTime + dt;
     this.emitter = { x: this.emitter.x + this.pace.x * dt, y: this.emitter.y + this.pace.y * dt, z: this.emitter.z + this.pace.z * dt };
     if (this.cfg.noise.enabled) this.scroll += evalMinMax(this.cfg.noise.scrollSpeed, this.cycleTime(this.clock), 1) * dt;
@@ -484,12 +513,12 @@ export class ParticleSim {
   }
 
   /** What the modules make of the colour. */
-  private shade(i: number, t: number, col: Color): Color {
+  private shade(i: number, t: number, col: Color, bytes = false): Color {
     const c = this.cfg, seed = this.seeds[i];
-    if (c.colorOverLifetime.enabled) evalMinMaxGradient(c.colorOverLifetime.color, t, particleRandom(seed, Salt.Color), col);
+    if (c.colorOverLifetime.enabled) evalMinMaxGradient(c.colorOverLifetime.color, t, particleRandom(seed, Salt.Color), col, bytes);
     else col.r = col.g = col.b = col.a = 1;
     if (c.colorBySpeed.enabled) {
-      const m = evalMinMaxGradient(c.colorBySpeed.color, within(c.colorBySpeed.range, this.speed(i * FIELDS)), particleRandom(seed, Salt.ColorSpeed), this.tint);
+      const m = evalMinMaxGradient(c.colorBySpeed.color, within(c.colorBySpeed.range, this.speed(i * FIELDS)), particleRandom(seed, Salt.ColorSpeed), this.tint, bytes);
       col.r *= m.r; col.g *= m.g; col.b *= m.b; col.a *= m.a;
     }
     return col;
@@ -911,7 +940,7 @@ export class ParticleSim {
         p.x += origin.x; p.y += origin.y; p.z += origin.z;
       }
       const { x: size, y: height, z: depth } = this.size(i, t);
-      this.shade(i, t, col);
+      this.shade(i, t, col, out.bytes);
       const f = this.frame(seed, t, age, o);
       const k4 = k * 4, k3 = k * 3;
       out.posBlend[k4] = p.x; out.posBlend[k4 + 1] = p.y; out.posBlend[k4 + 2] = p.z; out.posBlend[k4 + 3] = f[2];
@@ -920,8 +949,15 @@ export class ParticleSim {
       out.extra[k4] = Math.max(0, height); out.extra[k4 + 1] = d[o + ROTX]; out.extra[k4 + 2] = d[o + ROTY];
       out.extra[k4 + 3] = (particleRandom(seed, Salt.FlipU) < flip.x ? 1 : 0) + (particleRandom(seed, Salt.FlipV) < flip.y ? 2 : 0) + (particleRandom(seed, Salt.FlipW) < flip.z ? 4 : 0);
       out.mesh[k4] = d[o + KX]; out.mesh[k4 + 1] = d[o + KY]; out.mesh[k4 + 2] = d[o + KZ]; out.mesh[k4 + 3] = Math.max(0, depth);
+      if (out.life.length) {
+        const past = Math.min(1, Math.max(0, t - this.lag / d[o + LIFE]));
+        this.custom(0, seed, past, out.custom1, k4); this.custom(1, seed, past, out.custom2, k4);
+        out.life[k3] = t; out.life[k3 + 1] = 1 / d[o + LIFE]; out.life[k3 + 2] = f[0] + f[2];
+        for (let j = 0; j < 4; j++) out.random[k4 + j] = particleRandom(seed, Salt.Stable + j);
+      }
       out.color[k4] = d[o + CR] * col.r; out.color[k4 + 1] = d[o + CG] * col.g;
       out.color[k4 + 2] = d[o + CB] * col.b; out.color[k4 + 3] = d[o + CA] * col.a;
+      if (out.bytes) for (let j = k4; j < k4 + 4; j++) out.color[j] = Math.round(out.color[j] * 255) / 255;
     }
     return n;
   }
@@ -971,7 +1007,7 @@ export class ParticleSim {
     if (!s.enabled) { out[0] = out[1] = out[2] = 0; return out; }
     const row = s.animation === 'SingleRow';
     const n = row ? s.numTilesX : s.numTilesX * s.numTilesY;
-    const start = evalMinMax(s.startFrame, 0, particleRandom(seed, Salt.StartFrame)) * n;
+    const start = evalMinMax(shortOf(s.startFrame), 0, particleRandom(seed, Salt.StartFrame)) * n;
     let f: number;
     if (s.timeMode === 'FPS') f = age * s.fps + start;
     // Measured: by speed there is no curve, and the end of the range falls just short of the next frame.
@@ -979,7 +1015,7 @@ export class ParticleSim {
     else {
       // The curve restarts with every cycle.
       const c = t * s.cycleCount;
-      f = evalMinMax(s.frameOverTime, s.cycleCount === 1 ? t : c - Math.floor(c), particleRandom(seed, Salt.Frame)) * n + start;
+      f = evalMinMax(shortOf(s.frameOverTime), s.cycleCount === 1 ? t : c - Math.floor(c), particleRandom(seed, Salt.Frame)) * n + start;
     }
     // A single pass holds its last frame instead of wrapping back to the first.
     const once = s.timeMode === 'Lifetime' && s.cycleCount === 1 && start === 0;

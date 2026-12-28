@@ -2,7 +2,7 @@
 
 在瀏覽器裡用接近 Unity Inspector 的方式編輯粒子系統，並讓粒子搭配 shader 材質的畫面盡量接近 Unity 6 URP。
 
-- 目前階段：內建模組與 URP 粒子材質已完成，還沒支援自訂 shader；進度見 [docs/ROADMAP.md](docs/ROADMAP.md)
+- 目前階段：內建模組與 URP 粒子材質已完成，自訂 shader 支援 ASE 產生的檔案，手寫 HLSL 還沒驗證；進度見 [docs/ROADMAP.md](docs/ROADMAP.md)
 - 研究報告：[docs/RESEARCH.md](docs/RESEARCH.md)
 
 ## 執行
@@ -25,7 +25,7 @@ npm run dev
 
 ## Unity 一致性測試
 
-`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 744/748 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
+`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 868/872 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
 
 ## 目前支援
 
@@ -36,6 +36,7 @@ npm run dev
 - 外觀：Color／Size／Rotation 的 over Lifetime 與 by Speed、Texture Sheet Animation、Trails、Sub Emitters
 - Renderer：四種 Billboard、Mesh（內建網格或上傳 OBJ）、Render Alignment、Pivot、Flip、Allow Roll、Normal Direction、排序
 - 材質：URP Particles 的 Unlit、Simple Lit、Lit；混合模式、Color Mode、Alpha Clipping、Emission（HDR）、Normal／Metallic／Specular Map、Flip-Book Blending、Soft Particles、Camera Fading、Distortion
+- 自訂 shader：上傳 `.shader`（含它引用的 `.hlsl`），欄位依 Properties 產生；Custom Data 與 Custom Vertex Streams
 - 預覽：移動發射器、地面、方向光與環境光（只用來預覽，不會存進檔案）
 - 節點層級：父子關係、空物件、Scale 與三種 Scaling Mode。在 Hierarchy 拖曳，或用 Alt＋方向鍵調整
 - 渲染順序：Sorting Layer、Order in Layer、Sorting Priority、Sorting Fudge、離相機的距離
@@ -54,12 +55,21 @@ npm run dev
 
 要讓角色換動作，把 Playback 改成 **Animator**，新增狀態並設定 Next State 與 Exit Time。Motion 選 Blend Tree 可以依參數混合多段動畫。模型有 Blend Shape 時，下方會出現權重滑桿。換模型會清空這些設定。
 
+### 使用自己的 shader
+
+1. 材質的 Shader 選「上傳 .shader…」。shader 有引用自己的 `.hlsl` 或 `.cginc` 時，一起選取。
+2. 需要 Custom Data 時，開啟 Custom Data 模組，再到 Renderer 開啟 **Custom Vertex Streams**，依 shader 的 TEXCOORD 順序加入資料。右側會標出每項資料落在哪裡。
+3. 遮罩、扭曲這類存數值的貼圖，關閉該貼圖的 sRGB，和 Unity 的匯入設定相同。
+
+shader 有不支援的內容時，粒子顯示洋紅色，原因寫在材質欄位。shader 會存進特效檔，也會隨「匯出 Unity」交出去；分享檔案前請確認你有權散布它。
+
 ## 程式結構
 
 | 位置 | 內容 |
 |---|---|
 | `src/core/` | 資料格式、曲線、模擬。不依賴 three.js，使用 Unity 的左手座標 |
 | `src/render/` | three.js 繪圖、材質 shader、內建貼圖；在這裡轉成右手座標 |
+| `src/shader/` | 讀取 `.shader`，把 HLSL 轉成 GLSL |
 | `src/ui/` | Inspector 與編輯器 |
 | `src/pixelfx/` | PixelFX 比對頁：讀取 Unity 資產、Player 與 shader 的移植 |
 | `src/unity/`、`unity-package/` | 匯出設定檔，以及讀取它的 Unity 工具 |
@@ -75,5 +85,5 @@ npm run dev
 - 已與 Unity 6000.3 並排比對，剩餘差異見 [docs/BENCH.md](docs/BENCH.md)。
 - Noise 只有強度、頻率與捲動的統計相近，粒子路徑不會相同。
 - Lit 材質只有一盞方向光與單色環境光，沒有環境反射與陰影。
-- 還沒有：自訂 shader（ASE、手寫 HLSL）、Lights、Custom Data、Sprites 模式、Masking、World Collision。原因見 [docs/ROADMAP.md](docs/ROADMAP.md)。
+- 還沒有：Shader Graph、Lights、Sprites 模式、Masking、World Collision。原因見 [docs/ROADMAP.md](docs/ROADMAP.md)。
 - 內建貼圖是程式產生的替代品，不是 Unity 的素材。

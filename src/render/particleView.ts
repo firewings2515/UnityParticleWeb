@@ -4,11 +4,15 @@ import { getMesh, tangents } from '../core/meshes';
 import type { ParticleSystemConfig, Vec3 } from '../core/types';
 import { ribbon, type Lines, type RibbonMesh } from '../core/trails';
 import type { InstanceBuffers, ParticleSim } from '../core/simulation';
+import { isCustom, renderQueue } from '../shader/registry';
+import { customMaterial, syncCamera, syncCustom, wasCustom } from './customMaterial';
 import { SourceView } from './sourceView';
-import { createParticleMaterial, syncMaterial, syncParticleMaterial } from './particleMaterial';
+import { createParticleMaterial, syncLayout, syncMaterial, syncParticleMaterial } from './particleMaterial';
 
 const QUAD = new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]);
 const UV = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]);
+
+const NONE = new Float32Array(0);
 
 /** Draws one simulated system with a single instanced call, and its trails with another. */
 export class ParticleView {
@@ -22,10 +26,13 @@ export class ParticleView {
   private source: SourceView;
   /** What the geometry was made for: a mesh, or '' for a billboard. */
   private shape = '';
+  /** Whether the geometry carries what shaders of the effect's own may ask for. */
+  private streams = false;
 
   constructor(private cfg: ParticleSystemConfig, private sim: ParticleSim) {
     this.mesh = new THREE.Mesh(new THREE.InstancedBufferGeometry(), createParticleMaterial());
     this.mesh.frustumCulled = false;
+    this.mesh.onBeforeRender = (_r, _s, camera) => syncCamera(this.mesh.material, camera as THREE.PerspectiveCamera);
     this.source = new SourceView(cfg, sim);
     this.object.add(this.mesh, this.source.object);
   }
@@ -46,7 +53,8 @@ export class ParticleView {
     } else {
       g.setAttribute('position', new THREE.BufferAttribute(QUAD, 3));
       g.setAttribute('uv', new THREE.BufferAttribute(UV, 2));
-      g.setIndex([0, 1, 2, 0, 2, 3]);
+      // Cut as Unity does, which shows when a shader moves the corners.
+      g.setIndex([0, 1, 3, 1, 2, 3]);
     }
     const add = (name: string, size: number) => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(n * size), size);
@@ -54,7 +62,8 @@ export class ParticleView {
       g.setAttribute(name, a);
       return a.array as Float32Array;
     };
-    this.buffers = { posBlend: add('iPosBlend', 4), velocity: add('iVelocity', 3), misc: add('iMisc', 4), color: add('iColor', 4), extra: add('iExtra', 4), mesh: this.shape ? add('iMesh', 4) : new Float32Array(n * 4) };
+    this.buffers = { bytes: true, posBlend: add('iPosBlend', 4), velocity: add('iVelocity', 3), misc: add('iMisc', 4), color: add('iColor', 4), extra: add('iExtra', 4), mesh: this.shape || this.streams ? add('iMesh', 4) : new Float32Array(n * 4),
+      ...(this.streams ? { custom1: add('iCustom1', 4), custom2: add('iCustom2', 4), life: add('iLife', 3), random: add('iRandom', 4) } : { custom1: NONE, custom2: NONE, life: NONE, random: NONE }) };
     this.mesh.geometry = g;
   }
 
@@ -66,16 +75,24 @@ export class ParticleView {
     mesh.visible = cfg.particles && this.sim.place.active && cfg.renderer.enabled && cfg.renderer.renderMode !== 'None' && this.sim.count > 0;
     if (!mesh.visible) return;
     const shape = cfg.renderer.renderMode === 'Mesh' ? cfg.renderer.mesh : '';
-    if (this.capacity < this.sim.count || shape !== this.shape) this.shape = shape, this.allocate(Math.max(this.sim.count, Math.min(cfg.main.maxParticles, Math.max(64, this.sim.count * 2))));
+    const m = cfg.renderer.material, custom = isCustom(m);
+    if (this.capacity < this.sim.count || shape !== this.shape || custom !== this.streams) this.shape = shape, this.streams = custom, this.allocate(Math.max(this.sim.count, Math.min(cfg.main.maxParticles, Math.max(64, this.sim.count * 2))));
     const n = this.sim.write(this.buffers, camera, lead, forward);
     mesh.geometry.instanceCount = this.sim.drawn;
-    for (const name of ['iPosBlend', 'iVelocity', 'iMisc', 'iColor', 'iExtra', ...(shape ? ['iMesh'] : [])]) {
+    for (const name of ['iPosBlend', 'iVelocity', 'iMisc', 'iColor', 'iExtra', ...(shape || custom ? ['iMesh'] : []), ...(custom ? ['iCustom1', 'iCustom2', 'iLife', 'iRandom'] : [])]) {
       const a = mesh.geometry.getAttribute(name) as THREE.InstancedBufferAttribute;
       a.clearUpdateRanges();
       a.addUpdateRange(0, n * a.itemSize);
       a.needsUpdate = true;
     }
     mesh.renderOrder = place * 2 + 10;
+    if (custom) {
+      mesh.material = customMaterial(mesh.material, m, cfg, false);
+      syncLayout(mesh.material, cfg, this.sim.toWorld.size, this.sim.home.rotation);
+      syncCustom(mesh.material, m, this.sim.time + lead);
+      return;
+    }
+    if (wasCustom(mesh.material)) { mesh.material.dispose(); mesh.material = createParticleMaterial(); }
     syncParticleMaterial(mesh.material, cfg, this.sim.toWorld.size, this.sim.home.rotation);
   }
 
@@ -84,7 +101,9 @@ export class ParticleView {
     if (!on) { if (this.trail) this.trail.visible = false; return; }
     if (!this.trail) {
       this.trail = new THREE.Mesh(new THREE.BufferGeometry(), createParticleMaterial(true));
-      this.trail.frustumCulled = false;
+      const { trail } = this;
+      trail.frustumCulled = false;
+      trail.onBeforeRender = (_r, _s, camera) => syncCamera(trail.material, camera as THREE.PerspectiveCamera);
       this.object.add(this.trail);
     }
     const { trail, lines } = this;
@@ -104,7 +123,10 @@ export class ParticleView {
     trail.geometry.setDrawRange(0, ribbon(lines, { at: camera, right: cross(up, forward), up }, cfg.trails.textureScale.y, this.strip));
     for (const a of [...Object.values(trail.geometry.attributes), trail.geometry.index!] as THREE.BufferAttribute[]) a.needsUpdate = true;
     trail.renderOrder = place * 2 + 11;
-    syncMaterial(trail.material, cfg.renderer.trailMaterial, false);
+    const m = cfg.renderer.trailMaterial;
+    if (isCustom(m)) { trail.material = customMaterial(trail.material, m, cfg, true); syncCustom(trail.material, m, sim.time + lead); return; }
+    if (wasCustom(trail.material)) { trail.material.dispose(); trail.material = createParticleMaterial(true); }
+    syncMaterial(trail.material, m, false);
   }
 
   /** 8 numbers per vertex of the trails, as Bench.cs writes them. */
@@ -131,7 +153,7 @@ export class ParticleView {
 export function drawOrder(systems: { cfg: ParticleSystemConfig; sim: ParticleSim }[], camera: Vec3, layers: readonly string[]): number[] {
   const by = systems.map(({ cfg }) => (cfg.particles ? cfg.renderer : cfg.source));
   const layer = by.map(b => { const i = layers.indexOf(b.sortingLayer); return i < 0 ? layers.indexOf('Default') : i; });
-  const queue = systems.map(({ cfg: { particles, renderer: { material: m } } }) => (!particles || m.shader === 'PixelFX/Sprite' ? 0 : m.queueOffset));
+  const queue = systems.map(({ cfg: { particles, renderer: { material: m } } }) => (!particles || m.shader === 'PixelFX/Sprite' ? 0 : renderQueue(m) - 3000));
   const far = systems.map(({ cfg, sim }) => { const p = sim.center(); return Math.fround(Math.hypot(p.x - camera.x, p.y - camera.y, p.z - camera.z) + (cfg.particles ? cfg.renderer.sortingFudge : 0)); });
   return systems.map((_, i) => i).sort((a, b) => layer[a] - layer[b] || by[a].sortingOrder - by[b].sortingOrder || queue[a] - queue[b]
     || far[b] - far[a] || a - b);

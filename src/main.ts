@@ -1,5 +1,6 @@
 import { DEFAULT_LIGHT, setLighting } from './render/scenePass';
-import { defaultSystem, emptyNode, materialMaps, parseEffect, shapeMap } from './core/defaults';
+import { defaultSystem, emptyNode, materialMaps, parseEffect, shapeMap, useEffect } from './core/defaults';
+import { refuse } from './shader/registry';
 import { moveNode, parentOf, placeAll, subtreeEnd } from './core/hierarchy';
 import { maxOf } from './core/curve';
 import { PRESETS } from './core/presets';
@@ -97,6 +98,12 @@ document.querySelector('#app')!.append(
   stage, inspector.el, toast);
 
 const viewport = new Viewport(stage);
+// Only the graphics card can tell whether a translated shader is any good.
+viewport.renderer.debug.onShaderError = (gl, program, _vertex, fragment) => {
+  const log = [_vertex, fragment].map((s) => gl.getShaderInfoLog(s)?.trim()).filter(Boolean).join('\n') || gl.getProgramInfoLog(program) || '';
+  console.error(log);
+  if (refuse(gl.getShaderSource(fragment) ?? '', log.split('\n')[0].slice(0, 300))) { notify('有 shader 轉換後無法編譯，原因寫在材質欄位'); inspector.show(effect.systems[selected]); }
+};
 
 // ---- Playback panel ----------------------------------------------------------
 const playBtn = button('暫停', '播放或暫停（空白鍵）', togglePlay);
@@ -185,6 +192,7 @@ const seedFor = (s: ParticleSystemConfig) => (s.main.useAutoRandomSeed ? newSeed
 
 /** Recreates simulations and panels after systems were added, removed or replaced. */
 function rebuild(seeds: number[] = []) {
+  useEffect(effect);
   for (const r of running) if (!effect.systems.includes(r.cfg)) r.view.dispose();
   const places = placeAll(effect.systems);
   running = effect.systems.map((cfg, i) => {
@@ -307,6 +315,7 @@ async function readCharacters() {
   asked = lost.join();
 }
 function changed() {
+  useEffect(effect);
   dirty = true;
   readShapes();
   // The Inspector may have added a system for a sub-emitter.
@@ -341,7 +350,8 @@ function travel(from: string[], to: string[]) {
   if (!json) return;
   to.push(snapshot);
   effect = parseEffect(json);
-  store(json);
+  // As it is now: the same thing may have been written in another order, which would look like a change.
+  store(JSON.stringify(effect));
   rebuild(running.map((r) => r.sim.seed));
 }
 const undo = () => travel(past, future), redo = () => travel(future, past);

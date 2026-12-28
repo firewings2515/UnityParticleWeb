@@ -55,12 +55,20 @@
 
 目標與結果見 [GOAL-SHAPE-SOURCES.md](GOAL-SHAPE-SOURCES.md)、[GOAL-ANIMATION.md](GOAL-ANIMATION.md)。
 
+## 階段 7：自訂 shader（進行中）
+
+- 讀取 `.shader` 並轉成網頁能執行的 shader；ASE 產生的檔案已驗證
+- 材質欄位依 shader 的 Properties 產生；匯出時連同 shader 一起交給 Unity
+- Custom Data 模組與 Custom Vertex Streams
+
+目標與結果見 [GOAL-SHADERS.md](GOAL-SHADERS.md)。
+
 ## 還沒做
 
 | 項目 | 原因 |
 |---|---|
-| ASE 與手寫 HLSL 的 shader | 需要實際的 shader 當樣本，才能決定要支援哪些節點與語法 |
-| Custom Data | 只有自訂 shader 會用到，和上一項一起做 |
+| 手寫的 HLSL shader | 簡單的可能已經能用，但還沒有拿實際的檔案與 Unity 比對；是下一步 |
+| Shader Graph | 檔案裡沒有 HLSL，要另外解析節點 |
 | Lights | 每顆粒子帶一盞燈，要有場景物件才看得出效果 |
 | Collision 的 World 模式 | 需要 Unity 場景裡的物件 |
 | Animator 的參數條件、Layer、Avatar Mask、2D Blend Tree | 目前每個狀態只有一個由 Exit Time 觸發的轉換 |
