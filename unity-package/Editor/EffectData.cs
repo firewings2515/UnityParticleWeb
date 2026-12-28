@@ -10,7 +10,8 @@ namespace ParticleWeb
     /// <summary>A character. Without `whole` there is no more than its name.</summary>
     [Serializable] public class ModelData { public string @ref, name; public bool whole; public ModelNode[] nodes; public ModelPart[] meshes; public ClipData[] clips; }
     [Serializable] public class ModelNode { public string name; public int parent; public Vector3 t, s; public float[] r; }
-    [Serializable] public class ModelPart { public string name, map; public int node; public MeshData mesh; public SkinData skin; public Box box; public Color color; }
+    [Serializable] public class ModelPart { public string name; public int node; public MeshData mesh; public SkinData skin; public Box box; public Look[] looks; }
+    [Serializable] public class Look { public Color color; public string map; }
     [Serializable] public class SkinData { public int[] bones, indices; public float[] bind, weights; public int root; }
     [Serializable] public class Box { public Vector3 center, half; }
     [Serializable] public class ClipData { public string name; public float length; public TrackData[] tracks; }

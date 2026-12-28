@@ -42,20 +42,20 @@ export interface Sample { pos: Vec3; dir: Vec3; /** What the shape's texture and
 /** Somewhere on a mesh: [position, normal, texture coordinates]. */
 function onMesh(s: ParticleSystemConfig['shape'], rng: Rng, turn: Turn, on: Surface | undefined): { pos: Vec3; dir: Vec3; u: number; v: number; color?: Sample['color'] } {
   const m = on?.mesh, n = !m ? 0 : m.positions.length / 3, next = turn.vertex ?? 0;
-  let corners = [0, 0, 0], share = [1, 0, 0];
+  let corners = [0, 0, 0], share = [1, 0, 0], triangle = 0;
   if (!m || !on || !m.triangles.length) return { pos: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 1 }, u: 0, v: 0 };
   const part = submesh(m, s.useMeshMaterialIndex ? s.meshMaterialIndex : 0);
   if (!s.useMeshMaterialIndex) part[1] = m.triangles.length / 3;
   if (s.meshShapeType === 'Vertex') {
     // At random: any corner of any triangle.
-    const k = next % (2 * n), [from, to] = part;
-    corners[0] = s.meshSpawnMode === 'Random' ? m.triangles[from * 3 + Math.floor(rng.next() * (to - from) * 3)] : s.meshSpawnMode === 'Loop' ? next % n : k < n ? k : 2 * n - 1 - k;
+    const k = next % (2 * n), [from, to] = part, pick = () => { const at = from * 3 + Math.floor(rng.next() * (to - from) * 3); triangle = Math.floor(at / 3); return at; };
+    corners[0] = s.meshSpawnMode === 'Random' ? m.triangles[pick()] : s.meshSpawnMode === 'Loop' ? next % n : k < n ? k : 2 * n - 1 - k;
   } else {
     // By area, for edges too.
     const { areas } = meshSize(m), before = part[0] ? areas[part[0] - 1] : 0, want = before + rng.next() * (areas[part[1] - 1] - before);
     let lo = part[0], hi = part[1] - 1;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (areas[mid] > want) hi = mid; else lo = mid + 1; }
-    corners = m.triangles.slice(lo * 3, lo * 3 + 3);
+    corners = m.triangles.slice(lo * 3, lo * 3 + 3); triangle = lo;
     if (s.meshShapeType === 'Edge') { const e = Math.floor(rng.next() * 3), t = rng.next(); share = [0, 0, 0]; share[e] = 1 - t; share[(e + 1) % 3] = t; }
     else { let a = rng.next(), b = rng.next(); if (a + b > 1) { a = 1 - a; b = 1 - b; } share = [1 - a - b, a, b]; }
   }
@@ -63,7 +63,7 @@ function onMesh(s: ParticleSystemConfig['shape'], rng: Rng, turn: Turn, on: Surf
   let color: Sample['color'];
   // Measured: vertices that take turns leave the material's colour out.
   // Measured: each corner's share counts in whole 255ths, rounded down.
-  if (s.useMeshColors) { if (m.colors) color = [0, 1, 2, 3].map(k => corners.reduce((sum, c, i) => sum + Math.floor(share[i] * 255 + 1e-6) * m.colors![c * 4 + k], 0) / 255) as Sample['color']; else if (on.color && (s.meshShapeType !== 'Vertex' || s.meshSpawnMode === 'Random')) color = [...on.color] as Sample['color']; }
+  if (s.useMeshColors) { if (m.colors) color = [0, 1, 2, 3].map(k => corners.reduce((sum, c, i) => sum + Math.floor(share[i] * 255 + 1e-6) * m.colors![c * 4 + k], 0) / 255) as Sample['color']; else if (on.color && (s.meshShapeType !== 'Vertex' || s.meshSpawnMode === 'Random')) color = [...on.color[Math.min(on.color.length, m.groups?.filter(g => g <= triangle).length ?? 1) - 1]] as Sample['color']; }
   const moved = on.vertex && corners.map((c, i) => share[i] ? on.vertex!(c) : []), place = (k: number) => moved ? moved.reduce((sum, v, i) => sum + (share[i] ? v[k] * share[i] : 0), 0) : mix(k < 3 ? m.positions : m.normals, 3, k % 3);
   // Measured: the offset goes by the mixed normal as it is, which is shorter than 1 between corners.
   const n3 = { x: place(3), y: place(4), z: place(5) }, dir = normalize(n3), o = s.normalOffset;

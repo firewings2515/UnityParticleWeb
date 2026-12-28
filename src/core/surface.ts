@@ -8,8 +8,8 @@ import type { ParticleSystemConfig, SourceConfig, Vec3 } from './types';
 /** What a shape emits from that is not a formula: a mesh, a sprite, or the renderer of another node. */
 export interface Surface {
   mesh: MeshData;
-  /** Of particles where the mesh has no colours of its own, 0..1. */
-  color: readonly number[] | null;
+  /** Of each submesh, for particles where the mesh has no colours of its own; 0..1. The last one also stands for all that follow. */
+  color: readonly (readonly number[])[] | null;
   /** Middle and half the size of what Unity takes for its bounds, before the shape's own transform; null for a point. */
   box: { center: Vec3; half: Vec3 } | null;
   /** Place and normal of a vertex, if they are not the mesh's own. */
@@ -66,13 +66,13 @@ const byte = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255;
 export function outletOf(c: ParticleSystemConfig, host: Host, time: number): Outlet {
   const s = c.shape, source = host.cfg.source, place = host.placeAt(time);
   if (source.kind === 'SpriteRenderer') return { mesh: spriteMesh(source.sprite, source.pixelsPerUnit, source.pivot), color: null, box: null, frame: place, stretched: c.main.scalingMode === 'Shape' };
-  if (source.kind === 'MeshRenderer') { const mesh = getMesh(source.mesh), { r, g, b, a } = source.color; return { mesh, color: [r, g, b, a].map(byte), box: meshSize(mesh), frame: place, stretched: true }; }
+  if (source.kind === 'MeshRenderer') { const mesh = getMesh(source.mesh), { r, g, b, a } = source.color; return { mesh, color: [[r, g, b, a].map(byte)], box: meshSize(mesh), frame: place, stretched: true }; }
   const model = getModel(source.model), part = pickSkinned(model, s.sourceMesh);
   if (!model || !part) return noOutlet(place);
-  const nodes = modelPose(source, model, place, time), skin = part.skin!, frame = nodes[skin.root < 0 ? part.node : skin.root], { r, g, b, a } = part.color;
+  const nodes = modelPose(source, model, place, time), skin = part.skin!, frame = nodes[skin.root < 0 ? part.node : skin.root];
   const box = rootBox(model, part), k = frame.scale, m = c.main.scalingMode === 'Hierarchy' ? frame.matrix : turnScale(frame.rotation, { x: 1, y: 1, z: 1 });
   return {
-    mesh: part.mesh, color: [r, g, b, a].map(byte), frame, stretched: false, vertex: posed(part, nodes, frame, invert(m)),
+    mesh: part.mesh, color: part.looks.map(({ color: { r, g, b, a } }) => [r, g, b, a].map(byte)), frame, stretched: false, vertex: posed(part, nodes, frame, invert(m)),
     box: { center: { x: box.center.x * k.x, y: box.center.y * k.y, z: box.center.z * k.z }, half: { x: box.half.x * k.x, y: box.half.y * k.y, z: box.half.z * k.z } },
   };
 }
@@ -104,14 +104,31 @@ export function posed({ mesh, skin }: ModelMesh, nodes: readonly Placement[], fr
 
 const AT_ORIGIN: Placement = { matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], position: { x: 0, y: 0, z: 0 }, rotation: [0, 0, 0, 1], scale: { x: 1, y: 1, z: 1 }, active: true };
 const boxes = new WeakMap<ModelMesh, { center: Vec3; half: Vec3 }>();
-/** SkinnedMeshRenderer.localBounds: around the model as it stands without any animation, as seen from the root bone. */
+/** SkinnedMeshRenderer.localBounds as Unity's importer makes it: a box around the vertices of every bone, turned with the bone, then one around all of these; as seen from the root bone. */
 export function rootBox(model: ModelData, part: ModelMesh): { center: Vec3; half: Vec3 } {
   let out = boxes.get(part);
   if (!out) {
-    const nodes = pose(model, undefined, 0, AT_ORIGIN), frame = nodes[part.skin!.root < 0 ? part.node : part.skin!.root], at = posed(part, nodes, frame, invert(frame.matrix)), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    for (let i = 0, n = part.mesh.positions.length / 3; i < n; i++) at(i).forEach((v, k) => { if (k < 3) { lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); } });
-    const v = (f: (k: number) => number): Vec3 => (lo[0] <= hi[0] ? { x: f(0), y: f(1), z: f(2) } : { x: 0, y: 0, z: 0 });
-    boxes.set(part, out = { center: v(k => (lo[k] + hi[k]) / 2), half: v(k => (hi[k] - lo[k]) / 2) });
+    const { bones, bind, root, indices, weights } = part.skin!, p = part.mesh.positions, nodes = pose(model, undefined, 0, AT_ORIGIN), frame = nodes[root < 0 ? part.node : root], away = invert(frame.matrix), at = bones.indexOf(root);
+    const around = new Map<number, number[]>(), grow = (b: number[], v: number[]) => v.forEach((x, k) => { b[k] = Math.min(b[k], x); b[k + 3] = Math.max(b[k + 3], x); }), empty = () => [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    const bound = (b: number, x: number, y: number, z: number) => [0, 4, 8].map(r => bind[b * 12 + r] * x + bind[b * 12 + r + 1] * y + bind[b * 12 + r + 2] * z + bind[b * 12 + r + 3]);
+    for (let i = 0; i < indices.length; i++) if (weights[i] > 0) {
+      const v = (i >> 2) * 3;
+      let b = around.get(indices[i]);
+      if (!b) around.set(indices[i], b = empty());
+      grow(b, bound(indices[i], p[v], p[v + 1], p[v + 2]));
+    }
+    const all = empty();
+    for (const [b, box] of around) {
+      const m = bind.slice(b * 12, b * 12 + 12), back = invert([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]), node = nodes[bones[b]];
+      for (let c = 0; c < 8; c++) {
+        const v = { x: box[c & 1 ? 3 : 0], y: box[c & 2 ? 4 : 1], z: box[c & 4 ? 5 : 2] };
+        if (at >= 0) { const o = apply(back, { x: v.x - m[3], y: v.y - m[7], z: v.z - m[11] }); grow(all, bound(at, o.x, o.y, o.z)); }
+        // Unity never bound the mesh to its root bone: as the model stands without any animation.
+        else { const w = apply(node.matrix, v), o = apply(away, { x: w.x + node.position.x - frame.position.x, y: w.y + node.position.y - frame.position.y, z: w.z + node.position.z - frame.position.z }); grow(all, [o.x, o.y, o.z]); }
+      }
+    }
+    const v = (f: (k: number) => number): Vec3 => (all[0] <= all[3] ? { x: f(0), y: f(1), z: f(2) } : { x: 0, y: 0, z: 0 });
+    boxes.set(part, out = { center: v(k => (all[k] + all[k + 3]) / 2), half: v(k => (all[k + 3] - all[k]) / 2) });
   }
   return out;
 }

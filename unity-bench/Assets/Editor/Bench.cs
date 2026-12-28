@@ -275,7 +275,7 @@ public static class Bench
         var systems = c.systems.Where(s => s.particles).ToArray();
         var sources = c.systems.Where(s => !s.particles && s.source.kind != "None").ToArray();
         var used = models.Where(m => sources.Any(s => s.source.kind == "SkinnedMeshRenderer" && s.source.model == m.@ref)).ToArray();
-        var refs = systems.SelectMany(s => new[] { s.renderer.material, s.renderer.trailMaterial }).SelectMany(m => new[] { m.baseMap, m.emissionMap, m.normalMap, m.specularMap }).Concat(systems.SelectMany(s => new[] { s.shape.texture, s.shape.sprite })).Concat(sources.SelectMany(s => new[] { s.source.baseMap, s.source.sprite })).Concat(used.SelectMany(m => m.meshes).Select(p => p.map)).Where(n => !string.IsNullOrEmpty(n)).Distinct();
+        var refs = systems.SelectMany(s => new[] { s.renderer.material, s.renderer.trailMaterial }).SelectMany(m => new[] { m.baseMap, m.emissionMap, m.normalMap, m.specularMap }).Concat(systems.SelectMany(s => new[] { s.shape.texture, s.shape.sprite })).Concat(sources.SelectMany(s => new[] { s.source.baseMap, s.source.sprite })).Concat(used.SelectMany(m => m.meshes).SelectMany(p => p.looks).Select(l => l.map)).Where(n => !string.IsNullOrEmpty(n)).Distinct();
         var data = new EffectData
         {
             format = Importer.Format, version = 5, name = "Bench", systems = c.systems, meshes = meshes.Where(m => systems.Any(s => s.shape.mesh == m.@ref || s.renderer.mesh == m.@ref) || sources.Any(s => s.source.mesh == m.@ref)).ToArray(), models = used,

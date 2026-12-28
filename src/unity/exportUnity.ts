@@ -39,7 +39,10 @@ export const packModels = (systems: ParticleSystemConfig[], whole: boolean) => {
     if (!m) continue;
     const clips = new Set(used.filter(s => s.source.model === ref).map(s => pickClip(m, s.source.clip)));
     const all = whole || ref.startsWith('builtin:');
-    out.push({ ref, name: m.name, whole: all, nodes: all ? m.nodes : [], clips: all ? m.clips.filter(c => clips.has(c)) : [],
+    // Unity keeps what belongs to a model under its name, so two of them must not share one.
+    let name = m.name;
+    for (let i = 2; all && out.some(o => o.name === name); i++) name = `${m.name} ${i}`;
+    out.push({ ref, name, whole: all, nodes: all ? m.nodes : [], clips: all ? m.clips.filter(c => clips.has(c)) : [],
       meshes: all ? m.meshes.map(p => ({ ...p, mesh: { ref: '', ...p.mesh, tangents: [] }, box: p.skin && rootBox(m, p) })) : m.meshes.map(p => ({ name: p.name, skin: p.skin && { bones: [] } })) });
   }
   return out;
@@ -47,7 +50,7 @@ export const packModels = (systems: ParticleSystemConfig[], whole: boolean) => {
 
 /** The effect with every texture packed in, for the tool in unity-package/. The editor can open the file too. */
 export async function exportUnity(effect: EffectFile, withModels = false): Promise<string> {
-  const packed = packModels(effect.systems, withModels), refs = new Set([...effect.systems.flatMap(materialMaps), ...packed.flatMap(m => (m.meshes as { map?: string }[]).map(p => p.map ?? ''))].filter(Boolean));
+  const packed = packModels(effect.systems, withModels), refs = new Set([...effect.systems.flatMap(materialMaps)].filter(Boolean));
   const textures = (await Promise.all([...refs].map(pack))).filter(t => t !== null);
   return JSON.stringify({ ...effect, textures, meshes: packMeshes(effect.systems), models: packed });
 }

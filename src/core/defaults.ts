@@ -2,7 +2,7 @@ import {
   ALIGNMENTS, BLEND_MODES, CLIP_CHANNELS, COLOR_MODES, CURVE_MODES, FIELD_SHAPES, FILE_VERSION, GRADIENT_MODES, MESH_SHAPE_TYPES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRIGGER_SHAPES, TRAIL_TEXTURE_MODES,
 } from './types';
 import { BUILTIN_MESHES, OBJ_REF } from './meshes';
-import { MODEL_REF } from './model';
+import { getModel, MODEL_REF } from './model';
 import type { Burst, Color, EffectFile, ForceField, TriggerCollider, Gradient, Keyframe, MaterialConfig, MinMaxCurve, MinMaxGradient, ParticleSystemConfig, Plane, Range, SourceConfig, SubEmitter } from './types';
 
 export const key = (time: number, value: number, inTangent: number | null = 0, outTangent: number | null = inTangent): Keyframe =>
@@ -250,7 +250,7 @@ export const makeEffect = (name: string, systems: ParticleSystemConfig[]): Effec
   ({ format: 'unity-particle-web', version: FILE_VERSION, name, sortingLayers: ['Default'], systems });
 
 /** Every texture a system uses, '' for none. */
-export const materialMaps = ({ particles, source: o, shape, trails, renderer: r }: ParticleSystemConfig): string[] => !particles ? [...(o.kind === 'MeshRenderer' ? [o.baseMap] : []), ...spriteOf(o)] :
+export const materialMaps = ({ particles, source: o, shape, trails, renderer: r }: ParticleSystemConfig): string[] => !particles ? [...(o.kind === 'MeshRenderer' || o.kind === 'SkinnedMeshRenderer' ? [o.baseMap] : []), ...(o.kind === 'SkinnedMeshRenderer' && !o.baseMap ? getModel(o.model)?.meshes.flatMap(m => m.looks.map(l => l.map)) ?? [] : []), ...spriteOf(o)] :
   [...(shape.enabled ? [shape.texture, shape.shapeType === 'Sprite' ? shape.sprite : ''].filter(Boolean) : []), ...(trails.enabled ? [r.material, r.trailMaterial] : [r.material]).flatMap((m) => (m.shader === 'PixelFX/Sprite' ? [m.baseMap] : [m.baseMap, m.emissionMap, ...dataMaps(m)]))];
 /** Those that hold numbers instead of colours. */
 export const dataMaps = (m: MaterialConfig): string[] => [...(isLit(m) || m.distortion ? [m.normalMap] : []), ...(isLit(m) ? [m.specularMap] : [])].filter(Boolean);

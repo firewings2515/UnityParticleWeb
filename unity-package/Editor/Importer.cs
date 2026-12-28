@@ -262,10 +262,10 @@ namespace ParticleWeb
         {
             foreach (var s in data.systems.Where(s => !s.particles && s.source != null))
             {
-                if (s.source.kind == "MeshRenderer" && !string.IsNullOrEmpty(s.source.baseMap)) yield return s.source.baseMap;
+                if ((s.source.kind == "MeshRenderer" || s.source.kind == "SkinnedMeshRenderer") && !string.IsNullOrEmpty(s.source.baseMap)) yield return s.source.baseMap;
                 if (s.source.kind == "SpriteRenderer" && !string.IsNullOrEmpty(s.source.sprite)) yield return s.source.sprite;
-                if (s.source.kind != "SkinnedMeshRenderer" || data.models == null) continue;
-                foreach (var p in data.models.Where(m => m.@ref == s.source.model && m.whole).SelectMany(m => m.meshes)) if (!string.IsNullOrEmpty(p.map)) yield return p.map;
+                if (s.source.kind != "SkinnedMeshRenderer" || data.models == null || !string.IsNullOrEmpty(s.source.baseMap)) continue;
+                foreach (var p in data.models.Where(m => m.@ref == s.source.model && m.whole).SelectMany(m => m.meshes).SelectMany(p => p.looks)) if (!string.IsNullOrEmpty(p.map)) yield return p.map;
             }
         }
 

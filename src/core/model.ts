@@ -17,7 +17,10 @@ export interface Skin {
   /** Four of each for every vertex. */
   indices: number[]; weights: number[];
 }
-export interface ModelMesh { name: string; node: number; mesh: MeshData; skin?: Skin; color: Color; /** Texture reference, or ''. */ map: string }
+export interface ModelMesh { name: string; node: number; mesh: MeshData; skin?: Skin; /** One for each submesh. */ looks: Look[] }
+/** Texture reference, or '' for none. */
+export interface Look { color: Color; map: string }
+export const MAX_MODEL_VERTICES = 200000;
 /** Of a node: place, rotation or scale. Straight lines in between. */
 export interface Track { node: number; path: 't' | 'r' | 's'; times: number[]; values: number[] }
 export interface Clip { name: string; length: number; tracks: Track[] }
@@ -38,6 +41,25 @@ export const pickSkinned = (m: ModelData | undefined, name: string): ModelMesh |
 export const pickClip = (m: ModelData | undefined, name: string): Clip | undefined => (name === NO_CLIP ? undefined : m?.clips.find(c => c.name === name) ?? m?.clips[0]);
 /** Stands for the pose that the model has without any animation. */
 export const NO_CLIP = '\u2014';
+
+/** Checks a model that comes from a file or from the browser's storage. */
+export function parseModel(raw: unknown): ModelData | undefined {
+  const m = raw as ModelData, list = (v: unknown, size?: number): v is number[] => Array.isArray(v) && (size === undefined || v.length === size) && v.every(x => typeof x === 'number' && Number.isFinite(x));
+  const text = (v: unknown) => typeof v === 'string' && v.length <= 300, vec = (v: Vec3) => list([v.x, v.y, v.z]), index = (v: unknown, end: number, from = 0) => Number.isInteger(v) && (v as number) >= from && (v as number) < end;
+  try {
+    const good = text(m.name) && m.nodes.length > 0 && m.meshes.length > 0
+      && m.nodes.every((n, i) => text(n.name) && index(n.parent, i, -1) && vec(n.t) && list(n.r, 4) && vec(n.s))
+      && m.meshes.every(({ name, node, mesh: g, skin: s, looks }) => {
+        const n = g.positions.length / 3;
+        return text(name) && index(node, m.nodes.length) && n <= MAX_MODEL_VERTICES && Number.isInteger(n) && list(g.positions) && list(g.normals, n * 3) && list(g.uvs, n * 2) && g.triangles.length % 3 === 0 && g.triangles.every(v => index(v, n))
+          && (g.colors === undefined || list(g.colors, n * 4)) && (g.groups === undefined || (g.groups.length > 0 && g.groups.every((v, i) => index(v, g.triangles.length / 3 + 1, i ? g.groups![i - 1] : 0))))
+          && looks.length > 0 && looks.every(l => list([l.color.r, l.color.g, l.color.b, l.color.a]) && (l.map === '' || (typeof l.map === 'string' && l.map.startsWith('data:image/'))))
+          && (s === undefined || (s.bones.length > 0 && s.bones.every(b => index(b, m.nodes.length)) && list(s.bind, s.bones.length * 12) && index(s.root, m.nodes.length, -1) && s.indices.length === n * 4 && s.indices.every(v => index(v, s.bones.length)) && list(s.weights, n * 4)));
+      })
+      && m.clips.every(c => text(c.name) && Number.isFinite(c.length) && c.tracks.every(k => index(k.node, m.nodes.length) && ['t', 'r', 's'].includes(k.path) && k.times.length > 0 && list(k.times) && list(k.values, k.times.length * (k.path === 'r' ? 4 : 3))));
+    return good ? m : undefined;
+  } catch { return undefined; }
+}
 
 /** Where in its clip a source is after `time` seconds. */
 export function clipTime(s: Pick<SourceConfig, 'clipSpeed' | 'clipOffset' | 'clipLoop'>, clip: Clip, time: number): number {
@@ -88,7 +110,7 @@ function tube(): ModelData {
   return {
     name: 'Bending Tube',
     nodes: [{ name: 'Tube', parent: -1, t: zero, r: none, s: one }, { name: 'Lower', parent: -1, t: zero, r: none, s: one }, { name: 'Upper', parent: 1, t: { x: 0, y: 1, z: 0 }, r: none, s: one }],
-    meshes: [{ name: 'Tube', node: 0, mesh, color: { r: 0.6, g: 0.65, b: 0.75, a: 1 }, map: '', skin: { bones: [1, 2], bind: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0], root: 1, indices, weights } }],
+    meshes: [{ name: 'Tube', node: 0, mesh, looks: [{ color: { r: 0.6, g: 0.65, b: 0.75, a: 1 }, map: '' }], skin: { bones: [1, 2], bind: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0], root: 1, indices, weights } }],
     clips: [{ name: 'Swing', length: 2, tracks: [{ node: 2, path: 'r', times: [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], values: [0, 45, 75, 45, 0, -45, -75, -45, 0].flatMap(turn) }] }],
   };
 }

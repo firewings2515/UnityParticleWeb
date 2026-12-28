@@ -19,7 +19,7 @@ namespace ParticleWeb
             {
                 var mesh = Builder.GetMesh(o.mesh, meshes);
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                Dress(go.AddComponent<MeshRenderer>(), mesh, save(Paint(o.color, tex(o.baseMap)), s.name), o.visible);
+                Dress(go.AddComponent<MeshRenderer>(), mesh, o.visible, save(Paint(o.color, tex(o.baseMap)), s.name));
             }
             else if (o.kind == "SpriteRenderer")
             {
@@ -37,9 +37,10 @@ namespace ParticleWeb
             }
         }
 
-        static void Dress(Renderer r, Mesh mesh, Material material, bool visible)
+        /// <summary>One material for each submesh; the last one also goes to all that follow.</summary>
+        static void Dress(Renderer r, Mesh mesh, bool visible, params Material[] materials)
         {
-            r.sharedMaterials = Enumerable.Repeat(material, Mathf.Max(1, mesh.subMeshCount)).ToArray();
+            r.sharedMaterials = Enumerable.Range(0, Mathf.Max(1, mesh.subMeshCount)).Select(i => materials[Mathf.Min(i, materials.Length - 1)]).ToArray();
             r.enabled = visible;
         }
 
@@ -96,13 +97,19 @@ namespace ParticleWeb
                 t.localPosition = n.t; t.localRotation = Turn(n.r); t.localScale = n.s;
                 nodes.Add(t); paths.Add(n.parent < 0 ? free : paths[n.parent] + "/" + free);
             }
+            var known = new Dictionary<string, Material>();
             foreach (var p in m.meshes)
             {
                 var mesh = Builder.NewMesh(p.mesh);
                 mesh.name = Importer.Safe(m.name + " " + p.name, "Mesh");
-                var material = save(Paint(p.color, tex(p.map)), m.name + " " + p.name);
+                var look = p.looks.Select(l =>
+                {
+                    // The parts of a character mostly share what they look like.
+                    string map = string.IsNullOrEmpty(o.baseMap) ? l.map : o.baseMap, key = l.color + "|" + map;
+                    return known.TryGetValue(key, out var made) ? made : known[key] = save(Paint(l.color, tex(map)), m.name);
+                }).ToArray();
                 var at = nodes[p.node].gameObject;
-                if (!Skinned(p)) { mesh = keep(mesh); at.AddComponent<MeshFilter>().sharedMesh = mesh; Dress(at.AddComponent<MeshRenderer>(), mesh, material, o.visible); continue; }
+                if (!Skinned(p)) { mesh = keep(mesh); at.AddComponent<MeshFilter>().sharedMesh = mesh; Dress(at.AddComponent<MeshRenderer>(), mesh, o.visible, look); continue; }
                 mesh.boneWeights = Enumerable.Range(0, mesh.vertexCount).Select(i => new BoneWeight
                 {
                     boneIndex0 = p.skin.indices[i * 4], boneIndex1 = p.skin.indices[i * 4 + 1], boneIndex2 = p.skin.indices[i * 4 + 2], boneIndex3 = p.skin.indices[i * 4 + 3],
@@ -119,7 +126,7 @@ namespace ParticleWeb
                 r.sharedMesh = mesh; r.bones = p.skin.bones.Select(b => nodes[b]).ToArray(); r.rootBone = p.skin.root < 0 ? null : nodes[p.skin.root];
                 r.localBounds = new Bounds(p.box.center, p.box.half * 2);
                 r.quality = SkinQuality.Bone4; r.updateWhenOffscreen = false;
-                Dress(r, mesh, material, o.visible);
+                Dress(r, mesh, o.visible, look);
             }
             var clip = o.clip == NoClip ? null : m.clips.FirstOrDefault(c => c.name == o.clip) ?? m.clips.FirstOrDefault();
             if (clip == null) return;

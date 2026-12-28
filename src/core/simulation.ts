@@ -657,13 +657,16 @@ export class ParticleSim {
     });
 
     const n = births.length;
-    for (const j of this.places(n)) {
+    // Measured: vertices go by the order of birth in the step, not by the place that a particle gets.
+    const places = this.places(n);
+    for (const j of places) {
       // Along an arc, a burst is spaced like Rate over Time, as far as the step reaches back.
       const ago = Math.min(dt, rate > 0 ? (j + this.accumulator) / rate : j ? dt : 0);
       const count = this.count;
       this.spawn(births[j], end / duration, { index: j, of: n, arc: this.arc - this.arcSpeed * ago, radius: this.edge - this.edgeSpeed * ago });
       if (this.count > count && count >= this.limitCount) this.replace();
     }
+    this.vertex += places.length;
   }
 
   /** Bursts in `from`..`to` of a cycle; `tail` is what remains of the step after it, `end` the clock once the step is over. */
@@ -716,11 +719,13 @@ export class ParticleSim {
       const up = { x: m[2] + (m[1] - m[2]) * s, y: m[5] + (m[4] - m[5]) * s, z: m[8] + (m[7] - m[8]) * s };
       const scale = matMul(turnScale(conj(this.home.rotation), { x: 1, y: 1, z: 1 }), m);
       this.origin = { source, pace: source.velocity, cfg, matrix: turnScale(mul(lookRotation(source.velocity, up), quatEuler(c.transform.rotation)), { x: scale[0], y: scale[4], z: scale[8] }) };
-      for (const j of this.places(births.length)) {
+      const places = this.places(births.length);
+      for (const j of places) {
         const count = this.count;
         this.spawn(births[j], source.t, { index: j, of: births.length, arc: this.arc, radius: this.edge });
         if (this.count > count && count >= this.limitCount) this.replace();
       }
+      this.vertex += places.length;
       this.origin = null;
     };
     if (cfg.type !== 'Birth') {
@@ -783,7 +788,7 @@ export class ParticleSim {
 
   private spawn({ late, at }: Birth, t: number, turn: Turn) {
     const c = this.cfg, m = c.main, r = this.rng, d = this.data, from = this.origin;
-    const place = sampleShape(c.shape, r, { ...turn, vertex: this.vertex++ }, this.surface);
+    const place = sampleShape(c.shape, r, { ...turn, vertex: this.vertex + turn.index }, this.surface);
     if (!place) return;
     const { pos, color: painted } = place;
     let { dir } = place;

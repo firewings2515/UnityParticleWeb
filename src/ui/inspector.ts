@@ -2,6 +2,7 @@ import { defaultBurst, emptyNode, defaultCollider, defaultField, defaultPlane, d
 import { ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
 import type { EffectFile, MaterialConfig, MinMaxCurve, ParticleSystemConfig, Range } from '../core/types';
 import { BUILTIN_MESHES, meshName, parseObj } from '../core/meshes';
+import { addModel } from '../render/modelStore';
 import { BUILTIN_MODELS, getModel, NO_CLIP, pickClip, pickSkinned, skinned } from '../core/model';
 import { FROM_RENDERER, onSurface, sourceIndex } from '../core/surface';
 import { subTarget, subtreeEnd } from '../core/hierarchy';
@@ -371,14 +372,26 @@ export class Inspector {
     const model = getModel(o.model), clips = model?.clips ?? [], pick = h('select', { ariaLabel: 'Clip' }, ...clips.map((c) => h('option', { value: c.name }, `${c.name}（${c.length.toFixed(2)} 秒）`)), h('option', { value: NO_CLIP }, '不播放'));
     pick.value = pickClip(model, o.clip)?.name ?? NO_CLIP;
     pick.onchange = () => { o.clip = pick.value; this.changed(); };
-    return [...rows, this.model(o), row('Clip', pick, '這個物件播放的動畫'), num(x, 'Speed', o, 'clipSpeed', { step: 0.01 }, '動畫播放的倍速'), num(x, 'Start Time', o, 'clipOffset', { step: 0.01 }, '從動畫的第幾秒開始'), check(x, 'Loop', o, 'clipLoop')];
+    return [...rows, this.model(o), this.texture('Base Map', o, 'baseMap', '模型自己的貼圖'), row('Clip', pick, '這個物件播放的動畫'), num(x, 'Speed', o, 'clipSpeed', { step: 0.01 }, '動畫播放的倍速'), num(x, 'Start Time', o, 'clipOffset', { step: 0.01 }, '從動畫的第幾秒開始'), check(x, 'Loop', o, 'clipLoop')];
   }
 
   private model(o: ParticleSystemConfig['source']): HTMLElement {
-    const own = o.model && !o.model.startsWith('builtin:'), pick = h('select', { ariaLabel: 'Model' }, ...BUILTIN_MODELS.map((n) => h('option', { value: `builtin:${n}` }, n)), own ? h('option', { value: o.model }, getModel(o.model)?.name ?? '找不到模型') : null);
+    const own = o.model && !o.model.startsWith('builtin:'), pick = h('select', { ariaLabel: 'Model' }, ...BUILTIN_MODELS.map((n) => h('option', { value: `builtin:${n}` }, n)), own ? h('option', { value: o.model }, getModel(o.model)?.name ?? '找不到模型') : null, h('option', { value: '' }, '上傳 FBX 或 GLB…'));
+    const file = h('input', { type: 'file', accept: '.fbx,.glb', hidden: true });
     pick.value = o.model;
-    pick.onchange = () => { o.model = pick.value; o.clip = ''; this.changed(); this.render(); };
-    return row('Model', pick);
+    pick.onchange = () => { if (pick.value) { o.model = pick.value; o.clip = ''; this.changed(); this.render(); } else { pick.value = o.model; file.click(); } };
+    file.onchange = async () => {
+      const f = file.files?.[0];
+      if (!f) return;
+      this.notify(`讀取 ${f.name}…`);
+      try {
+        const { ref, kept } = await addModel(f), m = getModel(ref)!;
+        o.model = ref; o.clip = '';
+        this.changed(); this.render();
+        this.notify(!skinned(m).length ? `${m.name} 沒有骨架，粒子無法從它身上發射` : kept ? `已載入 ${m.name}：${skinned(m).length} 個部分，${m.clips.length} 段動畫` : '瀏覽器無法保存這個模型，重新整理後要再上傳一次；也可以用「儲存」下載含模型的檔案');
+      } catch (e) { this.notify((e as Error).message); }
+    };
+    return row('Model', h('div', { className: 'control' }, pick, file));
   }
 
   /** Which node's renderer a shape emits from. */

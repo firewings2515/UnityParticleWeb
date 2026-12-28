@@ -1,5 +1,7 @@
 import { between, constant, curve, defaultBurst, defaultSystem, emptyNode, linearKeys } from '../core/defaults';
 import { MESH_SHAPE_TYPES, SCALING_MODES, type ParticleSystemConfig, type SourceConfig, type Vec3 } from '../core/types';
+import { models } from '../core/model';
+import { CHARACTERS } from './models';
 import type { BenchCase } from './cases';
 
 type Edit = (s: ParticleSystemConfig) => void;
@@ -83,6 +85,14 @@ export function sourceCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   for (const step of [30, 75]) add(`src-see-tube-${step}`, G, `看得到的骨架模型，第 ${step} 步`, [jet('SkinnedMeshRenderer', world), body('SkinnedMeshRenderer', show)], [step]);
   add('src-see-sprite', G, '看得到的 Sprite，翻轉，排序在粒子之後', [jet('SpriteRenderer'), body('SpriteRenderer', { ...show, flipX: true, sortingOrder: 1, color: { r: 1, g: 0.8, b: 0.9, a: 0.7 } })], [30]);
   add('src-see-sprite-far', G, '看得到的 Sprite，依距離排序', [jet('SpriteRenderer', world), body('SpriteRenderer', { ...show, flipY: true, color: { r: 1, g: 1, b: 1, a: 1 } }, s => { s.transform.rotation = xyz(0, 0, 0); s.transform.position.z = 1.5; })], [30]);
+  for (const [file, ref] of CHARACTERS) {
+    if (!models.has(ref)) continue;
+    const hero = (o: Partial<SourceConfig> = {}, edit: Edit = () => {}) => body('SkinnedMeshRenderer', { model: ref, clip: 'Walking_A', ...o }, edit), at = (part: string, edit: Edit = () => {}): Edit => s => { s.shape.sourceMesh = `Skeleton_Minion_${part}`; edit(s); };
+    for (const space of ['Local', 'World'] as const) add(`src-${file}-${space.toLowerCase()}`, G, `角色（${file.toUpperCase()}）走路，從身體發射，${space} 模擬`, [jet('SkinnedMeshRenderer', at('Body', s => { s.main.simulationSpace = space; s.emission.rateOverTime = constant(80); })), hero()], [1, 50, 110]);
+    for (const type of MESH_SHAPE_TYPES) add(`src-${file}-${type.toLowerCase()}`, G, `角色（${file.toUpperCase()}）走路，從手臂的 ${type} 隨機發射`, [cloud('SkinnedMeshRenderer', at('ArmLeft', all(world, s => { s.shape.meshShapeType = type; }))), hero({}, s => { s.transform.scale = xyz(1, 1, 1); })], [25], { random: true });
+    add(`src-${file}-trails`, G, `角色（${file.toUpperCase()}）跳躍，從頭部發射拖尾，角色移動`, [jet('SkinnedMeshRenderer', at('Head', all(world, s => { s.emission.rateOverTime = constant(40); s.trails.enabled = true; s.trails.minVertexDistance = 0.05; }))), hero({ clip: 'Jump_Full_Long' })], [60], { sourceMove: { velocity: xyz(-1, 0, 0), acceleration: xyz(0, 0, 0) } });
+    add(`src-${file}-see`, G, `看得到的角色（${file.toUpperCase()}）`, [jet('SkinnedMeshRenderer', at('Body', world)), hero(show, s => { s.transform = { position: xyz(0, 0, 0), rotation: xyz(0, 160, 0), scale: xyz(1.2, 1.2, 1.2) }; })], [50]);
+  }
   add('src-nested', G, '來源放在縮放過的父物件下', [jet('MeshRenderer', world), (() => { const g = emptyNode('Group'); g.transform = { position: xyz(0.5, 0, 0), rotation: xyz(0, 0, 25), scale: xyz(1.5, 0.7, 1) }; return g; })(), body('MeshRenderer', {}, s => { s.depth = 1; })], [40]);
   add('src-missing', G, '沒有指定來源', [jet('MeshRenderer', s => { s.shape.source = ''; })], [40]);
   add('src-inactive', G, '來源物件關閉', [jet('MeshRenderer'), body('MeshRenderer', show, s => { s.active = false; })], [40]);
