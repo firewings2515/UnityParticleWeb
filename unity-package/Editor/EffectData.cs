@@ -4,24 +4,32 @@ using UnityEngine;
 namespace ParticleWeb
 {
     // The file format: the field names of src/core/types.ts.
-    [Serializable] public class EffectData { public string format; public int version; public string name; public string[] sortingLayers; public Sys[] systems; public Tex[] textures; public MeshData[] meshes; public ModelData[] models; }
+    [Serializable] public class EffectData { public string format; public int version; public string name; public string[] sortingLayers; public Sys[] systems; public Tex[] textures; public MeshData[] meshes; public ModelData[] models; public OutlineData[] outlines; }
+    /// <summary>The geometry of a Tight sprite: two numbers for every point, in pixels from the bottom left.</summary>
+    [Serializable] public class OutlineData { public string @ref; public float[] points; public int[] triangles; }
     /// <summary>Three numbers per vertex, two for uvs.</summary>
     [Serializable] public class MeshData { public string @ref, name; public float[] positions, normals, uvs, tangents, colors; public int[] triangles; /* first triangle of each submesh */ public int[] groups; }
     /// <summary>A character. Without `whole` there is no more than its name.</summary>
     [Serializable] public class ModelData { public string @ref, name; public bool whole; public ModelNode[] nodes; public ModelPart[] meshes; public ClipData[] clips; }
     [Serializable] public class ModelNode { public string name; public int parent; public Vector3 t, s; public float[] r; }
-    [Serializable] public class ModelPart { public string name; public int node; public MeshData mesh; public SkinData skin; public Box box; public Look[] looks; }
+    [Serializable] public class ModelPart { public string name; public int node; public MeshData mesh; public SkinData skin; public Box box; public Look[] looks; public ShapeData[] shapes; }
+    /// <summary>A blend shape: how far it takes some of the vertices and their normals.</summary>
+    [Serializable] public class ShapeData { public string name; public float weight; public int[] vertices; public float[] positions, normals; }
+    [Serializable] public class ShapeWeight { public string name; public float weight; }
     [Serializable] public class Look { public Color color; public string map; }
     [Serializable] public class SkinData { public int[] bones, indices; public float[] bind, weights; public int root; }
     [Serializable] public class Box { public Vector3 center, half; }
     [Serializable] public class ClipData { public string name; public float length; public TrackData[] tracks; }
-    [Serializable] public class TrackData { public int node; public string path; public float[] times, values; }
+    [Serializable] public class TrackData { public int node, shape; public string path; public float[] times, values; }
     /// <summary>What a node without a particle system shows.</summary>
     [Serializable] public class Source
     {
-        public string kind = "None", mesh, baseMap, sprite, sortingLayer = "Default", model, clip; public bool visible = true, flipX, flipY, clipLoop = true; public Color color = Color.white;
+        public string kind = "None", mesh, baseMap, sprite, sortingLayer = "Default", model, clip, meshType = "FullRect", playback = "Clip"; public State[] states; public ShapeWeight[] shapeWeights; public bool visible = true, flipX, flipY, clipLoop = true; public Color color = Color.white;
         public float pixelsPerUnit = 100, clipSpeed = 1, clipOffset; public Vector2 pivot; public int sortingOrder;
     }
+    [Serializable] public class MotionData { public string clip; public float threshold; }
+    /// <summary>A state of the Animator Controller and the transition out of it.</summary>
+    [Serializable] public class State { public string name, motion = "Clip", clip, next; public bool loop = true, fixedDuration = true; public float speed = 1, blend, exitTime = 0.75f, duration = 0.25f, offset; public MotionData[] motions; }
     /// <summary>ref is what the material's baseMap or emissionMap says; png is base64.</summary>
     [Serializable] public class Tex { public string @ref, name, png; public bool point; }
     [Serializable] public class Key { public float time, value, inTangent, outTangent, inWeight, outWeight; public int weightedMode; }
@@ -44,7 +52,7 @@ namespace ParticleWeb
         public string arcMode = "Random", radiusMode = "Random"; public float arcSpread, radiusSpread, donutRadius = 0.2f; public Curve arcSpeed, radiusSpeed; public bool alignToDirection;
         public float angle, radius, radiusThickness, arc, length, randomDirectionAmount, sphericalDirectionAmount, randomPositionAmount, normalOffset, textureClipThreshold;
         public string mesh, meshShapeType = "Vertex", meshSpawnMode = "Random", texture, textureClipChannel = "Alpha"; public bool textureColorAffectsParticles = true, textureAlphaAffectsParticles = true, textureBilinearFiltering;
-        public string source, sourceMesh, sprite; public float spritePixelsPerUnit = 100; public Vector2 spritePivot; public bool useMeshMaterialIndex, useMeshColors; public int meshMaterialIndex;
+        public string source, sourceMesh, sprite, spriteMeshType = "FullRect"; public float spritePixelsPerUnit = 100; public Vector2 spritePivot; public bool useMeshMaterialIndex, useMeshColors; public int meshMaterialIndex;
     }
     [Serializable] public class Range { public float min, max = 1; }
     [Serializable] public class VelocityMod { public bool enabled; public Curve x, y, z, orbitalX, orbitalY, orbitalZ, orbitalOffsetX, orbitalOffsetY, orbitalOffsetZ, radial, speedModifier; public string space = "Local"; }

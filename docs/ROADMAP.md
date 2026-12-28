@@ -51,7 +51,9 @@
 - Shape 的 Mesh Renderer、Skinned Mesh Renderer、Sprite、Sprite Renderer；Single Material、Use Mesh Colors
 - 讀取 FBX、GLB 的骨架、動畫與貼圖；匯出時可選擇是否包含角色
 
-目標與結果見 [GOAL-SHAPE-SOURCES.md](GOAL-SHAPE-SOURCES.md)。
+- 角色的 Animator 狀態、過渡、1D Blend Tree 與 Blend Shape；Sprite 的 Full Rect 與 Tight
+
+目標與結果見 [GOAL-SHAPE-SOURCES.md](GOAL-SHAPE-SOURCES.md)、[GOAL-ANIMATION.md](GOAL-ANIMATION.md)。
 
 ## 還沒做
 
@@ -61,8 +63,7 @@
 | Custom Data | 只有自訂 shader 會用到，和上一項一起做 |
 | Lights | 每顆粒子帶一盞燈，要有場景物件才看得出效果 |
 | Collision 的 World 模式 | 需要 Unity 場景裡的物件 |
-| Animator、動畫混合、Blend Shape | 只播放單一動畫 |
-| Sprite 的緊密外框（Tight） | 一律使用整張圖的矩形（Full Rect） |
+| Animator 的參數條件、Layer、Avatar Mask、2D Blend Tree | 目前每個狀態只有一個由 Exit Time 觸發的轉換 |
 | Sprites 模式、Masking | 需要匯入 Sprite 圖集與 Sprite Mask |
 | Sub Emitters 的 Trigger 與 Manual | Manual 由遊戲程式觸發；Trigger 尚未測量 |
 | 力場的 Rotation Randomness 與 Vector Field | 前者尚未測量，後者需要 3D 貼圖 |

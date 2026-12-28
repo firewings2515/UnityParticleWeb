@@ -1,6 +1,7 @@
 import { between, constant, curve, defaultBurst, defaultSystem, emptyNode, linearKeys } from '../core/defaults';
 import { MESH_SHAPE_TYPES, SCALING_MODES, type ParticleSystemConfig, type SourceConfig, type Vec3 } from '../core/types';
 import { models } from '../core/model';
+import { animationCases } from './animation';
 import { CHARACTERS } from './models';
 import type { BenchCase } from './cases';
 
@@ -12,7 +13,7 @@ type Kind = 'MeshRenderer' | 'SkinnedMeshRenderer' | 'SpriteRenderer';
 const PAINTED = `data:model/obj;name=Painted;base64,${btoa('v -0.5 0 0 1 0 0\nv 0 0 0 0 1 0\nv -0.5 0.5 0 0 0 1\nv 0.2 0 0.3 1 1 0\nv 1.2 0 0.3 0 1 1\nv 0.2 1 0.3 1 0 1\nvn 0 0.6 0.8\nvn 0.8 0 0.6\nusemtl a\nf 1//1 2//2 3//1\nusemtl b\nf 4//2 5//1 6//2\n')}`;
 
 /** Particles from the renderers of other nodes, and from sprites. */
-export function sourceCases(add: Add, one: (edit: Edit) => ParticleSystemConfig, many: (edit: Edit) => ParticleSystemConfig, LETTER: string, OBJ: string, oblique: BenchCase['camera']) {
+export function sourceCases(add: Add, one: (edit: Edit) => ParticleSystemConfig, many: (edit: Edit) => ParticleSystemConfig, LETTER: string, OBJ: string, oblique: BenchCase['camera'], RING: string) {
   const G = '表面來源', names: Record<Kind, string> = { MeshRenderer: 'mr', SkinnedMeshRenderer: 'smr', SpriteRenderer: 'sr' };
   const all = (...e: Edit[]): Edit => s => { for (const f of e) f(s); };
   /** Somewhere, turned and scaled; not to be seen, unless a case is about that. */
@@ -94,6 +95,7 @@ export function sourceCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
     add(`src-${file}-trails`, G, `角色（${file.toUpperCase()}）跳躍，從頭部發射拖尾，角色移動`, [jet('SkinnedMeshRenderer', at('Head', all(world, s => { s.emission.rateOverTime = constant(40); s.trails.enabled = true; s.trails.minVertexDistance = 0.05; }))), hero({ clip: 'Jump_Full_Long' })], [60], { sourceMove: { velocity: xyz(-1, 0, 0), acceleration: xyz(0, 0, 0) } });
     add(`src-${file}-see`, G, `看得到的角色（${file.toUpperCase()}）`, [jet('SkinnedMeshRenderer', at('Body', world)), hero(show, s => { s.transform = { position: xyz(0, 0, 0), rotation: xyz(0, 160, 0), scale: xyz(1.2, 1.2, 1.2) }; })], [50]);
   }
+  animationCases(add, { jet, cloud, body, all, world, scaling }, LETTER, RING);
   add('src-nested', G, '來源放在縮放過的父物件下', [jet('MeshRenderer', world), (() => { const g = emptyNode('Group'); g.transform = { position: xyz(0.5, 0, 0), rotation: xyz(0, 0, 25), scale: xyz(1.5, 0.7, 1) }; return g; })(), body('MeshRenderer', {}, s => { s.depth = 1; })], [40]);
   add('src-missing', G, '沒有指定來源', [jet('MeshRenderer', s => { s.shape.source = ''; })], [40]);
   add('src-inactive', G, '來源物件關閉', [jet('MeshRenderer'), body('MeshRenderer', show, s => { s.active = false; })], [40]);

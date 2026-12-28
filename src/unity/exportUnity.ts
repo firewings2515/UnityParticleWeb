@@ -1,11 +1,13 @@
-import { materialMaps, meshes } from '../core/defaults';
+import { materialMaps, meshes, shapeMap } from '../core/defaults';
 import { getMesh, tangents, type MeshData } from '../core/meshes';
+import { images } from '../core/images';
 import { getModel, pickClip, type ModelData } from '../core/model';
+import { outlineOf } from '../core/outline';
 import { rootBox } from '../core/surface';
 import { encodePNG, toBase64 } from '../core/png';
 import type { EffectFile, ParticleSystemConfig } from '../core/types';
 import { loadSheet } from '../pixelfx/library';
-import { builtin } from '../render/textures';
+import { builtin, readPixels } from '../render/textures';
 
 /** `ref` is the material's baseMap or emissionMap as written in `systems`. */
 interface PackedTexture { ref: string; name: string; point: boolean; png: string }
@@ -37,7 +39,7 @@ export const packModels = (systems: ParticleSystemConfig[], whole: boolean) => {
   for (const ref of new Set(used.map(s => s.source.model))) {
     const m = getModel(ref);
     if (!m) continue;
-    const clips = new Set(used.filter(s => s.source.model === ref).map(s => pickClip(m, s.source.clip)));
+    const clips = new Set(used.filter(s => s.source.model === ref).flatMap(({ source: s }) => (s.playback === 'Animator' && s.states.length ? s.states.flatMap(x => (x.motion === 'BlendTree' && x.motions.length ? x.motions.map(y => y.clip) : [x.clip])) : [s.clip]).map(name => pickClip(m, name))));
     const all = whole || ref.startsWith('builtin:');
     // Unity keeps what belongs to a model under its name, so two of them must not share one.
     let name = m.name;
@@ -48,9 +50,14 @@ export const packModels = (systems: ParticleSystemConfig[], whole: boolean) => {
   return out;
 };
 
+/** The geometry of Tight sprites: Unity would draw an outline of its own. */
+export const packOutlines = (systems: ParticleSystemConfig[]) => [...new Set(systems.flatMap(({ particles, source: o, shape: s }) => (particles ? (s.enabled && s.shapeType === 'Sprite' && s.spriteMeshType === 'Tight' ? [s.sprite] : []) : o.kind === 'SpriteRenderer' && o.meshType === 'Tight' ? [o.sprite] : [])))]
+  .flatMap(ref => { const p = images.get(ref); return p ? [{ ref, ...outlineOf(p) }] : []; });
+
 /** The effect with every texture packed in, for the tool in unity-package/. The editor can open the file too. */
 export async function exportUnity(effect: EffectFile, withModels = false): Promise<string> {
+  await readPixels(effect.systems.flatMap(shapeMap));
   const packed = packModels(effect.systems, withModels), refs = new Set([...effect.systems.flatMap(materialMaps)].filter(Boolean));
   const textures = (await Promise.all([...refs].map(pack))).filter(t => t !== null);
-  return JSON.stringify({ ...effect, textures, meshes: packMeshes(effect.systems), models: packed });
+  return JSON.stringify({ ...effect, textures, meshes: packMeshes(effect.systems), models: packed, outlines: packOutlines(effect.systems) });
 }

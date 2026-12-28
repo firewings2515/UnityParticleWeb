@@ -2,8 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Unity.Collections;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.U2D;
 
 namespace ParticleWeb
 {
@@ -11,7 +15,7 @@ namespace ParticleWeb
     static class Sources
     {
         /// <summary>Puts the renderer that a node asks for onto its GameObject.</summary>
-        public static void Show(GameObject go, Sys s, ModelData[] models, string folder, string prefab, List<string> path, List<string> warnings, Func<string, Texture2D> tex, Func<string, Mesh> meshes, Func<Material, string, Material> save, Func<Mesh, Mesh> keep)
+        public static void Show(GameObject go, Sys s, ModelData[] models, OutlineData[] outlines, string folder, string prefab, List<string> path, List<string> warnings, Func<string, Texture2D> tex, Func<string, Mesh> meshes, Func<Material, string, Material> save, Func<Mesh, Mesh> keep)
         {
             var o = s.source;
             if (o == null || string.IsNullOrEmpty(o.kind) || o.kind == "None") return;
@@ -24,7 +28,7 @@ namespace ParticleWeb
             else if (o.kind == "SpriteRenderer")
             {
                 var r = go.AddComponent<SpriteRenderer>();
-                if (!string.IsNullOrEmpty(o.sprite)) r.sprite = SaveSprite(NewSprite(tex(o.sprite), o.pixelsPerUnit, o.pivot), folder);
+                if (!string.IsNullOrEmpty(o.sprite)) r.sprite = SaveSprite(NewSprite(tex(o.sprite), o.pixelsPerUnit, o.pivot, o.meshType == "Tight" ? outlines?.FirstOrDefault(x => x.@ref == o.sprite) : null), folder);
                 r.color = o.color; r.flipX = o.flipX; r.flipY = o.flipY; r.sortingOrder = o.sortingOrder; r.enabled = o.visible;
                 if (SortingLayer.layers.Any(l => l.name == o.sortingLayer)) r.sortingLayerName = o.sortingLayer;
                 else warnings.Add(s.name + "：專案沒有 Sorting Layer「" + o.sortingLayer + "」，改用 Default。");
@@ -58,15 +62,26 @@ namespace ParticleWeb
             return m;
         }
 
-        /// <summary>The whole picture on two triangles.</summary>
-        public static Sprite NewSprite(Texture2D t, float perUnit, Vector2 pivot)
+        /// <summary>The whole picture on two triangles, or with the outline that the web version uses.</summary>
+        public static Sprite NewSprite(Texture2D t, float perUnit, Vector2 pivot, OutlineData outline)
         {
-            return Sprite.Create(t, new Rect(0, 0, t.width, t.height), pivot, perUnit, 0, SpriteMeshType.FullRect);
+            var s = Sprite.Create(t, new Rect(0, 0, t.width, t.height), pivot, perUnit, 0, SpriteMeshType.FullRect);
+            if (outline?.points == null || outline.points.Length < 6) return s;
+            int n = outline.points.Length / 2;
+            using (var at = new NativeArray<Vector3>(n, Allocator.Temp))
+            using (var uv = new NativeArray<Vector2>(n, Allocator.Temp))
+            using (var index = new NativeArray<ushort>(outline.triangles.Select(i => (ushort)i).ToArray(), Allocator.Temp))
+            {
+                NativeArray<Vector3> a = at; NativeArray<Vector2> u = uv;
+                for (int i = 0; i < n; i++) { var p = new Vector2(outline.points[i * 2], outline.points[i * 2 + 1]); a[i] = (p - s.pivot) / perUnit; u[i] = new Vector2(p.x / t.width, p.y / t.height); }
+                s.SetVertexCount(n); s.SetVertexAttribute(VertexAttribute.Position, a); s.SetVertexAttribute(VertexAttribute.TexCoord0, u); s.SetIndices(index);
+            }
+            return s;
         }
         public static Sprite SaveSprite(Sprite made, string folder)
         {
             // Pivot and scale belong to the sprite, so each combination is one of its own.
-            string name = (made.texture ? made.texture.name : "Sprite") + " " + made.pixelsPerUnit + " " + (made.pivot.x / made.rect.width).ToString("0.###") + " " + (made.pivot.y / made.rect.height).ToString("0.###");
+            string name = (made.texture ? made.texture.name : "Sprite") + " " + made.pixelsPerUnit + " " + (made.pivot.x / made.rect.width).ToString("0.###") + " " + (made.pivot.y / made.rect.height).ToString("0.###") + (made.uv.SequenceEqual(new[] { new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 0), new Vector2(1, 0) }) ? "" : " Tight");
             string path = folder + "/" + Importer.Safe(name, "Sprite") + ".asset";
             made.name = Path.GetFileNameWithoutExtension(path);
             var old = AssetDatabase.LoadAssetAtPath<Sprite>(path);
@@ -110,45 +125,136 @@ namespace ParticleWeb
                 }).ToArray();
                 var at = nodes[p.node].gameObject;
                 if (!Skinned(p)) { mesh = keep(mesh); at.AddComponent<MeshFilter>().sharedMesh = mesh; Dress(at.AddComponent<MeshRenderer>(), mesh, o.visible, look); continue; }
-                mesh.boneWeights = Enumerable.Range(0, mesh.vertexCount).Select(i => new BoneWeight
+                if (p.skin.bones.Length > 0) mesh.boneWeights = Enumerable.Range(0, mesh.vertexCount).Select(i => new BoneWeight
                 {
                     boneIndex0 = p.skin.indices[i * 4], boneIndex1 = p.skin.indices[i * 4 + 1], boneIndex2 = p.skin.indices[i * 4 + 2], boneIndex3 = p.skin.indices[i * 4 + 3],
                     weight0 = p.skin.weights[i * 4], weight1 = p.skin.weights[i * 4 + 1], weight2 = p.skin.weights[i * 4 + 2], weight3 = p.skin.weights[i * 4 + 3],
                 }).ToArray();
-                mesh.bindposes = Enumerable.Range(0, p.skin.bones.Length).Select(i =>
+                if (p.skin.bones.Length > 0) mesh.bindposes = Enumerable.Range(0, p.skin.bones.Length).Select(i =>
                 {
                     var b = Matrix4x4.identity;
                     for (int k = 0; k < 12; k++) b[k / 4, k % 4] = p.skin.bind[i * 12 + k];
                     return b;
                 }).ToArray();
+                var names = ShapeNames(p);
+                for (int k = 0; k < names.Length; k++)
+                {
+                    var move = new Vector3[mesh.vertexCount]; var turn = new Vector3[mesh.vertexCount]; var by = p.shapes[k];
+                    var moves = Builder.Vectors(by.positions); var turns = Builder.Vectors(by.normals);
+                    for (int i = 0; i < by.vertices.Length; i++) { move[by.vertices[i]] = moves[i]; turn[by.vertices[i]] = turns[i]; }
+                    mesh.AddBlendShapeFrame(names[k], 100, move, turn, null);
+                }
                 mesh = keep(mesh);
                 var r = at.AddComponent<SkinnedMeshRenderer>();
                 r.sharedMesh = mesh; r.bones = p.skin.bones.Select(b => nodes[b]).ToArray(); r.rootBone = p.skin.root < 0 ? null : nodes[p.skin.root];
                 r.localBounds = new Bounds(p.box.center, p.box.half * 2);
+                for (int k = 0; k < names.Length; k++) r.SetBlendShapeWeight(k, o.shapeWeights?.FirstOrDefault(w => w.name == p.shapes[k].name)?.weight ?? p.shapes[k].weight);
                 r.quality = SkinQuality.Bone4; r.updateWhenOffscreen = false;
                 Dress(r, mesh, o.visible, look);
             }
+            if (o.playback == "Animator" && o.states != null && o.states.Length > 0) { Animate(go, m, o, paths, folder); return; }
             var clip = o.clip == NoClip ? null : m.clips.FirstOrDefault(c => c.name == o.clip) ?? m.clips.FirstOrDefault();
             if (clip == null) return;
             var player = go.AddComponent<Animation>();
-            player.clip = SaveClip(NewClip(clip, o, paths, m.name), folder);
+            player.clip = SaveClip(NewClip(clip, o, paths, m), folder);
             player.AddClip(player.clip, player.clip.name);
             player.playAutomatically = true; player.cullingType = AnimationCullingType.AlwaysAnimate;
         }
         const string NoClip = "\u2014";
-        static bool Skinned(ModelPart p) { return p.skin?.bones != null && p.skin.bones.Length > 0; }
-
-        /// <summary>A clip that plays from where the web version does, and at its speed.</summary>
-        static AnimationClip NewClip(ClipData c, Source o, List<string> paths, string model)
+        static bool Skinned(ModelPart p) { return p.skin?.bones != null && p.skin.bones.Length > 0 || p.shapes != null && p.shapes.Length > 0; }
+        /// <summary>Unity takes no two of the same name.</summary>
+        static string[] ShapeNames(ModelPart p)
         {
-            var clip = new AnimationClip { legacy = true, name = Importer.Safe(model + " " + c.name, "Clip"), wrapMode = o.clipLoop ? WrapMode.Loop : WrapMode.ClampForever, frameRate = 60 };
-            float speed = Mathf.Abs(o.clipSpeed), length = Mathf.Max(1e-4f, c.length);
+            var names = new List<string>();
+            foreach (var s in p.shapes ?? new ShapeData[0]) { string free = s.name; for (int i = 1; names.Contains(free); i++) free = s.name + " " + i; names.Add(free); }
+            return names.ToArray();
+        }
+
+        /// <summary>An Animator Controller with one layer: the states, and from each the way to the next.</summary>
+        static void Animate(GameObject go, ModelData m, Source o, List<string> paths, string folder)
+        {
+            string file = folder + "/" + Importer.Safe(m.name + " " + go.name, "Animator") + ".controller";
+            var c = AssetDatabase.LoadAssetAtPath<AnimatorController>(file);
+            if (c)
+            {
+                // The same asset again, so that whatever else refers to it still does.
+                while (c.layers.Length > 0) c.RemoveLayer(0);
+                while (c.parameters.Length > 0) c.RemoveParameter(0);
+                foreach (var old in AssetDatabase.LoadAllAssetsAtPath(file)) if (old && old != c) UnityEngine.Object.DestroyImmediate(old, true);
+                c.AddLayer("Base Layer");
+            }
+            else c = AnimatorController.CreateAnimatorControllerAtPath(file);
+            var machine = c.layers[0].stateMachine;
+            var clips = new Dictionary<string, AnimationClip>();
+            AnimationClip Of(string name, bool loop)
+            {
+                var d = name == NoClip ? null : m.clips.FirstOrDefault(x => x.name == name) ?? m.clips.FirstOrDefault();
+                if (d == null) return null;
+                string key = d.name + (loop ? "|" : "");
+                return clips.TryGetValue(key, out var made) ? made : clips[key] = SaveClip(PlainClip(d, loop, paths, m), folder);
+            }
+            var states = o.states.Select((s, i) =>
+            {
+                var state = machine.AddState(machine.MakeUniqueStateName(string.IsNullOrEmpty(s.name) ? "State" : s.name.Replace('.', '_')), new Vector3(300, 80 * i, 0));
+                state.speed = s.speed; state.writeDefaultValues = true;
+                if (s.motion != "BlendTree" || s.motions == null || s.motions.Length == 0) { state.motion = Of(s.clip, s.loop); return state; }
+                string value = c.MakeUniqueParameterName(state.name + " Blend");
+                c.AddParameter(new AnimatorControllerParameter { name = value, type = AnimatorControllerParameterType.Float, defaultFloat = s.blend });
+                var tree = new BlendTree { name = state.name, blendType = BlendTreeType.Simple1D, blendParameter = value, useAutomaticThresholds = false, hideFlags = HideFlags.HideInHierarchy };
+                AssetDatabase.AddObjectToAsset(tree, c);
+                // Unity wants them in order.
+                foreach (var x in s.motions.Where(x => x.clip != NoClip).OrderBy(x => x.threshold)) tree.AddChild(Of(x.clip, s.loop), x.threshold);
+                state.motion = tree;
+                return state;
+            }).ToArray();
+            for (int i = 0; i < states.Length; i++)
+            {
+                var s = o.states[i];
+                int to = Array.FindIndex(o.states, x => x.name == s.next);
+                if (string.IsNullOrEmpty(s.next) || to < 0) continue;
+                var t = states[i].AddTransition(states[to]);
+                t.hasExitTime = true; t.exitTime = s.exitTime; t.duration = s.duration; t.hasFixedDuration = s.fixedDuration; t.offset = s.offset; t.canTransitionToSelf = true;
+            }
+            machine.defaultState = states[0];
+            EditorUtility.SetDirty(c);
+            AssetDatabase.SaveAssetIfDirty(c);
+            var player = go.AddComponent<Animator>();
+            player.runtimeAnimatorController = c; player.applyRootMotion = false; player.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        }
+        static AnimationClip PlainClip(ClipData c, bool loop, List<string> paths, ModelData m)
+        {
+            var clip = new AnimationClip { name = Importer.Safe(m.name + " " + c.name, "Clip") + (loop ? " Loop" : " Once"), frameRate = 60 };
+            float length = Mathf.Max(1e-4f, c.length);
             foreach (var t in c.tracks)
             {
-                int size = t.path == "r" ? 4 : 3;
-                string property = t.path == "t" ? "localPosition." : t.path == "r" ? "localRotation." : "localScale.";
-                for (int k = 0; k < size; k++) clip.SetCurve(paths[t.node], typeof(Transform), property + "xyzw"[k], Line(Moments(t, size, k, o, speed, length)));
+                var keys = t.times.Where(x => x > 0 && x < length).Concat(new[] { 0f, length }).Distinct().OrderBy(x => x).ToArray();
+                Curves(clip, t, paths, m, (size, k) => keys.Select(x => new Vector2(x, At(t, size, k, x))).ToList());
             }
+            var settings = AnimationUtility.GetAnimationClipSettings(clip);
+            settings.loopTime = loop;
+            AnimationUtility.SetAnimationClipSettings(clip, settings);
+            return clip;
+        }
+        static void Curves(AnimationClip clip, TrackData t, List<string> paths, ModelData m, Func<int, int, List<Vector2>> points)
+        {
+            if (t.path == "w")
+            {
+                var part = m.meshes.FirstOrDefault(p => p.node == t.node);
+                var names = part == null ? new string[0] : ShapeNames(part);
+                if (t.shape < names.Length) clip.SetCurve(paths[t.node], typeof(SkinnedMeshRenderer), "blendShape." + names[t.shape], Line(points(1, 0)));
+                return;
+            }
+            int size = t.path == "r" ? 4 : 3;
+            string property = t.path == "t" ? "localPosition." : t.path == "r" ? "localRotation." : "localScale.";
+            for (int k = 0; k < size; k++) clip.SetCurve(paths[t.node], typeof(Transform), property + "xyzw"[k], Line(points(size, k)));
+        }
+
+        /// <summary>A clip that plays from where the web version does, and at its speed.</summary>
+        static AnimationClip NewClip(ClipData c, Source o, List<string> paths, ModelData m)
+        {
+            var clip = new AnimationClip { legacy = true, name = Importer.Safe(m.name + " " + c.name, "Clip"), wrapMode = o.clipLoop ? WrapMode.Loop : WrapMode.ClampForever, frameRate = 60 };
+            float speed = Mathf.Abs(o.clipSpeed), length = Mathf.Max(1e-4f, c.length);
+            foreach (var t in c.tracks) Curves(clip, t, paths, m, (size, k) => Moments(t, size, k, o, speed, length));
             return clip;
         }
         static float At(TrackData t, int size, int k, float time)

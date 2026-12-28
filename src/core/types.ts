@@ -6,6 +6,9 @@ export const CURVE_MODES = ['Constant', 'Curve', 'TwoConstants', 'TwoCurves'] as
 export const GRADIENT_MODES = ['Color', 'Gradient', 'TwoColors', 'TwoGradients', 'RandomColor'] as const;
 export const SHAPE_TYPES = ['Sphere', 'Hemisphere', 'Cone', 'Box', 'Circle', 'Donut', 'SingleSidedEdge', 'Rectangle', 'Mesh', 'MeshRenderer', 'SkinnedMeshRenderer', 'Sprite', 'SpriteRenderer'] as const;
 /** What a node without a particle system can show, for others to emit from. */
+export const SPRITE_MESH_TYPES = ['FullRect', 'Tight'] as const;
+export const PLAYBACKS = ['Clip', 'Animator'] as const;
+export const MOTIONS = ['Clip', 'BlendTree'] as const;
 export const SOURCE_KINDS = ['None', 'MeshRenderer', 'SkinnedMeshRenderer', 'SpriteRenderer'] as const;
 export const MESH_SHAPE_TYPES = ['Vertex', 'Edge', 'Triangle'] as const;
 export const CLIP_CHANNELS = ['Red', 'Green', 'Blue', 'Alpha'] as const;
@@ -203,6 +206,7 @@ export interface ParticleSystemConfig {
     spritePixelsPerUnit: number;
     /** Share of the picture's width and height, from the bottom left. */
     spritePivot: { x: number; y: number };
+    spriteMeshType: (typeof SPRITE_MESH_TYPES)[number];
     /** Only from one submesh. */
     useMeshMaterialIndex: boolean;
     meshMaterialIndex: number;
@@ -317,9 +321,20 @@ export interface SourceConfig {
   /** Of a MeshRenderer. */
   mesh: string; color: Color; baseMap: string;
   /** Of a SpriteRenderer. */
-  sprite: string; pixelsPerUnit: number; pivot: { x: number; y: number }; flipX: boolean; flipY: boolean; sortingLayer: string; sortingOrder: number;
+  sprite: string; meshType: (typeof SPRITE_MESH_TYPES)[number]; pixelsPerUnit: number; pivot: { x: number; y: number }; flipX: boolean; flipY: boolean; sortingLayer: string; sortingOrder: number;
   /** Of a SkinnedMeshRenderer: a reference to a whole model, with the clip that plays; '' for the first. */
   model: string; clip: string; clipSpeed: number; clipOffset: number; clipLoop: boolean;
+  /** One clip, or states that lead from one to the next. The first one starts. */
+  playback: (typeof PLAYBACKS)[number]; states: AnimatorState[];
+  /** 0..100 by the name of the blend shape, for those that no clip moves. */
+  shapeWeights: { name: string; weight: number }[];
+}
+/** One state of an Animator Controller, with its way out. `next` is the name of another state, '' to stay. Times to leave and to enter are in rounds of the clip. */
+export interface AnimatorState {
+  name: string; motion: (typeof MOTIONS)[number]; clip: string; loop: boolean; speed: number;
+  /** Of a 1D blend tree: the value of its parameter, and what plays where. */
+  blend: number; motions: { clip: string; threshold: number }[];
+  next: string; exitTime: number; duration: number; fixedDuration: boolean; offset: number;
 }
 /** `target` is the name of a system below this one: the first with that name. It only emits what particles of this one make it emit. */
 export interface SubEmitter {
@@ -336,7 +351,7 @@ export interface ForceField {
 }
 export interface Plane { position: Vec3; rotation: Vec3 }
 
-export const FILE_VERSION = 5;
+export const FILE_VERSION = 6;
 export interface EffectFile {
   format: 'unity-particle-web';
   version: number;

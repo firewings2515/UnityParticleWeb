@@ -15,7 +15,7 @@ namespace ParticleWeb
     public static class Importer
     {
         public const string Format = "unity-particle-web";
-        const int Version = 5;
+        const int Version = 6;
         const string Root = "Assets/ParticleWeb";
         const string Title = "Particle Web";
 
@@ -153,7 +153,7 @@ namespace ParticleWeb
                         var empty = Builder.Empty(s);
                         empty.transform.SetParent(path[depth], false);
                         path.Add(empty.transform); nodes.Add(empty.transform);
-                        Sources.Show(empty, s, data.models, folder, target, path.Skip(1).Select(t => t.name).ToList(), warnings, TextureOf, MeshOf, Keep, m => meshes["model " + parts++] = SaveMesh(m, folder, Safe(m.name, "Mesh"), meshes.Values));
+                        Sources.Show(empty, s, data.models, data.outlines, folder, target, path.Skip(1).Select(t => t.name).ToList(), warnings, TextureOf, MeshOf, Keep, m => meshes["model " + parts++] = SaveMesh(m, folder, Safe(m.name, "Mesh"), meshes.Values));
                         continue;
                     }
                     // Systems with the same settings share one material.
@@ -166,7 +166,7 @@ namespace ParticleWeb
                         return materials[key] = SaveMaterial(Builder.Material(m, TextureOf), folder + "/" + free + ".mat");
                     }
                     var both = Used(s).Select((m, i) => Get(m, i == 0 ? s.name : s.name + " Trail")).ToArray();
-                    var made = Builder.System(s, both[0], both.Length > 1 ? both[1] : null, warnings, TextureOf, MeshOf, sprite => Sources.SaveSprite(sprite, folder)).transform;
+                    var made = Builder.System(s, both[0], both.Length > 1 ? both[1] : null, warnings, TextureOf, MeshOf, sprite => Sources.SaveSprite(sprite, folder), data.outlines).transform;
                     made.SetParent(path[depth], false);
                     path.Add(made); nodes.Add(made);
                     if (s.externalForces?.fields != null && s.externalForces.enabled) for (int i = 0; i < s.externalForces.fields.Length; i++)

@@ -2,6 +2,7 @@
 import { between, constant, curve, defaultBurst, defaultSystem, emptyNode, gradient, key, linearKeys, over, rgba, smoothKeys, solid, growing, spinning } from '../core/defaults';
 import { motionCases } from './motion';
 import { sourceCases } from './sources';
+import { images } from '../core/images';
 import { BUILTIN_MESHES } from '../core/meshes';
 import { PRESETS } from '../core/presets';
 import { ALIGNMENTS, BLEND_MODES, COLOR_MODES, MESH_SHAPE_TYPES, SCALING_MODES, SORT_MODES, SPREAD_MODES, type ParticleSystemConfig, type Vec3 } from '../core/types';
@@ -38,6 +39,8 @@ const oblique = { position: { x: 3, y: 3.5, z: -5 }, target: { x: 0, y: 1, z: 0 
 
 /** Uncompressed PNG, so the page and Node build identical files without a library. */
 function png(w: number, h: number, pixel: (x: number, y: number) => number[]) {
+  const seen: number[] = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (const v of pixel(x, y)) seen.push(v);
   const raw: number[] = [];
   for (let y = 0; y < h; y++) { raw.push(0); for (let x = 0; x < w; x++) raw.push(...pixel(x, y)); }
   const table = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
@@ -61,7 +64,10 @@ function png(w: number, h: number, pixel: (x: number, y: number) => number[]) {
   const bytes = [137, 80, 78, 71, 13, 10, 26, 10, ...chunk('IHDR', [...u32(w), ...u32(h), 8, 6, 0, 0, 0]), ...chunk('IDAT', z), ...chunk('IEND', [])];
   let s = '';
   for (const v of bytes) s += String.fromCharCode(v);
-  return `data:image/png;base64,${btoa(s)}`;
+  const ref = `data:image/png;base64,${btoa(s)}`;
+  // Node has nothing to read pictures with, and the outline of a sprite needs their pixels.
+  images.set(ref, { width: w, height: h, data: new Uint8Array(seen) });
+  return ref;
 }
 /** An F on four differently coloured quarters, so any turn or mirroring shows. */
 const LETTER = png(64, 64, (x, y) => (x >= 18 && x < 26 && y >= 10 && y < 54) || (x >= 18 && x < 46 && y >= 10 && y < 18) || (x >= 18 && x < 40 && y >= 28 && y < 36)
@@ -385,7 +391,7 @@ export function buildCases(): BenchCase[] {
   })], [1, 60, 120], { random: true, camera: oblique });
 
   motionCases(add, one, many, TILES, oblique);
-  sourceCases(add, one, many, LETTER, OBJ, oblique);
+  sourceCases(add, one, many, LETTER, OBJ, oblique, png(64, 64, (x, y) => { const r = Math.hypot(x - 28, y - 30); return [255, 200, 90, r < 25 && r > 12 ? 255 : r < 26 && r > 11 ? 120 : 0]; }));
 
   {
     const M = '材質進階', UNLIT = 'Universal Render Pipeline/Particles/' as const, wall = (edit: (s: ParticleSystemConfig) => void = () => {}) => one(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube' }); axes3(s, 20, 35, 10); s.main.startSize = constant(1.6); Object.assign(s.renderer.material, { surfaceType: 'Opaque', baseMap: LETTER }); edit(s); });

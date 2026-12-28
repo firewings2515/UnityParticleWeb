@@ -33,8 +33,8 @@ try {
     }
   }
   // JsonUtility has no null: a stepped tangent travels as a huge number.
-  const { packMeshes, packModels } = await vite.ssrLoadModule('/src/unity/exportUnity.ts');
-  const json = JSON.stringify({ meshes: packMeshes(cases.flatMap(c => c.systems)), models: packModels(cases.flatMap(c => c.systems), true), sortingLayers: SORTING_LAYERS, size: SIZE, fov: FOV, light: LIGHT, cases }, (k, v) => (k === 'baseMap' || k === 'emissionMap' || k === 'normalMap' || k === 'specularMap' || k === 'texture' || k === 'sprite' || k === 'map' ? files.get(v) ?? '' : v === null ? 1e30 : v));
+  const { packMeshes, packModels, packOutlines } = await vite.ssrLoadModule('/src/unity/exportUnity.ts');
+  const json = JSON.stringify({ meshes: packMeshes(cases.flatMap(c => c.systems)), models: packModels(cases.flatMap(c => c.systems), true), outlines: packOutlines(cases.flatMap(c => c.systems)).map(o => ({ ...o, ref: files.get(o.ref) })), sortingLayers: SORTING_LAYERS, size: SIZE, fov: FOV, light: LIGHT, cases }, (k, v) => (k === 'baseMap' || k === 'emissionMap' || k === 'normalMap' || k === 'specularMap' || k === 'texture' || k === 'sprite' || k === 'map' ? files.get(v) ?? '' : v === null ? 1e30 : v));
   writeFileSync(new URL('cases.json', out), json);
   console.log(`${cases.length} 個案例，${files.size} 張貼圖`);
 } finally { await vite.close(); }

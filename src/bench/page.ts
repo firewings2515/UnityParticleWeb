@@ -61,7 +61,7 @@ function detail(r: Row) {
 
 async function main() {
   const report: UnityReport = await get(`${DIR}results.json`).then(r => r.json()).catch(() => { throw new Error('還沒有 Unity 的結果，執行方式見 docs/BENCH.md'); });
-  if (report.results.some(r => /^src-(fbx|glb)-/.test(r.id))) await loadCharacters(p => fetch('/' + p).then(r => (r.ok && !r.headers.get('content-type')?.includes('html') ? r.arrayBuffer() : null)));
+  if (report.results.some(r => /^(src|anim)-(fbx|glb)-/.test(r.id))) await loadCharacters(p => fetch('/' + p).then(r => (r.ok && !r.headers.get('content-type')?.includes('html') ? r.arrayBuffer() : null)));
   const cases = buildCases();
   for (const id of PIXELFX_CASES) { const { fx, layout } = await loadEffect(id); cases.push(...pixelfxCases(id, () => effectSystem(fx, layout))); }
   const only = new URLSearchParams(location.search).get('only');
