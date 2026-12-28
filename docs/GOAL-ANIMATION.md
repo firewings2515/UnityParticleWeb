@@ -1,6 +1,6 @@
 # 目標：Animator、動畫混合、Blend Shape、Sprite 緊密外框
 
-狀態：完成（2026-12-28），在分支 `animation`，尚未併入 `main`。
+狀態：完成（2026-12-28），已併入 `main`。
 
 ## 結果
 
