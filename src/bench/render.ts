@@ -14,7 +14,7 @@ export interface Shot { step: number; pixels: Uint8ClampedArray<ArrayBuffer>; /*
 
 const renderer = new THREE.WebGLRenderer({ antialias: false });
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-const hdr = new THREE.WebGLRenderTarget(SIZE, SIZE, { type: THREE.HalfFloatType, samples: 4 }), ldr = new THREE.WebGLRenderTarget(SIZE, SIZE);
+const hdr = new THREE.WebGLRenderTarget(SIZE, SIZE, { type: THREE.HalfFloatType, samples: 4, stencilBuffer: true }), ldr = new THREE.WebGLRenderTarget(SIZE, SIZE);
 const pass = new ScenePass(), screen = new THREE.Scene(), flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 screen.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), outputMaterial(hdr.texture)));
 

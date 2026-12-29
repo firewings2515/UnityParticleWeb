@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { sheetOf } from '../core/defaults';
 import { cross } from '../core/math';
 import { getMesh, tangents } from '../core/meshes';
 import type { MaterialConfig, ParticleSystemConfig, Vec3 } from '../core/types';
@@ -7,6 +8,7 @@ import type { InstanceBuffers, ParticleSim } from '../core/simulation';
 import { isCustom, renderQueue } from '../shader/registry';
 import { customMaterial, passCount, syncCamera, syncCustom, wasCustom } from './customMaterial';
 import { SourceView } from './sourceView';
+import { comparePlaces, Kind, maskFinder, MaskView, syncStencil, type Place } from './spriteMasks';
 import { createParticleMaterial, syncLayout, syncMaterial, syncParticleMaterial } from './particleMaterial';
 
 const QUAD = new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]);
@@ -26,6 +28,7 @@ export class ParticleView {
   private buffers!: InstanceBuffers;
   private capacity = 0;
   private source: SourceView;
+  private masks = new MaskView();
   /** What the geometry was made for: a mesh, or '' for a billboard. */
   private shape = '';
   /** Whether the geometry carries what shaders of the effect's own may ask for. */
@@ -36,7 +39,7 @@ export class ParticleView {
     this.mesh.frustumCulled = false;
     this.mesh.onBeforeRender = (_r, _s, camera) => syncCamera(this.mesh.material, camera as THREE.PerspectiveCamera);
     this.source = new SourceView(cfg, sim);
-    this.object.add(this.mesh, this.source.object);
+    this.object.add(this.mesh, this.source.object, this.masks.object);
   }
 
   private allocate(n: number) {
@@ -84,17 +87,31 @@ export class ParticleView {
         it.onBeforeRender = (_r, _s, camera) => syncCamera(it.material, camera as THREE.PerspectiveCamera);
         this.object.add(it);
       }
+      extra.visible = true;
       extra.geometry = first.geometry;
       extra.renderOrder = first.renderOrder + i / 8;
       extra.material = customMaterial(extra.material, m, this.cfg, trail, i);
       if (!trail) syncLayout(extra.material, this.cfg, this.sim.toWorld.size, this.sim.home.rotation);
-      syncCustom(extra.material, m, time);
+      syncCustom(extra.material, m, time, trail ? '' : sheetOf(this.cfg.textureSheetAnimation)[0]);
     }
   }
 
   /** `place` counts the systems drawn before this one. */
-  update(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number) {
-    this.source.update(place * 2 + 10);
+  update(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number, masks: Drawn[] = []) {
+    const { cfg } = this, how = cfg.particles ? cfg.renderer.maskInteraction : cfg.source.kind === 'SpriteRenderer' ? cfg.source.maskInteraction : 'None';
+    const any = this.masks.update(how, masks, place * 2 + 9.95), inside = any === null ? null : how === 'VisibleInsideMask';
+    this.source.update(place * 2 + 10, inside);
+    if (!cfg.particles && any === false) this.source.object.visible = false;
+    this.draw(camera, forward, up, lead, place);
+    if (!cfg.particles) return;
+    for (const m of [this.mesh, this.trail, ...this.more.flat()]) if (m) {
+      // Measured: what is opaque is drawn before there are any masks.
+      const early = !m.material.transparent;
+      syncStencil(m.material, early || any === false ? null : inside);
+      if (how === 'VisibleInsideMask' && (early || any === false)) m.visible = false;
+    }
+  }
+  private draw(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number) {
     this.updateTrail(camera, forward, up, lead, place);
     const { cfg, mesh } = this;
     mesh.visible = cfg.particles && this.sim.place.active && cfg.renderer.enabled && cfg.renderer.renderMode !== 'None' && this.sim.count > 0;
@@ -114,7 +131,7 @@ export class ParticleView {
     if (custom) {
       mesh.material = customMaterial(mesh.material, m, cfg, false);
       syncLayout(mesh.material, cfg, this.sim.toWorld.size, this.sim.home.rotation);
-      syncCustom(mesh.material, m, this.sim.time + lead);
+      syncCustom(mesh.material, m, this.sim.time + lead, sheetOf(cfg.textureSheetAnimation)[0]);
       return this.rest(mesh, false, m, true, this.sim.time + lead);
     }
     this.rest(mesh, false, m, false, 0);
@@ -166,6 +183,7 @@ export class ParticleView {
   dispose() {
     this.object.removeFromParent();
     this.source.dispose();
+    this.masks.dispose();
     for (const x of this.more.flat()) x.material.dispose();
     this.trail?.geometry.dispose();
     this.trail?.material.dispose();
@@ -178,15 +196,19 @@ export class ParticleView {
  * Indices of the systems from the first drawn to the last, as Unity picks them: Sorting Layer, Order in Layer, render
  * queue, then the furthest first. In a tie the one higher in the list is drawn first.
  */
-export function drawOrder(systems: { cfg: ParticleSystemConfig; sim: ParticleSim }[], camera: Vec3, layers: readonly string[]): number[] {
-  const by = systems.map(({ cfg }) => (cfg.particles ? cfg.renderer : cfg.source));
-  const layer = by.map(b => { const i = layers.indexOf(b.sortingLayer); return i < 0 ? layers.indexOf('Default') : i; });
-  const queue = systems.map(({ cfg: { particles, renderer: { material: m } } }) => (!particles || m.shader === 'PixelFX/Sprite' ? 0 : renderQueue(m) - 3000));
-  const far = systems.map(({ cfg, sim }) => { const p = sim.center(); return Math.fround(Math.hypot(p.x - camera.x, p.y - camera.y, p.z - camera.z) + (cfg.particles ? cfg.renderer.sortingFudge : 0)); });
-  return systems.map((_, i) => i).sort((a, b) => layer[a] - layer[b] || by[a].sortingOrder - by[b].sortingOrder || queue[a] - queue[b]
-    || far[b] - far[a] || a - b);
+type Drawn = { cfg: ParticleSystemConfig; sim: ParticleSim };
+const layerIn = (layers: readonly string[]) => (name: string) => { const i = layers.indexOf(name); return i < 0 ? layers.indexOf('Default') : i; };
+const farFrom = (camera: Vec3) => (sim: ParticleSim, fudge = 0) => { const p = sim.center(); return Math.fround(Math.hypot(p.x - camera.x, p.y - camera.y, p.z - camera.z) + fudge); };
+function places(systems: readonly Drawn[], camera: Vec3, layers: readonly string[]): Place[] {
+  const layerOf = layerIn(layers), far = farFrom(camera);
+  return systems.map(({ cfg: { particles, renderer: r, source }, sim }, index) => {
+    const by = particles ? r : source, m = r.material;
+    return { layer: layerOf(by.sortingLayer), order: by.sortingOrder, queue: !particles || m.shader === 'PixelFX/Sprite' ? 0 : renderQueue(m) - 3000, far: far(sim, particles ? r.sortingFudge : 0), kind: particles ? Kind.Particles : Kind.Sprite, index };
+  });
 }
+export const drawOrder = (systems: readonly Drawn[], camera: Vec3, layers: readonly string[]): number[] => places(systems, camera, layers).sort(comparePlaces).map(p => p.index);
 
-export function updateViews(systems: { cfg: ParticleSystemConfig; sim: ParticleSim; view: ParticleView }[], camera: Vec3, forward: Vec3, up: Vec3, lead: number, layers: readonly string[]) {
-  drawOrder(systems, camera, layers).forEach((i, place) => systems[i].view.update(camera, forward, up, lead, place));
+export function updateViews(systems: (Drawn & { view: ParticleView })[], camera: Vec3, forward: Vec3, up: Vec3, lead: number, layers: readonly string[]) {
+  const masks = maskFinder(systems, layerIn(layers), farFrom(camera));
+  places(systems, camera, layers).sort(comparePlaces).forEach((at, place) => systems[at.index].view.update(camera, forward, up, lead, place, masks(at)));
 }

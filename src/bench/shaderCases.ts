@@ -8,6 +8,7 @@ import dissolve from './shaders/Dissolve.shader?raw';
 import language from './shaders/Language.shader?raw';
 import instanced from './shaders/Instanced.shader?raw';
 import passes from './shaders/Passes.shader?raw';
+import sheetShader from './shaders/Sheet.shader?raw';
 import shield from './shaders/Shield.shader?raw';
 import shine from './shaders/Shine.shader?raw';
 import streams from './shaders/Streams.shader?raw';
@@ -47,7 +48,8 @@ export async function loadSamples(read: (path: string) => Promise<ArrayBuffer | 
   samples = all.flatMap(r => r.files.map(([file, source], i) => ({ name: `Sample/${r.repo}-${i}-${file.replace(/\.shader$/, '').replace(/[^\w-]+/g, '_')}`, source })))
     .map(({ name, source }) => ({ name, source: source.replace(/^\uFEFF/, '').replace(/(^|\n)([ \t]*)Shader\s*"[^"]*"/, `$1$2Shader "${name}"`) }));
 }
-export const benchShaders = (): ShaderFile[] => [...[streams, dissolve, shield, language, instanced, passes, coords, classic, shine, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
+const UNMARKED = sheetShader.replace('[MainTexture] ', '').replace('Bench/Sheet', 'Bench/Unmarked');
+export const benchShaders = (): ShaderFile[] => [...[streams, dissolve, shield, language, instanced, passes, coords, classic, shine, sheetShader, UNMARKED, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
 
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
@@ -270,4 +272,10 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
     N('offset', '頂點偏移', { _MainTex: '', _VertexOffsetTex: NOISY, _VertexOffsetIndensity: 0.4, _VertexOffsetTexU: 0.2 }, ball);
     N('depth', '深度消隱', { _DepthFade: 1, _DepthFadeIndensity: 0.7 }, s => { s.main.startSize = constant(3.2); }, [1], true);
   }
+  /** For the cases about something else that want such a shader. */
+  return {
+    streams: (which: number, scale: number[], list: VertexStream[]): Edit => all(s => { look(s.renderer.material, streams, { _Which: which, _Scale: scale }); }, send(...list)),
+    sheet: (which: number, marked: boolean, st = [1, 1, 0, 0]) => (s: ParticleSystemConfig) => { look(s.renderer.material, marked ? sheetShader : UNMARKED, { _MainTex: { map: LETTER, st }, _BaseMap: LETTER, _Marked: LETTER, _Map: LETTER, _Which: which }); },
+    passes: (s: ParticleSystemConfig) => { look(s.renderer.material, passes, { _Map: LETTER }); },
+  };
 }

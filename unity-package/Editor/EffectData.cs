@@ -30,7 +30,7 @@ namespace ParticleWeb
     /// <summary>What a node without a particle system shows.</summary>
     [Serializable] public class Source
     {
-        public string kind = "None", mesh, baseMap, sprite, sortingLayer = "Default", model, clip, meshType = "FullRect", playback = "Clip"; public State[] states; public ShapeWeight[] shapeWeights; public bool visible = true, flipX, flipY, clipLoop = true; public Color color = Color.white;
+        public string kind = "None", mesh, baseMap, sprite, sortingLayer = "Default", model, clip, meshType = "FullRect", playback = "Clip"; public State[] states; public ShapeWeight[] shapeWeights; public bool visible = true, flipX, flipY, clipLoop = true, customRange; public string maskInteraction = "None", frontLayer = "Default", backLayer = "Default"; public float alphaCutoff = 0.2f; public int frontOrder, backOrder; public Color color = Color.white;
         public float pixelsPerUnit = 100, clipSpeed = 1, clipOffset; public Vector2 pivot; public int sortingOrder;
     }
     [Serializable] public class MotionData { public string clip; public float threshold; }
@@ -95,8 +95,11 @@ namespace ParticleWeb
     [Serializable] public class ColorMod { public bool enabled; public MGrad color; }
     [Serializable] public class SizeMod { public bool enabled, separateAxes; public Curve size, y, z; }
     [Serializable] public class RotMod { public bool enabled, separateAxes; public Curve z, x, y; }
+    /// <summary>A part of the sheet, in pixels from its bottom left.</summary>
+    [Serializable] public class SheetSprite { public string name; public float x, y, width, height; public Vector2 pivot; }
     [Serializable] public class Sheet
     {
+        public string sheetMode = "Grid", spriteSheet; public float pixelsPerUnit = 100; public SheetSprite[] sprites;
         public bool enabled; public int numTilesX, numTilesY, rowIndex, cycleCount; public string animation, rowMode, timeMode; public float fps; public Range speedRange; public Curve frameOverTime, startFrame;
     }
     [Serializable] public class Mat
@@ -105,7 +108,7 @@ namespace ParticleWeb
         public string normalMap, specularMap; public float normalScale = 1, metallic, smoothness = 0.5f, softNear, softFar = 1, cameraNear = 1, cameraFar = 2, distortionStrength = 1, distortionBlend = 0.5f; public Color specularColor = Color.white;
         public float threshold, emissionIntensity, hueShift, intensity; public int queueOffset; public Color baseColor, emissionColor; public Prop[] properties; public string[] keywords;
     }
-    [Serializable] public class Rend { public bool enabled, enableGPUInstancing = true; public string renderMode, sortMode, mesh = "builtin:Cube"; public float normalDirection = 1, cameraVelocityScale, velocityScale, lengthScale, minParticleSize, maxParticleSize; public int sortingOrder; public string sortingLayer = "Default"; public float sortingFudge; public string alignment = "View"; public bool allowRoll = true; public Vector3 pivot, flip; public Mat material, trailMaterial; public bool customStreams; public string[] vertexStreams; }
+    [Serializable] public class Rend { public bool enabled, enableGPUInstancing = true; public string renderMode, sortMode, mesh = "builtin:Cube"; public float normalDirection = 1, cameraVelocityScale, velocityScale, lengthScale, minParticleSize, maxParticleSize; public int sortingOrder; public string sortingLayer = "Default"; public float sortingFudge; public string maskInteraction = "None"; public string alignment = "View"; public bool allowRoll = true; public Vector3 pivot, flip; public Mat material, trailMaterial; public bool customStreams; public string[] vertexStreams; }
     [Serializable] public class Sys
     {
         public string name; public int depth; public bool particles = true; public bool active; public Tr transform; public Source source; public Main main; public Emission emission; public Shape shape; public ColorMod colorOverLifetime;

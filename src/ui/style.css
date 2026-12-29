@@ -95,3 +95,4 @@ input[type=color]::-webkit-color-swatch-wrapper { padding: 0; } input[type=color
 .narrow { flex: none; }
 .stream { display: flex; align-items: center; gap: 4px; padding: 1px 4px 1px 6px; } .stream span { flex: 1; } .stream code { color: var(--dim); } .stream button:disabled { opacity: .3; }
 .burst > .split { padding: 3px 6px 5px; }
+.sheet-view { display: block; max-width: calc(100% - 24px); max-height: 260px; margin: 4px 10px 6px 14px; background: repeating-conic-gradient(#555 0 25%, #666 0 50%) 0 0 / 12px 12px; } summary.sub-head { cursor: pointer; font-weight: 400; } summary.sub-head::marker { content: none; }

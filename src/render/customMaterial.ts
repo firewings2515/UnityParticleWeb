@@ -121,13 +121,15 @@ export function customMaterial(now: THREE.ShaderMaterial, m: MaterialConfig, cfg
 /** Whether it was made for a shader of the effect's own. */
 export const wasCustom = (mat: THREE.ShaderMaterial) => !!mat.userData.made;
 
-/** Puts the values of the material into its uniforms, and its render state in place. */
-export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: number) {
+/** Puts the values of the material into its uniforms, and its render state in place.
+ *  `sheet`, the texture of the sprites, takes the place of the main one: that marked as such, else _MainTex (measured, docs/BENCH.md). */
+export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: number, sheet = '') {
   const { result, pass } = mat.userData.made as Made, shader = loaded(m.shader)?.shader, t = result.ok?.passes[pass];
   mat.userData.needsScene = !!t?.needsScene;
   mat.transparent = renderQueue(m) > 2500;
   if (!t || !shader) { mat.depthWrite = !mat.transparent; mat.blending = THREE.NoBlending; return; }
-  const u = mat.uniforms, props = new Map(shader.props.map(p => [p.name, p]));
+  const u = mat.uniforms, props = new Map(shader.props.map(p => [p.name, p])), main = sheet && (shader.props.find(p => p.attributes.includes('MainTexture'))?.name ?? '_MainTex');
+  const textureOf = (p: (typeof shader.props)[number]) => { const at = propertyOf(m, p); return p.name === main ? { ...at, texture: sheet, linear: false } : at; };
   const set = (glsl: string, kind: string, v: number[]) => {
     const to = u[glsl];
     if (kind === 'vector') to.value = [...v, 0, 0, 0, 0].slice(0, (to.value as number[]).length); else if (kind !== 'matrix') to.value = v[0] ?? 0;
@@ -137,7 +139,7 @@ export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: n
     if (kind === 'texture') {
       if (name === '_CameraDepthTexture') u[glsl].value = sceneUniforms.uSceneDepth.value;
       else if (name === '_CameraOpaqueTexture') u[glsl].value = sceneUniforms.uSceneColor.value;
-      else { const at = p && propertyOf(m, p); u[glsl].value = at?.texture ? getTexture(at.texture, at.linear) : plainTexture(typeof p?.value === 'string' ? p.value : ''); }
+      else { const at = p && textureOf(p); u[glsl].value = at?.texture ? getTexture(at.texture, at.linear) : plainTexture(typeof p?.value === 'string' ? p.value : ''); }
       continue;
     }
     if (p) {
@@ -148,7 +150,7 @@ export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: n
     const part = /^(\w+)_(ST|TexelSize)$/.exec(name), tex = part && props.get(part[1]);
     if (tex && part[2] === 'ST') set(glsl, kind, propertyOf(m, tex).value);
     else if (tex) {
-      const at = propertyOf(m, tex), i = at.texture ? getTexture(at.texture, at.linear).image as { width?: number; height?: number } | undefined : undefined, w = i?.width || 1, h = i?.height || 1;
+      const at = textureOf(tex), i = at.texture ? getTexture(at.texture, at.linear).image as { width?: number; height?: number } | undefined : undefined, w = i?.width || 1, h = i?.height || 1;
       set(glsl, kind, [1 / w, 1 / h, w, h]);
     }
   }

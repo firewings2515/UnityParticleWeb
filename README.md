@@ -25,7 +25,7 @@ npm run dev
 
 ## Unity 一致性測試
 
-`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 957/961 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
+`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 1107/1111 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
 
 ## 目前支援
 
@@ -33,8 +33,8 @@ npm run dev
 - 發射來源：空物件可以顯示網格、Sprite（Full Rect 或 Tight）或會動的角色，粒子從它的表面發射
 - 角色動畫：單一動畫，或 Animator 的狀態、過渡與 1D Blend Tree；Blend Shape 可手動調整，也會跟著動畫變
 - 運動：Velocity／Limit Velocity／Force over Lifetime、Inherit Velocity、Lifetime by Emitter Speed、Noise、External Forces、Collision（Planes）、Triggers（Kill）
-- 外觀：Color／Size／Rotation 的 over Lifetime 與 by Speed、Texture Sheet Animation、Trails、Sub Emitters
-- Renderer：四種 Billboard、Mesh（內建網格或上傳 OBJ）、Render Alignment、Pivot、Flip、Allow Roll、Normal Direction、排序
+- 外觀：Color／Size／Rotation 的 over Lifetime 與 by Speed、Texture Sheet Animation（Grid 與 Sprites）、Trails、Sub Emitters
+- Renderer：四種 Billboard、Mesh（內建網格或上傳 OBJ）、Render Alignment、Pivot、Flip、Allow Roll、Normal Direction、排序、Masking（Sprite Mask）
 - 材質：URP Particles 的 Unlit、Simple Lit、Lit；混合模式、Color Mode、Alpha Clipping、Emission（HDR）、Normal／Metallic／Specular Map、Flip-Book Blending、Soft Particles、Camera Fading、Distortion
 - 自訂 shader：上傳 `.shader`（含它引用的 `.hlsl`），欄位依 Properties 產生；多個 Pass、Shader Keywords、GPU Instancing、Custom Data 與 Custom Vertex Streams
 - 預覽：移動發射器、地面、方向光與環境光（只用來預覽，不會存進檔案）
@@ -85,5 +85,5 @@ shader 有不支援的內容時，粒子顯示洋紅色，原因寫在材質欄�
 - 已與 Unity 6000.3 並排比對，剩餘差異見 [docs/BENCH.md](docs/BENCH.md)。
 - Noise 只有強度、頻率與捲動的統計相近，粒子路徑不會相同。
 - Lit 材質只有一盞方向光與單色環境光，沒有環境反射與陰影。
-- 還沒有：Shader Graph、Lights、Sprites 模式、Masking、World Collision。原因見 [docs/ROADMAP.md](docs/ROADMAP.md)。
+- 還沒有：Shader Graph、Lights、World Collision。原因見 [docs/ROADMAP.md](docs/ROADMAP.md)。
 - 內建貼圖是程式產生的替代品，不是 Unity 的素材。

@@ -30,7 +30,7 @@ export class Viewport {
   readonly renderer: THREE.WebGLRenderer;
   readonly grid = new THREE.GridHelper(20, 20, 0x777777, 0x555555);
   private controls: OrbitControls;
-  private target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  private target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, stencilBuffer: true });
   /** Collision planes, force fields and trigger colliders of the selected system. */
   private helpers = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthTest: false }));
   private gizmo = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7fd6fd, transparent: true, opacity: 0.8, depthTest: false }));
