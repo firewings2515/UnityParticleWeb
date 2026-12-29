@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createServer } from 'vite';
 
-const out = new URL('../unity-bench/Bench/', import.meta.url);
+const out = new URL('../unity-bench/Bench/', import.meta.url), tune = process.env.BENCH_TUNE;
 mkdirSync(new URL('textures/', out), { recursive: true });
+if (tune) mkdirSync(new URL('tune/', out), { recursive: true });
 
 // The package is read through the same code the page uses, from disk instead of the dev server.
 globalThis.fetch = async url => new Response(readFileSync(new URL('..' + url, import.meta.url)));
@@ -24,8 +25,11 @@ try {
   setShaders(benchShaders());
   // Unity sets _Time by the clock of the editor just before it draws; Bench.cs sets this one by the step.
   const shaders = benchShaders().map(s => ({ ...s, source: s.source.replace(/\b_Time(Parameters)?\b/g, '_BenchTime$1').replace(/^([ \t]*(?:HLSL|CG)(?:PROGRAM|INCLUDE))\b/gm, '$1\n#ifndef BENCH_TIME\n#define BENCH_TIME\nfloat4 _BenchTime, _BenchTimeParameters;\n#endif') }));
-  const cases = buildCases();
-  for (const id of PIXELFX_CASES) { const { fx, layout } = await lib.loadEffect(id); cases.push(...pixelfxCases(id, () => lib.effectSystem(fx, layout))); }
+  // For the experiment in docs/TUNE-SPEED.md, its rounds and nothing else.
+  const portal = tune && await vite.ssrLoadModule('/src/bench/portal.ts');
+  if (tune) shaders.length = 0;
+  const cases = tune ? portal.ROUNDS.map((_, i) => portal.portalCase(i + 1)) : buildCases();
+  if (!tune) for (const id of PIXELFX_CASES) { const { fx, layout } = await lib.loadEffect(id); cases.push(...pixelfxCases(id, () => lib.effectSystem(fx, layout))); }
   const files = new Map();
   for (const c of cases) for (const s of c.systems) for (const ref of [s.renderer.material, s.renderer.trailMaterial].flatMap(m => [m.baseMap, m.emissionMap, m.normalMap, m.specularMap, ...m.properties.map(p => p.texture)]).concat(s.shape.texture, s.shape.sprite, s.textureSheetAnimation.spriteSheet, s.source.kind === 'None' ? [] : [s.source.baseMap, s.source.sprite])) {
     if (!ref) continue;
@@ -42,6 +46,6 @@ try {
   // JsonUtility has no null: a stepped tangent travels as a huge number.
   const { packMeshes, packModels, packOutlines } = await vite.ssrLoadModule('/src/unity/exportUnity.ts');
   const json = JSON.stringify({ shaders, meshes: packMeshes(cases.flatMap(c => c.systems)), models: packModels(cases.flatMap(c => c.systems), true), outlines: packOutlines(cases.flatMap(c => c.systems)).map(o => ({ ...o, ref: files.get(o.ref) })), sortingLayers: SORTING_LAYERS, size: SIZE, fov: FOV, light: LIGHT, cases }, (k, v) => (k === 'baseMap' || k === 'emissionMap' || k === 'normalMap' || k === 'specularMap' || k === 'texture' || k === 'sprite' || k === 'spriteSheet' || k === 'map' ? files.get(v) ?? '' : v === null ? 1e30 : v));
-  writeFileSync(new URL('cases.json', out), json);
+  writeFileSync(new URL(tune ? 'tune/cases.json' : 'cases.json', out), json);
   console.log(`${cases.length} 個案例，${files.size} 張貼圖`);
 } finally { await vite.close(); }

@@ -49,12 +49,61 @@ public static class Bench
         Debug.Log("BENCH setup done " + Application.unityVersion);
     }
 
-    public static void Run()
+    static CaseFile Load(string name)
     {
         root = Path.GetFullPath(Path.Combine(Application.dataPath, "../Bench"));
-        var file = JsonUtility.FromJson<CaseFile>(File.ReadAllText(Path.Combine(root, "cases.json")));
-        var output = Path.Combine(root, "unity");
+        var file = JsonUtility.FromJson<CaseFile>(File.ReadAllText(Path.Combine(root, name)));
         SetSortingLayers(file.sortingLayers); meshes = file.meshes; models = file.models; outlines = file.outlines; shaders = file.shaders;
+        return file;
+    }
+
+    /// <summary>One round of the experiment in docs/TUNE-SPEED.md, in an editor started for it.</summary>
+    public static void TuneOnce() { Tune(Environment.GetEnvironmentVariable("TUNE_ID")); EditorApplication.Exit(0); }
+    /// <summary>Keeps the editor open: draws the case that Bench/tune/request names, and answers with Bench/tune/done.</summary>
+    public static void TuneWatch()
+    {
+        var dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../Bench/tune"));
+        File.WriteAllText(Path.Combine(dir, "ready"), "");
+        SessionState.SetBool("tune", true);
+        Listen();
+    }
+    /// <summary>Scripts that changed are compiled, and then everything here starts over.</summary>
+    [InitializeOnLoadMethod] static void Resume() { if (SessionState.GetBool("tune", false)) Listen(); }
+    static void Listen()
+    {
+        var dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../Bench/tune"));
+        EditorApplication.update += () =>
+        {
+            var next = SessionState.GetString("tune next", "");
+            if (next != "" && !EditorApplication.isCompiling) { SessionState.EraseString("tune next"); File.WriteAllText(Path.Combine(dir, "request"), next); }
+            var request = Path.Combine(dir, "request");
+            if (!File.Exists(request)) return;
+            var id = File.ReadAllText(request).Trim();
+            File.Delete(request);
+            if (id == "exit") { EditorApplication.Exit(0); return; }
+            // "compile <id>": first takes in the script that was just written.
+            if (id.StartsWith("compile ")) { SessionState.SetString("tune next", id.Substring(8)); AssetDatabase.Refresh(); return; }
+            string said;
+            try { said = Tune(id); } catch (Exception e) { said = "error " + e; }
+            File.WriteAllText(Path.Combine(dir, "done.tmp"), said);
+            File.Move(Path.Combine(dir, "done.tmp"), Path.Combine(dir, "done"));
+        };
+    }
+    static string Tune(string id)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var file = Load("tune/cases.json");
+        ShaderUtil.allowAsyncCompilation = false;
+        var shots = Capture(file.cases.First(c => c.id == id), file, Path.Combine(root, "tune"));
+        var said = id + " " + watch.ElapsedMilliseconds + " ms, " + string.Join(" ", shots.Select(s => string.Join("+", s.systems.Select(p => p.count))));
+        Debug.Log("BENCH tune " + said);
+        return said;
+    }
+
+    public static void Run()
+    {
+        var file = Load("cases.json");
+        var output = Path.Combine(root, "unity");
         // Otherwise a shader's first picture is a stand-in.
         ShaderUtil.allowAsyncCompilation = false;
         Directory.CreateDirectory(output);
