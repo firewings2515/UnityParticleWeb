@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>同步比對 · UnityParticleWeb</title>
+  <link rel="stylesheet" href="/src/compare/style.css">
+</head>
+<body>
+  <header>
+    <strong>粒子同步比對</strong>
+    <select id="preset" aria-label="內建範例"></select>
+    <button id="open">開啟特效</button><input hidden type="file" id="effect" accept=".json">
+    <button id="load">載入參考影格</button><input hidden type="file" id="capture" accept=".bin">
+    <button hidden id="clear">移除參考</button>
+    <a href="./">回編輯器</a>
+  </header>
+  <main>
+    <section>
+      <div class="caption"><b id="source">Web 基準</b><span id="label"></span></div>
+      <div class="pane"><canvas id="left"></canvas></div>
+    </section>
+    <section>
+      <div class="caption"><b>Web 模擬</b><select id="layer" aria-label="單層檢視"></select></div>
+      <div class="pane"><div id="right"></div></div>
+    </section>
+  </main>
+  <div id="message" role="status"></div>
+  <div class="tools">
+    <output id="frame"></output>
+    <span id="hint">← → 逐幀 · 拖曳平移 · 滾輪縮放</span>
+    <button id="rotate">轉向</button><button id="minus" aria-label="縮小">−</button>
+    <button id="reset" title="重設視角">100%</button><button id="plus" aria-label="放大">＋</button>
+  </div>
+  <footer>
+    <button id="play">暫停</button><button id="restart">重播</button>
+    <button id="prev" aria-label="上一幀">◀</button><button id="next" aria-label="下一幀">▶</button>
+    <output id="time"></output>
+    <input id="seek" aria-label="同步影格" type="range" min="0" value="0" step="1">
+    <select id="rate" aria-label="播放速度">
+      <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+      <option value="1" selected>1×</option><option value="2">2×</option>
+    </select>
+  </footer>
+  <script type="module" src="/src/compare/page.ts"></script>
+</body>
+</html>
