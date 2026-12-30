@@ -34,8 +34,10 @@ export class ParticleView {
   /** Whether the geometry carries what shaders of the effect's own may ask for. */
   private streams = false;
 
-  constructor(private cfg: ParticleSystemConfig, private sim: ParticleSim) {
-    this.mesh = new THREE.Mesh(new THREE.InstancedBufferGeometry(), createParticleMaterial());
+  /** An optional single-pass material uses the same layout uniforms and streams as custom materials.
+   * Ownership transfers to the view. Trails keep their configured material. */
+  constructor(private cfg: ParticleSystemConfig, private sim: ParticleSim, private readonly override?: THREE.ShaderMaterial) {
+    this.mesh = new THREE.Mesh(new THREE.InstancedBufferGeometry(), override ?? createParticleMaterial());
     this.mesh.frustumCulled = false;
     this.mesh.onBeforeRender = (_r, _s, camera) => syncCamera(this.mesh.material, camera as THREE.PerspectiveCamera);
     this.source = new SourceView(cfg, sim);
@@ -117,7 +119,7 @@ export class ParticleView {
     mesh.visible = cfg.particles && this.sim.place.active && cfg.renderer.enabled && cfg.renderer.renderMode !== 'None' && this.sim.count > 0;
     if (!mesh.visible) return this.rest(mesh, false, cfg.renderer.material, false, 0);
     const shape = cfg.renderer.renderMode === 'Mesh' ? cfg.renderer.mesh : '';
-    const m = cfg.renderer.material, custom = isCustom(m);
+    const m = cfg.renderer.material, custom = !!this.override || isCustom(m);
     if (this.capacity < this.sim.count || shape !== this.shape || custom !== this.streams) this.shape = shape, this.streams = custom, this.allocate(Math.max(this.sim.count, Math.min(cfg.main.maxParticles, Math.max(64, this.sim.count * 2))));
     const n = this.sim.write(this.buffers, camera, lead, forward);
     mesh.geometry.instanceCount = this.sim.drawn;
@@ -128,6 +130,10 @@ export class ParticleView {
       a.needsUpdate = true;
     }
     mesh.renderOrder = place * 2 + 10;
+    if (this.override) {
+      syncLayout(this.override, cfg, this.sim.toWorld.size, this.sim.home.rotation);
+      return;
+    }
     if (custom) {
       mesh.material = customMaterial(mesh.material, m, cfg, false);
       syncLayout(mesh.material, cfg, this.sim.toWorld.size, this.sim.home.rotation);

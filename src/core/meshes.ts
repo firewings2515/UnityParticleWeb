@@ -179,8 +179,17 @@ export function meshName(ref: string): string {
 
 const MAKERS: Record<string, () => MeshData> = { Cube: box, Sphere: () => ball('Sphere', false), Capsule: () => ball('Capsule', true), Cylinder: cylinder, Quad: quad, Plane: plane };
 const cache = new Map<string, MeshData>();
-/** `ref` is "builtin:<name>" or OBJ_REF. What is not known is a mesh without triangles. */
+let nextMesh = 0;
+const runtimeMeshes = new Map<string, MeshData>();
+/** Registers an in-memory mesh for the lifetime of its views. Release after disposing them. */
+export function registerMesh(mesh: MeshData) {
+  const ref = 'runtime:' + (++nextMesh);
+  runtimeMeshes.set(ref, mesh);
+  return { ref, dispose: () => runtimeMeshes.delete(ref) };
+}
+/** Runtime meshes, built-ins and OBJ files. Unknown references have no triangles. */
 export function getMesh(ref: string): MeshData {
+  if (ref.startsWith('runtime:')) return runtimeMeshes.get(ref) ?? empty('');
   let m = cache.get(ref);
   if (!m) cache.set(ref, m = ref.startsWith('builtin:') ? MAKERS[ref.slice(8)]?.() ?? empty('') : fromFile(ref));
   return m;

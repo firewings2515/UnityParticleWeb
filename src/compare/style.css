@@ -1,0 +1,32 @@
+* { box-sizing: border-box }
+:root { color-scheme: dark; font: 14px system-ui, sans-serif; color: #e5edf8; background: #121822; accent-color: #72e2cc }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column }
+header, footer, .tools, .caption { display: flex; align-items: center; gap: 8px; padding: 10px 16px; flex-wrap: wrap }
+strong { font-size: 17px; margin-right: 10px }
+button, select { font: inherit; background: #212b3b; border: 1px solid #384457; border-radius: 6px; padding: 6px 10px; cursor: pointer; max-width: 42vw }
+button:hover, select:hover { border-color: #72e2cc }
+#play { background: #72e2cc; color: #112322; min-width: 64px; font-weight: bold }
+a, b { color: #72e2cc }
+a { margin-left: auto }
+main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; flex: 1; min-height: 200px; background: #344052 }
+section { background: #090e16; display: flex; flex-direction: column }
+.caption { background: #1a2230; height: 52px; flex-wrap: nowrap; padding: 8px 14px }
+.caption b { white-space: nowrap }
+#label, #layer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#label, #hint { color: #acb9cc; font-size: 13px }
+.pane { position: relative; overflow: hidden; flex: 1; cursor: grab; touch-action: none }
+.pane:active { cursor: grabbing }
+.pane > * { position: absolute; top: 50%; left: 50%; pointer-events: none }
+#right canvas { display: block }
+.tools { border-bottom: 1px solid #2e394b }
+output { font-variant-numeric: tabular-nums }
+#frame { margin-right: auto }
+#seek { flex: 1; min-width: 80px; cursor: pointer }
+#message:not(:empty) { color: #ffbb91; padding: 8px 16px }
+@media (max-width: 760px) {
+  header, footer, .tools, .caption { gap: 4px; padding: 6px; font-size: 12px }
+  #hint { display: none }
+  strong { font-size: 14px }
+  button, select { padding: 6px }
+  #seek { flex-basis: 100%; order: -1 }
+}
