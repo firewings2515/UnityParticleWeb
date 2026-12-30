@@ -53,6 +53,8 @@ describe('runtime resources', () => {
   });
   it('uses extra streams and disposes a supplied particle material', () => {
     const cfg = defaultSystem(), sim = new ParticleSim(cfg, 7), material = createParticleMaterial();
+    // As one made before these were added.
+    delete material.uniforms.uWhole; delete material.uniforms.uMatrix;
     const view = new ParticleView(cfg, sim, material);
     ParticleSim.seek([sim], 1);
     view.update({ x: 0, y: 0, z: -5 }, { x: 0, y: 0, z: 1 }, { x: 0, y: 1, z: 0 }, 0, 0);

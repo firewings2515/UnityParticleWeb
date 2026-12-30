@@ -377,8 +377,9 @@ export function syncLayout(mat: THREE.ShaderMaterial, cfg: ParticleSystemConfig,
   u.uAlign.value = ALIGNMENTS.indexOf(cfg.shape.enabled && cfg.shape.alignToDirection && r.alignment !== 'World' ? 'Local' : r.alignment);
   u.uLocal.value = cfg.main.simulationSpace === 'Local';
   // Measured, docs/BENCH.md: only in this one combination.
-  u.uWhole.value = u.uAlign.value === ALIGNMENTS.indexOf('Local') && u.uLocal.value && cfg.main.scalingMode === 'Hierarchy';
-  u.uMatrix.value.set(...space.matrix);
+  // Materials handed to a ParticleView may have been made before there were these two.
+  if (u.uWhole) u.uWhole.value = u.uAlign.value === ALIGNMENTS.indexOf('Local') && u.uLocal.value && cfg.main.scalingMode === 'Hierarchy';
+  if (u.uMatrix) u.uMatrix.value.set(...space.matrix);
   u.uRoll.value = r.allowRoll;
   u.uAligned.value = cfg.shape.enabled && cfg.shape.alignToDirection;
   u.uEuler.value = u.uAligned.value || cfg.main.startRotation3D || (cfg.rotationOverLifetime.enabled && cfg.rotationOverLifetime.separateAxes) || (cfg.rotationBySpeed.enabled && cfg.rotationBySpeed.separateAxes);

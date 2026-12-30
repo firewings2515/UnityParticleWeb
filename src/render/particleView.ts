@@ -168,7 +168,8 @@ export class ParticleView {
     }
     mesh.renderOrder = place * 2 + 10;
     if (this.override) {
-      syncLayout(this.override, cfg, this.sim.toWorld.size, this.sim.home.rotation);
+      this.note(this.override, false, lead);
+      syncLayout(this.override, cfg, this.sim.toWorld, this.sim.home.rotation);
       return;
     }
     if (custom) {
