@@ -1,10 +1,12 @@
 import { FIXED_STEP, ParticleSim } from '../core/simulation';
+import { Tape } from './replay';
 import type { Vec3 } from '../core/types';
 import type { Lighting } from '../render/scenePass';
 
 export interface Layer { name: string; seed: number; shown: boolean; /** '' unless it draws meshes. */ mesh: string; meshCenter: Vec3; meshSize: Vec3 }
 /** What the recorder of unity-package says of a recording. */
 export interface Notes {
+  /** Version of what comes after these notes: all particles, see replay.ts. Missing or 0: nothing does. */ particles?: number;
   unity: string; mode: 'play' | 'edit'; /** What shaders read as _Time in the first frame; -1 if that is not known. */ time: number;
   orthographic: boolean; near: number; far: number; /** '' unless one colour. */ background: string;
   light: Lighting & { /** Whether that is all the light there was. */ simple: boolean };
@@ -15,7 +17,7 @@ function readNotes(text: string, frames: number): Notes {
   let n: Notes;
   try { n = JSON.parse(text); } catch { throw Error('錄製資訊不是有效的 JSON'); }
   const num = (...v: unknown[]) => v.every(x => typeof x === 'number' && Number.isFinite(x)), vec = (v?: Vec3) => !!v && num(v.x, v.y, v.z), list = Array.isArray;
-  if (!n || !list(n.layers) || !list(n.cameras) || !list(n.counts) || n.cameras.length !== frames || n.counts.length !== frames * n.layers.length || !num(n.time, n.near, n.far, ...n.counts.slice(0, 1e6)) || !(n.near < n.far) ||
+  if (!n || !list(n.layers) || !list(n.cameras) || !list(n.counts) || n.cameras.length !== frames || n.counts.length !== frames * n.layers.length || !num(n.time, n.near, n.far) || !n.counts.every(x => num(x)) || !(n.near < n.far) ||
     !n.layers.every(l => l && typeof l.name === 'string' && num(l.seed) && vec(l.meshCenter) && vec(l.meshSize)) || !n.cameras.every(c => c && vec(c.position) && vec(c.rotation) && num(c.size, c.fov)) ||
     !(n.background === '' || HEX.test(n.background)) || !n.light || !HEX.test(n.light.color) || !HEX.test(n.light.ambient) || !vec(n.light.rotation as Vec3) || !num(n.light.intensity)) throw Error('錄製資訊不完整');
   return n;
@@ -42,14 +44,21 @@ export function parseCapture(data: ArrayBuffer) {
     frames.push(file.slice(pos, pos + size, png ? 'image/png' : 'image/jpeg'));
     pos += size;
   }
-  let notes: Notes | undefined;
+  let notes: Notes | undefined, tape: Tape | undefined;
   if (told) {
     if (pos + 4 > data.byteLength || pos + 4 + read(pos) > data.byteLength) throw Error('缺少錄製資訊');
     notes = readNotes(new TextDecoder().decode(new Uint8Array(data, pos + 4, read(pos))), count);
     pos += 4 + read(pos);
+    if (notes.particles) {
+      if (notes.particles !== 1) throw Error('這個錄製檔的粒子資料版本較新，請更新網頁');
+      if (pos + 4 > data.byteLength || pos + 4 + read(pos) > data.byteLength || read(pos) % 4) throw Error('缺少粒子資料');
+      if (60 % fps) throw Error('有粒子資料的錄製檔，每秒幀數要能整除 60');
+      tape = new Tape(data.slice(pos + 4, pos + 4 + read(pos)), notes.layers.length, (count - 1) * 60 / fps + 1);
+      pos += 4 + read(pos);
+    }
   }
   if (pos !== data.byteLength) throw Error('序列尾端有多餘資料');
-  return { fps, width, height, frames, notes };
+  return { fps, width, height, frames, notes, tape };
 }
 
 export class Reference {
@@ -95,4 +104,23 @@ export class Playback {
     else for (let i = this.tick; i < next; i++) for (const sim of this.sims) sim.step();
     this.tick = next;
   }
+}
+
+/** Numbers of particles over a whole recording. `first` is the first frame where they differ, -1 if none does, and `at` what they are there. */
+export interface Tally { first: number; at: [web: number, unity: number]; web: number; unity: number }
+
+/** Runs `sims` through all frames of a recording and compares how many particles there are; stops after each frame, as it may take a while. */
+export function* tally(sims: ParticleSim[], fps: number, notes: Notes, match: readonly number[]): Generator<void, (Tally | null)[]> {
+  const clock = new Playback(sims), out = match.map((k): Tally | null => k < 0 ? null : { first: -1, at: [0, 0], web: 0, unity: 0 }), width = notes.layers.length;
+  for (let frame = 0; frame * width < notes.counts.length; frame++) {
+    clock.show(frame, fps);
+    out.forEach((t, i) => {
+      if (!t) return;
+      const web = sims[i].place.active ? sims[i].count : 0, unity = notes.counts[frame * width + match[i]];
+      t.web += web; t.unity += unity;
+      if (web !== unity && t.first < 0) { t.first = frame; t.at = [web, unity]; }
+    });
+    yield;
+  }
+  return out;
 }

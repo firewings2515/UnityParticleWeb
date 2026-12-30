@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultSystem } from '../src/core/defaults';
 import { getMesh, meshSize, registerMesh } from '../src/core/meshes';
 import { ParticleSim } from '../src/core/simulation';
-import { parseCapture, Playback } from '../src/compare/playback';
+import { parseCapture, Playback, tally, type Notes } from '../src/compare/playback';
 import { boundsMesh, heatMap, matchLayers } from '../src/compare/tools';
 import { createParticleMaterial } from '../src/render/particleMaterial';
 import { ParticleView } from '../src/render/particleView';
@@ -94,4 +94,15 @@ describe('recordings that tell about themselves', () => {
   it('draws bounds as large as the mesh', () => {
     for (const name of ['Cube', 'Capsule', 'Quad']) { const m = getMesh(`builtin:${name}`); expect(meshSize(boundsMesh(m))).toMatchObject({ center: meshSize(m).center, half: meshSize(m).half }); }
   });
+});
+
+it('tells where the numbers of particles first differ in a recording, and by how much on average', () => {
+  const s = defaultSystem('A'), sim = new ParticleSim(s, 5), counts: number[] = [];
+  for (let f = 0; f < 40; f++) { if (f) { sim.step(); sim.step(); } counts.push(0, sim.count); }
+  const run = (list: number[], match: number[]) => { const g = tally([new ParticleSim(s, 5)], 30, { layers: [{}, {}], counts: list } as unknown as Notes, match); for (;;) { const r = g.next(); if (r.done) return r.value; } };
+  expect(run(counts, [1])[0]).toMatchObject({ first: -1 });
+  expect(run(counts, [-1])[0]).toBeNull();
+  const other = [...counts]; other[2 * 25 + 1]++;
+  const t = run(other, [1])[0]!;
+  expect(t.first).toBe(25); expect(t.unity - t.web).toBe(1); expect(t.at[1] - t.at[0]).toBe(1);
 });

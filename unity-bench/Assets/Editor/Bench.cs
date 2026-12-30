@@ -150,13 +150,16 @@ public static class Bench
         foreach (var s in shaders) s.source = System.Text.RegularExpressions.Regex.Replace(s.source, "\\n#ifndef BENCH_TIME\\n(.*\\n)*?#endif", "").Replace("_BenchTime", "_Time");
         var cases = file.cases.Where(c => System.Text.RegularExpressions.Regex.IsMatch(c.id, Environment.GetEnvironmentVariable("BENCH_ONLY"))).ToArray();
         ShaderUtil.allowAsyncCompilation = false;
+        // For nothing but the particles: BENCH_TAPE holds the seconds, and only Play mode is recorded.
+        var tape = Environment.GetEnvironmentVariable("BENCH_TAPE");
+        int size = string.IsNullOrEmpty(tape) ? 512 : 16; float seconds = string.IsNullOrEmpty(tape) ? 1 : float.Parse(tape);
         Recorder.Options For(Case c, string mode)
         {
             var cam = MakeCamera(c, file); cam.enabled = false;
             var top = Build(c)[0].transform.root.gameObject;
-            return new Recorder.Options { effect = top, camera = cam, file = Path.Combine(folder, c.id + "-" + mode + ".bin"), width = 512, height = 512, seconds = 1, seed = 5, lossless = mode == "play" };
+            return new Recorder.Options { effect = top, camera = cam, file = Path.Combine(folder, c.id + "-" + mode + ".bin"), width = size, height = size, seconds = seconds, seed = 5, lossless = mode == "play" };
         }
-        foreach (var c in cases)
+        if (size > 16 && Environment.GetEnvironmentVariable("BENCH_PLAY") != "1") foreach (var c in cases)
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var o = For(c, "edit");

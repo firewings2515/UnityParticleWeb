@@ -24,6 +24,8 @@ namespace ParticleWeb
             public float seconds = 5;
             /// <summary>PNG instead of JPEG: larger, but the difference map then shows nothing that comes from compression.</summary>
             public bool lossless;
+            /// <summary>Also what every particle is like after every sixtieth of a second, so that the web version can draw Unity's own particles.</summary>
+            public bool particles = true;
             public bool fixSeed = true; public int seed = 1;
             /// <summary>Layers that are simulated and counted, but not drawn.</summary>
             public List<string> exclude = new List<string>();
@@ -34,7 +36,7 @@ namespace ParticleWeb
         [Serializable] class Sun { public Vector3 rotation; public string color, ambient; public float intensity; public bool simple; }
         [Serializable] class Notes
         {
-            public string unity, mode; /** Of the first frame, as shaders see it; -1 if they went by another clock. */ public float time;
+            public int particles; public string unity, mode; /** Of the first frame, as shaders see it; -1 if they went by another clock. */ public float time;
             public bool orthographic; public float near, far; public string background; public Sun light;
             public Layer[] layers; public View[] cameras; /** Frame by frame, one for every layer. */ public int[] counts;
         }
@@ -43,7 +45,7 @@ namespace ParticleWeb
         readonly Options o; readonly ParticleSystem[] systems; readonly Camera cam; readonly int frames;
         readonly List<Action> undo = new List<Action>();
         readonly List<View> cameras = new List<View>(); readonly List<int> counts = new List<int>();
-        readonly RenderTexture target, shown; readonly Texture2D image; readonly FileStream stream; readonly string part;
+        readonly RenderTexture target, shown; readonly Texture2D image; readonly FileStream stream; readonly string part; readonly ParticleTape tape;
         readonly float start; readonly bool playing;
         int step; bool done;
 
@@ -112,14 +114,16 @@ namespace ParticleWeb
                 if (playing) { float was = Time.captureDeltaTime; Time.captureDeltaTime = 1f / Step; undo.Add(() => Time.captureDeltaTime = was); undo.Add(() => { foreach (var p in Tops()) p.Play(true); }); }
                 bool waits = ShaderUtil.allowAsyncCompilation; ShaderUtil.allowAsyncCompilation = false; undo.Add(() => ShaderUtil.allowAsyncCompilation = waits);
                 start = playing ? Time.time : -1;
+                if (o.particles) tape = new ParticleTape(systems, cam);
 
                 part = o.file + ".part";
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(o.file)));
                 stream = File.Create(part);
                 stream.Write(Encoding.ASCII.GetBytes("UFR2"), 0, 4);
                 foreach (var n in new[] { o.fps, frames, o.width, o.height }) Number(n);
-                Shoot();
+                // Prewarming happens with this call.
                 if (playing) foreach (var p in Tops()) p.Play(true);
+                Shoot(); tape?.Add();
             }
             catch { Dispose(); throw; }
         }
@@ -133,6 +137,7 @@ namespace ParticleWeb
         bool Next()
         {
             step++;
+            tape?.Add();
             if (step % (Step / o.fps) == 0) Shoot();
             if (cameras.Count < frames) return true;
             Finish();
@@ -174,11 +179,12 @@ namespace ParticleWeb
             }).ToArray();
             var json = Encoding.UTF8.GetBytes(JsonUtility.ToJson(new Notes
             {
-                unity = Application.unityVersion, mode = playing ? "play" : "edit", time = start, orthographic = cam.orthographic, near = cam.nearClipPlane, far = cam.farClipPlane,
+                particles = tape != null ? ParticleTape.Version : 0, unity = Application.unityVersion, mode = playing ? "play" : "edit", time = start, orthographic = cam.orthographic, near = cam.nearClipPlane, far = cam.farClipPlane,
                 background = cam.clearFlags == CameraClearFlags.SolidColor ? "#" + ColorUtility.ToHtmlStringRGB(cam.backgroundColor) : "", light = Lighting(), layers = layers, cameras = cameras.ToArray(), counts = counts.ToArray(),
             }));
             Number(json.Length);
             stream.Write(json, 0, json.Length);
+            if (tape != null) { Number((int)tape.Data.Length); tape.Data.WriteTo(stream); }
             stream.Dispose();
             if (File.Exists(o.file)) File.Delete(o.file);
             File.Move(part, o.file);
@@ -203,7 +209,7 @@ namespace ParticleWeb
 
         public void Dispose()
         {
-            stream?.Dispose();
+            stream?.Dispose(); tape?.Dispose();
             if (!done && part != null && File.Exists(part)) File.Delete(part);
             for (int i = undo.Count - 1; i >= 0; i--) try { undo[i](); } catch (Exception e) { Debug.LogException(e); }
             undo.Clear();
@@ -294,6 +300,7 @@ namespace ParticleWeb
                 o.fps = EditorGUILayout.IntPopup("每秒幀數", o.fps, new[] { "60", "30", "20" }, new[] { 60, 30, 20 });
                 o.lossless = EditorGUILayout.Toggle(new GUIContent("無失真", "存成 PNG，檔案較大。要看差異熱圖時建議開啟，否則 JPEG 壓縮本身就會在顏色邊緣造成差異。網頁最多讀 512 MB"), o.lossless);
                 if (!o.lossless) o.quality = EditorGUILayout.IntSlider("JPEG 品質", o.quality, 50, 100);
+                o.particles = EditorGUILayout.Toggle(new GUIContent("粒子資料", "記錄每顆粒子的位置、旋轉、大小、顏色等。網頁的「Unity 粒子回放」用它來畫，不受亂數影響，只比材質與渲染"), o.particles);
                 o.fixSeed = EditorGUILayout.Toggle(new GUIContent("固定 Seed", "每次錄製的結果相同。Unity 和網頁的亂數算法不同，同一個 Seed 的粒子位置仍然不會一樣"), o.fixSeed);
                 if (o.fixSeed) o.seed = EditorGUILayout.IntField("Seed", o.seed);
                 if (o.effect)

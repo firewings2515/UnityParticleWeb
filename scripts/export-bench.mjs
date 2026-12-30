@@ -28,8 +28,8 @@ try {
   // For the experiment in docs/TUNE-SPEED.md, its rounds and nothing else.
   const portal = tune && await vite.ssrLoadModule('/src/bench/portal.ts');
   if (tune) shaders.length = 0;
-  const cases = tune ? portal.ROUNDS.map((_, i) => portal.portalCase(i + 1)) : buildCases();
-  if (!tune) for (const id of PIXELFX_CASES) { const { fx, layout } = await lib.loadEffect(id); cases.push(...pixelfxCases(id, () => lib.effectSystem(fx, layout))); }
+  const cases = tune ? portal.ROUNDS.map((_, i) => portal.portalCase(i + 1)) : process.env.BENCH_TAPE ? (await vite.ssrLoadModule('/src/bench/tapeCases.ts')).tapeCases() : buildCases();
+  if (!tune && !process.env.BENCH_TAPE) for (const id of PIXELFX_CASES) { const { fx, layout } = await lib.loadEffect(id); cases.push(...pixelfxCases(id, () => lib.effectSystem(fx, layout))); }
   const files = new Map();
   for (const c of cases) for (const s of c.systems) for (const ref of [s.renderer.material, s.renderer.trailMaterial].flatMap(m => [m.baseMap, m.emissionMap, m.normalMap, m.specularMap, ...m.properties.map(p => p.texture)]).concat(s.shape.texture, s.shape.sprite, s.textureSheetAnimation.spriteSheet, s.source.kind === 'None' ? [] : [s.source.baseMap, s.source.sprite])) {
     if (!ref) continue;

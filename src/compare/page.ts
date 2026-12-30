@@ -13,7 +13,8 @@ import { DEFAULT_LIGHT, setLighting } from '../render/scenePass';
 import { Viewport } from '../render/viewport';
 import { cameraPanel } from '../ui/cameraPanel';
 import { h, popup } from '../ui/dom';
-import { parseCapture, Playback, Reference } from './playback';
+import { parseCapture, Playback, Reference, tally, type Tally } from './playback';
+import { ReplaySim } from './replay';
 import { boundsView, heatMap, LIMIT, matchLayers } from './tools';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -30,6 +31,9 @@ const scratch = document.createElement('canvas').getContext('2d', { willReadFreq
 /** Layers left out, by their place in the effect. */
 const excluded = new Set<number>();
 let heat = false, boxes = false;
+/** Whether Unity's own particles are drawn instead of simulated ones; and how far off each way was, for one `view`. */
+let replay = false;
+const scores = { view: '', simulated: '', replayed: '' };
 
 let reference: Reference | undefined, fps = 60, last = 0, frame = 0;
 let playing = true, elapsed = 0, previous = 0, dirty = true, busy = false;
@@ -70,7 +74,8 @@ function build(effect: EffectFile) {
   const seeds = effect.systems.map((cfg, i) => asked >= 0 ? asked + i : notes?.layers[match[i]]?.seed ?? (cfg.main.useAutoRandomSeed ? 1 + i : cfg.main.randomSeed));
   layer.replaceChildren(new Option('全部圖層', '-1'));
   const running = effect.systems.map((cfg, i) => {
-    const sim = new ParticleSim(cfg, seeds[i], places[i]);
+    const tape = replay && match[i] >= 0 ? reference?.clip.tape : undefined;
+    const sim = tape ? new ReplaySim(cfg, tape, match[i], places[i]) : new ParticleSim(cfg, seeds[i], places[i]);
     const view = new ParticleView(cfg, sim);
     viewport.scene.add(view.object);
     layer.add(new Option((i + 1) + ' · ' + cfg.name, String(i)));
@@ -79,11 +84,22 @@ function build(effect: EffectFile) {
     return { cfg, sim, view, box };
   });
   const clock = new Playback(running.map(r => r.sim));
-  ParticleSim.link(effect.systems, clock.sims);
+  if (!replay) ParticleSim.link(effect.systems, clock.sims);
   layer.value = '-1';
   const cells = layerTable(effect, running.map(r => r.sim), seeds, match);
+  let count: ReturnType<typeof tally> | null = null;
+  if (notes) {
+    // Always of the simulation, also while the recorded particles are shown.
+    const others = effect.systems.map((cfg, i) => new ParticleSim(cfg, seeds[i], places[i]));
+    ParticleSim.link(effect.systems, others);
+    count = tally(others, reference!.clip.fps, notes, match);
+  }
   return {
     effect,
+    /** Goes on counting, for a few milliseconds. */
+    work() {
+      for (const until = performance.now() + 6; count && performance.now() < until;) { const r = count.next(); if (r.done) { count = null; cells.whole(r.value); } }
+    },
     dispose() { for (const r of running) { r.view.dispose(); r.box?.dispose(); viewport.scene.remove(r.view.object); if (r.box) viewport.scene.remove(r.box.view.object); } },
     draw(image?: ImageBitmap) {
       clock.show(frame, fps);
@@ -91,7 +107,7 @@ function build(effect: EffectFile) {
       if (at) { viewport.orthographic = notes!.orthographic; viewport.size = at.size; viewport.fov = at.fov; viewport.cameraPose = at; }
       const eye = viewport.cameraPosition, forward = viewport.cameraForward, up = viewport.cameraUp;
       updateViews(running, eye, forward, up, 0, effect.sortingLayers, viewport.orthographic);
-      cells(notes ? match.map(k => k < 0 ? null : notes.counts[frame * notes.layers.length + k]) : []);
+      cells.now(notes ? match.map(k => k < 0 ? null : notes.counts[frame * notes.layers.length + k]) : []);
       const solo = Number(layer.value);
       const render = (all: boolean) => {
         const shown = (i: number) => all || (solo < 0 ? !excluded.has(i) : i === solo);
@@ -118,7 +134,10 @@ function build(effect: EffectFile) {
       scratch.drawImage(image, 0, 0);
       const map = scratch.getImageData(0, 0, width, height), { over, mean } = heatMap(map.data, web);
       ctx.putImageData(map, 0, 0);
-      score.textContent = '差超過 ' + LIMIT + '/255 的像素 ' + (over * 100).toFixed(1) + '% · 平均差 ' + mean.toFixed(1);
+      const seen = JSON.stringify([frame, solo, [...excluded], seed.value, eye, forward, viewport.size, viewport.fov, viewport.orthographic]);
+      if (scores.view !== seen) { scores.view = seen; scores.simulated = scores.replayed = ''; }
+      scores[replay ? 'replayed' : 'simulated'] = (over * 100).toFixed(1) + '%（平均差 ' + mean.toFixed(1) + '）';
+      score.textContent = '差超過 ' + LIMIT + '/255 的像素：' + [scores.simulated && '模擬 ' + scores.simulated, scores.replayed && '回放 ' + scores.replayed].filter(Boolean).join(' · ');
     }
   };
 }
@@ -128,13 +147,13 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
   const layers = reference?.clip.notes?.layers, size = (v: { x: number; y: number; z: number }) => [v.x, v.y, v.z].map(n => +n.toFixed(3)).join(' × ');
   const rows = effect.systems.flatMap((s, i) => {
     if (!s.particles) return [];
-    const on = h('input', { type: 'checkbox', checked: !excluded.has(i), ariaLabel: '顯示 ' + s.name }), web = h('td'), unity = h('td'), off = h('td');
+    const on = h('input', { type: 'checkbox', checked: !excluded.has(i), ariaLabel: '顯示 ' + s.name }), web = h('td'), unity = h('td'), off = h('td'), first = h('td', {}, layers ? '計算中' : '—'), mean = h('td', {}, '—');
     on.onchange = () => { if (on.checked) excluded.delete(i); else excluded.add(i); dirty = true; differs(); };
     const m = s.renderer.renderMode === 'Mesh' ? meshSize(getMesh(s.renderer.mesh)).half : null, other = layers?.[match[i]];
-    const line = h('tr', {}, h('td', {}, on), h('th', { scope: 'row' }, s.name), web, unity, off, h('td', {}, String(seeds[i])), h('td', {}, m ? size({ x: m.x * 2, y: m.y * 2, z: m.z * 2 }) : '—'), h('td', {}, other?.mesh ? size(other.meshSize) : '—'));
-    return [{ i, web, unity, off, line }];
+    const line = h('tr', {}, h('td', {}, on), h('th', { scope: 'row' }, s.name), web, unity, off, first, mean, h('td', {}, String(seeds[i])), h('td', {}, m ? size({ x: m.x * 2, y: m.y * 2, z: m.z * 2 }) : '—'), h('td', {}, other?.mesh ? size(other.meshSize) : '—'));
+    return [{ i, web, unity, off, first, mean, line }];
   });
-  table.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ...['顯示', '圖層', 'Web 粒子數', 'Unity 粒子數', '差', 'Seed', 'Web 網格大小', 'Unity 網格大小'].map(t => h('th', { scope: 'col' }, t)))), h('tbody', {}, ...rows.map(r => r.line))));
+  table.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ...['顯示', '圖層', 'Web 粒子數', 'Unity 粒子數', '差', '首次不同', '平均差', 'Seed', 'Web 網格大小', 'Unity 網格大小'].map(t => h('th', { scope: 'col' }, t)))), h('tbody', {}, ...rows.map(r => r.line))));
   const extra = layers?.filter((l, k) => l.shown && !match.includes(k)).map(l => l.name) ?? [];
   if (extra.length) table.append(h('p', {}, '錄製檔裡有、特效裡沒有同名的圖層：' + extra.join('、')));
   const note = h('p');
@@ -144,11 +163,23 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
     note.textContent = odd.length ? '兩邊顯示的圖層不同：' + odd.join('、') : '';
   }
   differs();
-  return (counts: (number | null)[]) => {
-    for (const r of rows) {
-      const n = sims[r.i].place.active ? sims[r.i].count : 0, u = counts[r.i] ?? null;
-      r.web.textContent = String(n); r.unity.textContent = u === null ? '—' : String(u);
-      r.off.textContent = u === null ? '—' : (n > u ? '+' : '') + (n - u); r.off.className = u !== null && n !== u ? 'off' : '';
+  return {
+    /** Over the whole recording. */
+    whole(list: (Tally | null)[]) {
+      for (const r of rows) {
+        const t = list[r.i];
+        if (!t) { r.first.textContent = '—'; continue; }
+        r.first.textContent = t.first < 0 ? '全部相同' : `第 ${t.first} 格（Web ${t.at[0]}、Unity ${t.at[1]}）`;
+        r.mean.textContent = t.unity ? ((t.web / t.unity - 1) * 100).toFixed(1) + '%' : t.web ? '—' : '0.0%';
+        r.mean.className = t.unity ? Math.abs(t.web / t.unity - 1) > 0.05 ? 'off' : '' : t.web ? 'off' : '';
+      }
+    },
+    now(counts: (number | null)[]) {
+      for (const r of rows) {
+        const n = sims[r.i].place.active ? sims[r.i].count : 0, u = counts[r.i] ?? null;
+        r.web.textContent = String(n); r.unity.textContent = u === null ? '—' : String(u);
+        r.off.textContent = u === null ? '—' : (n > u ? '+' : '') + (n - u); r.off.className = u !== null && n !== u ? 'off' : '';
+      }
     }
   };
 }
@@ -205,6 +236,8 @@ function setReference(next?: Reference, name = '') {
   setLighting(notes?.light ?? DEFAULT_LIGHT);
   shaderClock.start = Math.max(0, notes?.time ?? 0);
   el('follows').hidden = !notes; el('heat').hidden = !next;
+  el('replays').hidden = !next?.clip.tape;
+  replay = el<HTMLInputElement>('replay').checked = false; scores.view = '';
   if (!next) press('heat', heat = false);
   rebuild();
   if (notes) {
@@ -226,6 +259,7 @@ el('boxes').onclick = () => press('boxes', boxes = !boxes);
 el('table').onclick = () => { table.hidden = !table.hidden; el('table').ariaExpanded = String(!table.hidden); };
 el('camera').onclick = () => { popup(el('camera'), cameraPanel(viewport, () => { follow.checked = false; dirty = true; })); };
 follow.onchange = () => { dirty = true; };
+el('replay').onchange = () => { replay = el<HTMLInputElement>('replay').checked; rebuild(); };
 seed.onchange = () => { if (seed.value !== '') seed.value = String(Math.min(2 ** 31, Math.max(0, Math.trunc(seed.valueAsNumber) || 0))); rebuild(); };
 function error(e: unknown) { message.textContent = e instanceof Error ? e.message : String(e); }
 async function load(task: () => Promise<void>) {
@@ -280,6 +314,7 @@ picker('load', 'capture', async file => {
 async function animate(now: number) {
   try {
     if (busy) return;
+    player.work();
     if (playing && previous && !dirty) {
       elapsed += Math.min(0.1, (now - previous) / 1000) * fps * Number(rate.value);
       const steps = Math.floor(elapsed);
