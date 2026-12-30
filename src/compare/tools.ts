@@ -1,0 +1,67 @@
+import type { MeshData } from '../core/meshes';
+import { getMesh, meshSize, registerMesh } from '../core/meshes';
+import type { ParticleSim } from '../core/simulation';
+import type { ParticleSystemConfig } from '../core/types';
+import { createParticleMaterial } from '../render/particleMaterial';
+import { ParticleView } from '../render/particleView';
+
+/** A pixel counts as different from here on, as in docs/BENCH.md. */
+export const LIMIT = 8;
+
+/** Which layer of a recording each system is: the next one of the same name, or -1. */
+export function matchLayers(systems: readonly { name: string; particles: boolean }[], layers: readonly { name: string }[]): number[] {
+  const free = new Set(layers.keys());
+  return systems.map(s => {
+    const at = s.particles ? [...free].find(i => layers[i].name === s.name) ?? -1 : -1;
+    free.delete(at);
+    return at;
+  });
+}
+
+/** Turns `a` into a map of how far it is from `b`: black where equal, blue up to LIMIT, then green, yellow and red. */
+export function heatMap(a: Uint8ClampedArray, b: Uint8ClampedArray): { over: number; mean: number } {
+  let over = 0, sum = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const r = Math.abs(a[i] - b[i]), g = Math.abs(a[i + 1] - b[i + 1]), l = Math.abs(a[i + 2] - b[i + 2]), d = Math.max(r, g, l);
+    sum += r + g + l;
+    if (d <= LIMIT) { a[i] = a[i + 1] = 0; a[i + 2] = d * 12; }
+    else {
+      over++;
+      const t = Math.min(1, (d - LIMIT) / 96);
+      a[i] = Math.min(1, t * 2) * 255; a[i + 1] = Math.min(1, 2 - t * 2) * 255; a[i + 2] = 0;
+    }
+    a[i + 3] = 255;
+  }
+  const pixels = Math.max(1, a.length / 4);
+  return { over: over / pixels, mean: sum / pixels / 3 };
+}
+
+/** The edges of a mesh's bounds, as thin bars that stay inside: it has the same bounds, so a pivot moves it as it does the mesh. */
+export function boundsMesh(of: MeshData): MeshData {
+  const { center, half } = meshSize(of), c = [center.x, center.y, center.z], r = [half.x, half.y, half.z], thin = Math.max(...r) * 0.03;
+  const m: MeshData = { name: 'Bounds', positions: [], normals: [], uvs: [], triangles: [] };
+  for (let axis = 0; axis < 3; axis++) for (const u of [-1, 1]) for (const v of [-1, 1]) {
+    const first = m.positions.length / 3, side = [0, 0, 0];
+    side[(axis + 1) % 3] = u; side[(axis + 2) % 3] = v;
+    for (let k = 0; k < 8; k++) {
+      for (let a = 0; a < 3; a++) {
+        const inner = !(k >> a & 1);
+        m.positions.push(c[a] + (a === axis ? (inner ? -r[a] : r[a]) : side[a] * (inner ? Math.max(0, r[a] - thin) : r[a])));
+      }
+      m.normals.push(0, 1, 0); m.uvs.push(k & 1, k >> 1 & 1);
+    }
+    for (const q of [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]) m.triangles.push(...[q[0], q[1], q[2], q[0], q[2], q[3]].map(i => first + i));
+  }
+  return m;
+}
+
+/** Draws the bounds of the mesh on every particle of a system, on top of everything. Null when it does not draw meshes. */
+export function boundsView(cfg: ParticleSystemConfig, sim: ParticleSim) {
+  if (!cfg.particles || cfg.renderer.renderMode !== 'Mesh') return null;
+  const made = registerMesh(boundsMesh(getMesh(cfg.renderer.mesh))), material = createParticleMaterial();
+  material.fragmentShader = 'out vec4 fragColor; void main() { fragColor = vec4(1.0, 0.62, 0.05, 1.0); }';
+  Object.assign(material, { transparent: true, depthTest: false, depthWrite: false });
+  const like = { ...cfg, trails: { ...cfg.trails, enabled: false }, renderer: { ...cfg.renderer, mesh: made.ref, customStreams: false, maskInteraction: 'None' as const } };
+  const view = new ParticleView(like, sim, material);
+  return { view, dispose() { view.dispose(); made.dispose(); } };
+}

@@ -40,7 +40,9 @@ export class ScenePass {
     })));
   }
 
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: AnyCamera, target: THREE.WebGLRenderTarget) {
+  /** `ghosts` are not to be seen, but what is opaque in them still counts for the depth that others read. */
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: AnyCamera, target: THREE.WebGLRenderTarget, ghosts: readonly THREE.Object3D[] = []) {
+    for (const g of ghosts) g.visible = false;
     sceneUniforms.uScreen.value.set(target.width, target.height);
     sceneUniforms.uNearFar.value.set(camera.near, camera.far);
     sceneUniforms.uParallel.value = camera instanceof THREE.OrthographicCamera;
@@ -64,6 +66,15 @@ export class ScenePass {
       for (const o of see) o.visible = true;
       renderer.setRenderTarget(this.half);
       renderer.render(this.quad, this.flat);
+      if (ghosts.length) {
+        const clear: THREE.Object3D[] = [];
+        for (const g of ghosts) { g.visible = true; g.traverseVisible(o => { if (((o as THREE.Mesh).material as THREE.Material | undefined)?.transparent) clear.push(o); }); }
+        for (const o of [...see, ...clear]) o.visible = false;
+        renderer.setRenderTarget(this.full);
+        renderer.render(scene, camera);
+        for (const o of [...see, ...clear]) o.visible = true;
+        for (const g of ghosts) g.visible = false;
+      }
       sceneUniforms.uSceneDepth.value = this.full.depthTexture;
       sceneUniforms.uSceneColor.value = this.half.texture;
     }

@@ -18,9 +18,9 @@ export function startTrail(p: Vec3, time: number): Trail { return { pts: [p.x, p
 
 /** Records where the particle is, if it has come far enough. */
 export function extend(trail: Trail, p: Vec3, time: number, apart: number) {
-  const a = trail.pts, o = a.length - STEP, d = Math.hypot(p.x - a[o], p.y - a[o + 1], p.z - a[o + 2]);
+  const a = trail.pts, o = a.length - STEP, f = Math.fround, x = f(p.x - a[o]), y = f(p.y - a[o + 1]), z = f(p.z - a[o + 2]), square = f(f(f(x * x) + f(y * y)) + f(z * z)), d = Math.hypot(x, y, z);
   // Not in the step of its birth, which is when its first point counts from.
-  if (time > a[o + 3] && d > 0 && Math.fround(d) >= Math.fround(apart)) a.push(p.x, p.y, p.z, time, a[o + 4] + d);
+  if (time > a[o + 3] && d > 0 && square >= f(f(apart) * f(apart))) a.push(p.x, p.y, p.z, time, a[o + 4] + d);
 }
 
 /** Forgets points that are too old, except the one that the tail lies on the way to. False when nothing is left. */

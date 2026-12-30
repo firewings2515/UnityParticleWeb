@@ -70,7 +70,9 @@
 - Mesh 的 Pivot、不等比縮放下的 Alignment、正交相機與相機設定（完成）
 - 全部的 Custom Vertex Streams，包含拖尾用的（完成）
 - 死亡後拖尾還在的粒子（完成）
-- 比對工具：Unity 錄製、相機同步、差異熱圖、粒子數、排除圖層、Mesh Bounds、固定 Seed（未開始）
+- 比對工具：Unity 錄製、相機與燈光同步、差異熱圖、粒子數、排除圖層、Mesh Bounds、固定 Seed（完成，用法見 README）
+- 沒有亂數時粒子數逐步相同，有亂數時平均數量與分布相同（完成，標準與限制見 [BENCH.md](BENCH.md)）
+- 回放 Unity 錄下的粒子資料，用來分辨是模擬還是渲染的問題（完成）
 
 ## 還沒做
 
@@ -82,4 +84,5 @@
 | Collision 的 World 模式 | 需要 Unity 場景裡的物件 |
 | Animator 的參數條件、Layer、Avatar Mask、2D Blend Tree | 目前每個狀態只有一個由 Exit Time 觸發的轉換 |
 | Sub Emitters 的 Trigger 與 Manual | Manual 由遊戲程式觸發；Trigger 尚未測量 |
+| 重現 Unity 的亂數序列 | 演算法沒有公開。先用回放和統計比對代替，優先順序較低 |
 | 力場的 Rotation Randomness 與 Vector Field | 前者尚未測量，後者需要 3D 貼圖 |

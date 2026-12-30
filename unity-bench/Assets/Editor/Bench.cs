@@ -141,6 +141,56 @@ public static class Bench
         EditorApplication.EnterPlaymode();
     }
 
+    /// <summary>Tries the recorder of unity-package on some cases, outside and in Play mode: Bench/record/<id>-edit.bin and -play.bin.</summary>
+    public static void Record()
+    {
+        var file = Load("cases.json");
+        var folder = Path.Combine(root, "record");
+        // The recorder says what the time was, so shaders go by the real one here.
+        foreach (var s in shaders) s.source = System.Text.RegularExpressions.Regex.Replace(s.source, "\\n#ifndef BENCH_TIME\\n(.*\\n)*?#endif", "").Replace("_BenchTime", "_Time");
+        var cases = file.cases.Where(c => System.Text.RegularExpressions.Regex.IsMatch(c.id, Environment.GetEnvironmentVariable("BENCH_ONLY"))).ToArray();
+        ShaderUtil.allowAsyncCompilation = false;
+        // For nothing but the particles: BENCH_TAPE holds the seconds, and only Play mode is recorded.
+        var tape = Environment.GetEnvironmentVariable("BENCH_TAPE");
+        int size = string.IsNullOrEmpty(tape) ? 512 : 16; float seconds = string.IsNullOrEmpty(tape) ? 1 : float.Parse(tape);
+        Recorder.Options For(Case c, string mode)
+        {
+            var cam = MakeCamera(c, file); cam.enabled = false;
+            var top = Build(c)[0].transform.root.gameObject;
+            return new Recorder.Options { effect = top, camera = cam, file = Path.Combine(folder, c.id + "-" + mode + ".bin"), width = size, height = size, seconds = seconds, seed = 5, lossless = mode == "play" };
+        }
+        if (size > 16 && Environment.GetEnvironmentVariable("BENCH_PLAY") != "1") foreach (var c in cases)
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var o = For(c, "edit");
+            var before = o.effect.GetComponentsInChildren<ParticleSystem>(true).Select(p => p.randomSeed + "/" + p.useAutoRandomSeed + "/" + p.main.cullingMode).ToArray();
+            Debug.Log("BENCH recorded " + Recorder.Record(o));
+            var after = o.effect.GetComponentsInChildren<ParticleSystem>(true).Select(p => p.randomSeed + "/" + p.useAutoRandomSeed + "/" + p.main.cullingMode).ToArray();
+            if (!o.effect.activeSelf || !before.SequenceEqual(after) || EditorSceneManager.GetActiveScene().rootCount != 3 || File.Exists(o.file + ".part")) Debug.Log("BENCH error CS: " + c.id + " left the scene changed, active " + o.effect.activeSelf + ", roots " + EditorSceneManager.GetActiveScene().rootCount);
+        }
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        new GameObject("Runner").AddComponent<BenchRunner>();
+        EditorSettings.enterPlayModeOptionsEnabled = true;
+        EditorSettings.enterPlayModeOptions = EnterPlayModeOptions.DisableDomainReload | EnterPlayModeOptions.DisableSceneReload;
+        int next = 0, warmup = 5;
+        GameObject was = null, eye = null;
+        Recorder.Options ready = null;
+        BenchRunner.Tick = () =>
+        {
+            if (warmup-- > 0 || Recorder.Busy) return;
+            if (ready != null) { var o = ready; ready = null; Recorder.RecordPlaying(o, (made, e) => Debug.Log("BENCH recorded " + (e == null ? made : "error CS: " + e))); return; }
+            if (was) UnityEngine.Object.DestroyImmediate(was);
+            if (eye) UnityEngine.Object.DestroyImmediate(eye);
+            foreach (var l in UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None)) UnityEngine.Object.DestroyImmediate(l.gameObject);
+            if (next == cases.Length) { BenchRunner.Tick = null; Debug.Log("BENCH done, step back to " + Time.captureDeltaTime); EditorApplication.Exit(0); return; }
+            ready = For(cases[next++], "play");
+            was = ready.effect; eye = ready.camera.gameObject;
+            // Unity takes in new surroundings a frame late.
+            warmup = 3;
+        };
+        EditorApplication.EnterPlaymode();
+    }
+
     /// <summary>One step per rendered frame.</summary>
     static IEnumerable<bool> Play(Queue<Case> cases, CaseFile file, string output, List<Result> results)
     {

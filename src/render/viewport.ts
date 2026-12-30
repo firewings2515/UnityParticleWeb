@@ -32,6 +32,7 @@ export class Viewport {
   private halfHeight = 0;
   private aspect = 1;
   private turn: THREE.Quaternion | null = null;
+  private fixed: { width: number; height: number } | null = null;
   camera: AnyCamera = this.perspective;
   readonly renderer: THREE.WebGLRenderer;
   readonly grid = new THREE.GridHelper(20, 20, 0x777777, 0x555555);
@@ -96,6 +97,10 @@ export class Viewport {
     p.updateProjectionMatrix(); o.updateProjectionMatrix();
   }
 
+  /** Draws this many pixels, whatever room there is on the page. Null: as many as fit. */
+  set resolution(r: { width: number; height: number } | null) { this.fixed = r; this.resize(); }
+  setClip(near: number, far: number) { for (const c of [this.perspective, this.parallel]) { c.near = near; c.far = far; } this.project(); }
+
   get orthographic() { return this.camera === this.parallel; }
   set orthographic(on: boolean) {
     if (on === this.orthographic) return;
@@ -147,16 +152,19 @@ export class Viewport {
   }
 
   private resize() {
-    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
-    this.renderer.setSize(w, h);
+    const w = this.fixed?.width ?? Math.max(1, this.host.clientWidth), h = this.fixed?.height ?? Math.max(1, this.host.clientHeight);
+    this.renderer.setPixelRatio(this.fixed ? 1 : Math.min(devicePixelRatio, 2));
+    this.renderer.setSize(w, h, !this.fixed);
+    if (this.fixed) this.renderer.domElement.style.width = this.renderer.domElement.style.height = '100%';
     const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.target.setSize(s.x, s.y);
     this.aspect = w / h;
     this.project();
   }
 
-  render() {
-    this.pass.render(this.renderer, this.scene, this.camera, this.target);
+  /** `ghosts`: see ScenePass. */
+  render(ghosts: readonly THREE.Object3D[] = []) {
+    this.pass.render(this.renderer, this.scene, this.camera, this.target, ghosts);
     this.renderer.render(this.screen, this.screenCamera);
   }
 

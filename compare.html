@@ -13,6 +13,7 @@
     <button id="open">開啟特效</button><input hidden type="file" id="effect" accept=".json">
     <button id="load">載入參考影格</button><input hidden type="file" id="capture" accept=".bin">
     <button hidden id="clear">移除參考</button>
+    <label>Seed <input id="seed" type="number" step="1" min="0" placeholder="依特效" title="所有圖層改用這個 Seed 加上圖層順序；留空時依特效設定，或依錄製檔"></label>
     <a href="./">回編輯器</a>
   </header>
   <main>
@@ -26,9 +27,15 @@
     </section>
   </main>
   <div id="message" role="status"></div>
+  <div id="layers" hidden></div>
   <div class="tools">
     <output id="frame"></output>
     <span id="hint">← → 逐幀 · 拖曳平移 · 滾輪縮放</span>
+    <output id="score"></output>
+    <button id="table" aria-expanded="false" title="每層的粒子數、要不要畫、網格大小">圖層</button>
+    <button id="heat" aria-pressed="false" hidden title="左側改成兩邊的差異：黑色相同，藍色在 8/255 以內，綠到紅越來越大">熱圖</button>
+    <button id="boxes" aria-pressed="false" title="畫出每顆 Mesh 粒子的網格範圍，Pivot 以它的大小為單位">Mesh Bounds</button>
+    <button id="camera">相機</button><label hidden id="follows"><input type="checkbox" id="follow" checked> 同步相機</label><label hidden id="replays" title="直接畫 Unity 錄下的粒子，不用網頁自己的模擬：還有差異的話，問題在材質、Mesh 或渲染"><input type="checkbox" id="replay"> Unity 粒子回放</label>
     <button id="rotate">轉向</button><button id="minus" aria-label="縮小">−</button>
     <button id="reset" title="重設視角">100%</button><button id="plus" aria-label="放大">＋</button>
   </div>

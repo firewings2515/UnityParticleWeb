@@ -56,7 +56,7 @@ function vertexOf(t: Translated, streams: readonly VertexStream[], trail: boolea
   for (let i = 0; i < 8; i++) sets.push(`hz_uv[${i}] = ${i * 4 < numbers.length ? `vec4(${[0, 1, 2, 3].map(k => numbers[i * 4 + k] ?? (k === 3 ? '1.0' : '0.0')).join(', ')})` : i ? `hz_uv[${i - 1}]` : 'vec4(0.0, 0.0, 0.0, 1.0)'};`);
   const own = (trail ? trailShader : vertexShader).replace(/^out /gm, '').replace('void main()', 'void hz_particle()');
   return `${trail ? '' : '#define OWN_SHADER true\n'}${own}
-${trail ? 'in vec3 tCenter, tNext, tPrevious, tLine, tAlong;' : 'in vec4 iCustom1, iCustom2, iRandom;\nin vec3 iLife;\nvec3 hz_axis() { return uMode == 4 ? iMesh.xyz : vec3(0.0, 0.0, 1.0); }'}
+${trail ? 'in vec3 tCenter, tNext, tPrevious, tLine, tAlong;' : 'in vec4 iCustom1, iCustom2, iRandom;\nin vec3 iLife;\nvec3 hz_axis() { return iMesh.xyz; }'}
 ${numbers.some(n => n.includes('hz_record')) ? `uniform highp sampler2D uRecords;
 vec4 hz_record(int k) { int row = ${trail ? 'int(tLine.z + 0.5)' : 'gl_InstanceID'}; return texelFetch(uRecords, ivec2(row % ${RECORDS_ACROSS} * 11 + k, row / ${RECORDS_ACROSS}), 0); }` : ''}
 // Two bytes to a number: one before the point and one after it.
@@ -144,9 +144,12 @@ export function customMaterial(now: THREE.ShaderMaterial, m: MaterialConfig, cfg
 /** Whether it was made for a shader of the effect's own. */
 export const wasCustom = (mat: THREE.ShaderMaterial) => !!mat.userData.made;
 
+/** What shaders read as _Time when an effect starts. */
+export const clock = { start: 0 };
 /** Puts the values of the material into its uniforms, and its render state in place.
  *  `sheet`, the texture of the sprites, takes the place of the main one: that marked as such, else _MainTex (measured, docs/BENCH.md). */
 export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: number, sheet = '') {
+  time += clock.start;
   const { result, pass } = mat.userData.made as Made, shader = loaded(m.shader)?.shader, t = result.ok?.passes[pass];
   mat.userData.needsScene = !!t?.needsScene;
   mat.transparent = renderQueue(m) > 2500;

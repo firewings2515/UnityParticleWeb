@@ -15,13 +15,14 @@ import { touches } from './trigger';
 export const FIXED_STEP = 1 / 60;
 /** Unity's default Maximum Particle Timestep: a longer step is split up. */
 const MAX_STEP = 0.03;
-const PREWARM_STEP = 0.02;
+/** Measured from where prewarmed particles are: a hair less than 0.02, so that 50 of them fit into a second. */
+const PREWARM_STEP = Math.fround(0.02) - 3 * 2 ** -29;
 const GRAVITY = -9.81;
-const FIELDS = 40;
+export const FIELDS = 40;
 /** Numbers in a record: eleven texels of what only vertex streams ask for, see `record`. */
 export const RECORD = 44;
 // Particle record layout. AGE is in percent of LIFE: as in Unity, its rounding decides the step of death.
-const PX = 0, PY = 1, PZ = 2, VX = 3, VY = 4, VZ = 5, AGE = 6, LIFE = 7, SIZE = 8, ROT = 9, CR = 10, CG = 11, CB = 12, CA = 13, SPIN = 14, SIZEY = 15, ROTX = 16, ROTY = 17, SIZEZ = 18,
+export const PX = 0, PY = 1, PZ = 2, VX = 3, VY = 4, VZ = 5, AGE = 6, LIFE = 7, SIZE = 8, ROT = 9, CR = 10, CG = 11, CB = 12, CA = 13, SPIN = 14, SIZEY = 15, ROTX = 16, ROTY = 17, SIZEZ = 18,
   /** Velocity the modules add for one step only, and what all velocity is multiplied by. */ AX = 19, AY = 20, AZ = 21, MOD = 22,
   /** What noise makes of the size. */ GROWX = 23, GROWY = 24, /** Velocity of the emitter at birth. */ EX = 25, EY = 26, EZ = 27,
   /** Whether the ring buffer has given its place to another one: it only lives out its time. */ OUT = 28,
@@ -69,6 +70,8 @@ interface Link { from: ParticleSim; to: ParticleSim; cfg: SubEmitter; feeds: Map
 interface Origin { source: Source; pace: Vec3; /** Turns from simulation space to the world, facing where the source goes. */ matrix: Mat3; cfg: SubEmitter }
 
 const f32 = Math.fround;
+/** Seconds as percent of a lifetime. Measured bit by bit, as is the birth of particles in emit(): the rounding decides in which step one dies. */
+const share = (seconds: number, life: number) => f32(f32(f32(seconds) * 100) / f32(life));
 /** Not quite 1/100: it decides which sheet frame shows on a boundary, as in Unity. */
 const PERCENT = f32(0.01);
 const NONE: Vec3 = { x: 0, y: 0, z: 0 };
@@ -88,8 +91,8 @@ const shortOf = (c: MinMaxCurve): MinMaxCurve => (c.constantMin <= SHORT && c.co
 export class ParticleSim {
   count = 0;
   time = 0;
-  private data = new Float32Array(0);
-  private seeds = new Uint32Array(0);
+  protected data = new Float32Array(0);
+  protected seeds = new Uint32Array(0);
   private capacity = 0;
   /** How many particles may be alive, and whose turn it is to be replaced in a ring buffer. */
   private limitCount = 0;
@@ -102,7 +105,7 @@ export class ParticleSim {
   private vertex = 0;
   /** Moves the emitter on its own, as something in the game would; for the preview. */
   path: ((time: number) => Vec3) | null = null;
-  private rng = new Rng(0);
+  protected rng = new Rng(0);
   seed = 0;
   private spawned = 0;
   private emitTime = 0;
@@ -117,6 +120,10 @@ export class ParticleSim {
   private edgeSpeed = 0;
   /** Prewarming in Local space follows the exact path instead of adding up steps. */
   private exact = false;
+  /** Prewarming runs for whole cycles. */
+  private whole = false;
+  /** Age of each particle, in percent, by the end of that; -1 if it does not live that long. */
+  private ages: number[] = [];
   private warming = false;
   /** While prewarming that way: how long it still goes on after this step. */
   private ahead = 0;
@@ -141,9 +148,9 @@ export class ParticleSim {
   private col: Color = { r: 0, g: 0, b: 0, a: 0 };
   private tint: Color = { r: 0, g: 0, b: 0, a: 0 };
   private order: number[] = [];
-  private sortKey = new Float32Array(0);
+  protected sortKey = new Float32Array(0);
 
-  private space!: Space;
+  protected space!: Space;
   /** Gravity in simulation space. */
   private down!: Vec3;
 
@@ -190,7 +197,7 @@ export class ParticleSim {
   /** The node whose renderer it emits from. */
   private host: ParticleSim | null = null;
   /** That renderer now. It takes the place of the system's own transform in everything but the size of the particles. */
-  private outlet: Outlet | null = null;
+  protected outlet: Outlet | null = null;
   /** What it emits from, unless that is just a formula. */
   surface: Surface | undefined;
   /** Where the system is in the world, or the renderer that it emits from. */
@@ -198,7 +205,7 @@ export class ParticleSim {
   /** From simulation space to the world. */
   get toWorld(): Space { this.locate(); return this.space; }
 
-  private locate() {
+  protected locate() {
     const s = this.cfg.shape;
     this.outlet = !s.enabled || !(s.shapeType in FROM_RENDERER) ? null : this.host ? outletOf(this.cfg, this.host, this.time) : noOutlet(this.place);
     this.surface = this.outlet ?? ownSurface(s);
@@ -233,25 +240,25 @@ export class ParticleSim {
       // Runs for the longest lifetime and ends where a cycle does.
       const span = maxOf(m.startLifetime);
       this.cycle = 1;
-      this.emitTime = f32(Math.ceil(span / m.duration - 1e-6) * m.duration - span);
+      const over = f32(f32(span) % f32(m.duration));
+      this.whole = !over;
+      this.emitTime = over ? f32(f32(m.duration) - over) : 0;
       if (!this.feeding.length && predictable(this.cfg) && m.ringBufferMode === 'Disabled') {
-        const steps = Math.floor(span / PREWARM_STEP + 1e-4);
+        // Counts down what remains; what is less than a step waits until after the first frame.
+        const left = [f32(span)];
+        while (left[left.length - 1] >= PREWARM_STEP) left.push(f32(left[left.length - 1] - PREWARM_STEP));
+        const steps = left.length - 1;
         this.exact = true;
         this.ensureCapacity();
-        const start = this.emitTime;
         for (let i = 0; i < steps; i++) {
-          // No rounding builds up here, unlike in the running clock.
-          this.emitTime = (start + i * PREWARM_STEP) % m.duration;
-          if (m.duration - this.emitTime < 1e-6) this.emitTime = 0;
-          this.ahead = (steps - 1 - i) * PREWARM_STEP;
+          this.ahead = left[i + 1] - left[steps];
           this.substep(PREWARM_STEP);
         }
         this.exact = false;
-        // Measured: what falls due right on the end waits for the next step.
-        this.accumulator = f32(this.accumulator + 1e-6);
-        this.rest = span - steps * PREWARM_STEP;
-        if (this.rest < 1e-6) this.rest = 0;
-        this.emitTime = f32(m.duration - Math.max(this.rest, 1e-6));
+        // Measured: next to nothing is dropped, and ages come from the time since birth, not from adding up steps.
+        this.rest = left[steps] < 1e-6 ? 0 : left[steps];
+        this.ages.forEach((age, i) => { this.data[i * FIELDS + AGE] = age < 0 ? 100 : age; this.data[i * FIELDS + DEAD] = age < 0 ? 1 : 0; });
+        this.ages.length = 0;
       } else { this.warming = true; this.advance(span); this.warming = false; }
     } else {
       this.emitTime = f32(-Math.max(0, evalMinMax(m.startDelay, 0, this.rng.next())));
@@ -268,12 +275,13 @@ export class ParticleSim {
     this.time += FIXED_STEP;
     if (!this.cfg.particles) return;
     this.locate();
-    if (this.rest && this.cfg.main.simulationSpeed > 0) { this.advance(this.rest); this.rest = 0; }
-    const dt = FIXED_STEP * this.cfg.main.simulationSpeed, to = this.home.position, from = this.was ?? to;
+    const dt = f32(f32(FIXED_STEP) * f32(this.cfg.main.simulationSpeed)), to = this.home.position, from = this.was ?? to;
     this.pace = dt > 0 ? { x: (to.x - from.x) / dt, y: (to.y - from.y) / dt, z: (to.z - from.z) / dt } : NONE;
     this.emitter = from;
     this.events.length = 0;
     this.advance(dt);
+    // Measured: what prewarming left over comes after the first step.
+    if (this.rest && dt > 0) { this.advance(this.rest); this.rest = 0; }
     this.noted ||= this.count > 0;
     this.emitter = this.was = to;
     // Measured: what happens during the step comes before Birth.
@@ -304,7 +312,8 @@ export class ParticleSim {
     this.ensureCapacity();
     if (dt <= 0) return;
     const n = Math.ceil(f32(f32(dt) / f32(MAX_STEP)));
-    for (let i = 0; i < n; i++) this.substep(dt / n);
+    dt = f32(f32(dt) / n);
+    for (let i = 0; i < n; i++) this.substep(dt);
   }
 
   /** Measured: Unity keeps account of the noise only once it has drawn particles that ask for it. */
@@ -314,8 +323,8 @@ export class ParticleSim {
   /** Length of the last small step. */
   private lag = 0;
   /** Custom data as Unity has it: from where the particle was one small step ago (measured, docs/BENCH.md). */
-  private custom(which: 0 | 1, seed: number, t: number, out: Float32Array, at: number) {
-    const c = this.cfg.customData, s = which ? c.custom2 : c.custom1;
+  protected custom(which: 0 | 1, i: number, t: number, out: Float32Array, at: number) {
+    const seed = this.seeds[i], c = this.cfg.customData, s = which ? c.custom2 : c.custom1;
     out[at] = out[at + 1] = out[at + 2] = out[at + 3] = 0;
     if (!c.enabled || s.customMode === 'Disabled') return;
     if (s.customMode === 'Color') {
@@ -333,7 +342,7 @@ export class ParticleSim {
     if (this.cfg.noise.enabled) this.scroll += evalMinMax(this.cfg.noise.scrollSpeed, this.cycleTime(this.clock), 1) * dt;
     this.now += dt;
     const d = this.data;
-    for (let i = 0; i < this.count; i++) d[i * FIELDS + AGE] += f32(f32(dt) * f32(100 / d[i * FIELDS + LIFE]));
+    for (let i = 0; i < this.count; i++) d[i * FIELDS + AGE] += share(dt, d[i * FIELDS + LIFE]);
     const ring = this.cfg.main.ringBufferMode !== 'Disabled', { min, max } = this.cfg.main.ringBufferLoop;
     if (this.cfg.main.ringBufferMode === 'LoopUntilReplaced') for (let i = 0; i < this.count; i++) {
       const o = i * FIELDS + AGE, span = (max - min) * 100, over = d[o] - max * 100;
@@ -343,7 +352,7 @@ export class ParticleSim {
     // Unity works on four particles at a time, each four from the back; without sorting this order is the draw order.
     for (let block = 0; block < this.count; block += 4) {
       for (let i = Math.min(block + 3, this.count - 1); i >= block; i--) {
-        while (!this.exact && i < this.count && d[i * FIELDS + AGE] >= 100 && (!ring || d[i * FIELDS + OUT])) {
+        while (!this.exact && i < this.count && d[i * FIELDS + AGE] > 100 && (!ring || d[i * FIELDS + OUT])) {
           if (d[i * FIELDS + DEAD]) {
             if (this.lingers(i)) break;
             // Measured: its place is not free before the next step.
@@ -450,13 +459,16 @@ export class ParticleSim {
    * What a vertex stream may ask for of particle `i`, four by four: rotation speed and its place in the list; VaryingRandom; sum of the noise
    * and sheet frame; noise and blend; size and rotation; rotation about x and y, age, 1 / lifetime; velocity; StableRandom; Custom1; Custom2; axis of rotation.
    */
-  private record(i: number, out: Float32Array, at: number, lead = 0) {
+  /** Whether particles have an axis of their own to turn around; to shaders it is (0, 0, 1) otherwise. */
+  protected get axes(): boolean { return this.cfg.renderer.renderMode === 'Mesh'; }
+
+  protected record(i: number, out: Float32Array, at: number, lead = 0) {
     const d = this.data, o = i * FIELDS, c = this.cfg, seed = this.seeds[i], life = d[o + LIFE], lt = lead * c.main.simulationSpeed, t = Math.min(1, d[o + AGE] * PERCENT + lt / life), past = d[o + DEAD] ? 1 : Math.min(1, Math.max(0, t - this.lag / life));
     const over = c.rotationOverLifetime, by = c.rotationBySpeed, u = particleRandom(seed, Salt.Rotation), w = particleRandom(seed, Salt.RotationSpeed), x = by.enabled ? within(by.range, this.speed(o)) : 0;
     const spin = (k: 'x' | 'y' | 'z') => d[o + SPIN] * ((over.enabled && (k === 'z' || over.separateAxes) ? evalMinMax(over[k], past, u) : 0) + (by.enabled && (k === 'z' || by.separateAxes) ? evalMinMax(by[k], x, w) : 0));
     const f = this.frame(seed, t, Math.min(d[o + AGE] * PERCENT * life + lt, life), o), s = this.size(i, t), mod = d[o + MOD], now = (seed + Math.imul(this.ticks, 0x9e3779b9)) >>> 0;
     let v: Vec3 = { x: (d[o + VX] + d[o + AX]) * mod, y: (d[o + VY] + d[o + AY]) * mod, z: (d[o + VZ] + d[o + AZ]) * mod };
-    const own = c.renderer.renderMode === 'Mesh';
+    const own = this.axes;
     // Measured: trails, the only ones to read this, get it turned along with the system even in World space.
     v = apply(this.space.matrix, v);
     out[at] = spin('x'); out[at + 1] = spin('y'); out[at + 2] = spin('z'); out[at + 3] = i;
@@ -467,7 +479,15 @@ export class ParticleSim {
     out[at + 20] = d[o + ROTX]; out[at + 21] = d[o + ROTY]; out[at + 22] = t; out[at + 23] = 1 / life;
     out[at + 24] = v.x; out[at + 25] = v.y; out[at + 26] = v.z; out[at + 27] = 0;
     out[at + 40] = own ? d[o + KX] : 0; out[at + 41] = own ? d[o + KY] : 0; out[at + 42] = own ? d[o + KZ] : 1; out[at + 43] = 0;
-    this.custom(0, seed, past, out, at + 32); this.custom(1, seed, past, out, at + 36);
+    this.custom(0, i, past, out, at + 32); this.custom(1, i, past, out, at + 36);
+  }
+
+  /** What its shader gets as StableRandom, one of four. */
+  protected stable(i: number, k: number): number { return particleRandom(this.seeds[i], Salt.Stable + k); }
+  /** 1 if it is mirrored along x + 2 along y + 4 along z. */
+  protected mirrored(i: number, flip: Vec3): number {
+    const seed = this.seeds[i];
+    return (particleRandom(seed, Salt.FlipU) < flip.x ? 1 : 0) + (particleRandom(seed, Salt.FlipV) < flip.y ? 2 : 0) + (particleRandom(seed, Salt.FlipW) < flip.z ? 4 : 0);
   }
 
   /** Removes particle `i` for what it did with the trigger's colliders on its way from `was`. As after a collision, it is gone in the next step. */
@@ -709,9 +729,10 @@ export class ParticleSim {
    * boundary falls in, and whether a loop restarts in this step or the next (measured, docs/BENCH.md).
    */
   private emit(dt: number) {
-    const { duration, loop } = this.cfg.main, e = this.cfg.emission, spans: [from: number, to: number][] = [];
+    const { loop } = this.cfg.main, duration = f32(this.cfg.main.duration), e = this.cfg.emission, spans: [from: number, to: number][] = [];
     let from = this.emitTime, to = f32(from + f32(dt));
-    if (this.exact && Math.abs(to - duration) < 1e-6) to = duration;
+    // Measured: prewarming for whole cycles that ends a hair beyond the last one ends with it.
+    if (this.warming && this.whole && to > duration && to - duration < 1e-6) to = duration;
     if (loop) while (to >= duration) {
       spans.push([Math.max(0, from), duration]);
       from = 0; to = f32(to - duration);
@@ -734,17 +755,18 @@ export class ParticleSim {
       }
       this.accumulator = f32(all - whole);
     }
-    // Rate over Time runs through the step in one go, across the start of a new cycle.
+    // Rate over Time runs through the step in one go, across the start of a new cycle. Measured: nothing more in the step that a system without a loop ends in.
     const length = spans.reduce((sum, [a, b]) => f32(sum + f32(b - a)), 0);
-    const rate = Math.max(0, evalMinMax(e.rateOverTime, end / duration, this.rng.next()));
-    const before = this.accumulator, total = this.exact ? before + rate * length : f32(before + f32(rate * length));
-    const rated = Math.max(0, Math.floor(this.exact ? total - 1e-4 : total));
+    const u = this.rng.next(), rateAt = (t: number) => Math.max(0, evalMinMax(e.rateOverTime, t / duration, u)), rate = rateAt(end);
+    const before = this.accumulator, amount = !loop && to >= duration ? 0 : spans.reduce((sum, [a, b]) => f32(sum + f32(f32(rateAt(b)) * f32(b - a))), 0), total = f32(before + amount);
+    const rated = Math.max(0, Math.floor(total));
+    const left = f32(total - rated), one = f32(1 / amount);
     for (let k = rated; k >= 1 && births.length < this.limitCount; k--) {
-      // How long before the end of the step the k-th particle was born.
-      const ago = Math.max(0, length - (k - before) / rate);
+      // How long before the end of the step the k-th particle was born: never quite at the end.
+      const ago = f32(Math.max(1e-6, f32(f32(left + rated - k) * one)) * f32(dt - past));
       births.push({ late: past + ago, at: (loop ? (((end - ago) % duration) + duration) % duration : end - ago) / duration });
     }
-    this.accumulator = this.exact ? total - rated : f32(total - rated);
+    this.accumulator = left;
     births.push(...along.slice(0, this.limitCount - births.length));
     let tail = past + length;
     spans.forEach(([a, b], k) => {
@@ -781,13 +803,18 @@ export class ParticleSim {
       // On a boundary, a first burst belongs to the step that starts there and a repeat to the one that ends there.
       // From a source, everything belongs to the step that ends there, but for the very start.
       if (fed ? at < from || at === from && !(fed.fresh && at === fed.wait) : first ? at < from - (this.exact ? 1e-6 : 0) || at >= to - (this.exact ? 1e-6 : 0) : at <= from) continue;
-      if (this.rng.next() >= b.probability) continue;
+      // In a step that crosses the end of the cycle, Unity spreads what is left of the cycle over the whole step, but for its last 0.0001 s. Repeats get lost there.
+      const share = (duration - at) / (duration - from), across = !fed && to >= duration && this.cfg.main.loop;
+      if (across && !first) break;
+      if (this.rng.next() >= b.probability) break;
       const n = Math.round(evalMinMax(b.count, end / length % 1 || Math.min(1, end / length), this.rng.next()));
       // Measured: one at the very start, after a delay, has the whole step.
       if (fed && fed.fresh && at === fed.wait && at > 0) tail = Math.max(tail, dt - to + at);
       // First bursts start at their exact moment, repeats and the start of a new loop with the step.
-      const late = !first || this.exact || (at === 0 && again) ? dt : tail + to - at;
+      const late = !first || this.exact || (at === 0 && again) ? dt : across ? dt * (1e-4 + share * (duration - from - 1e-4)) / (duration - from) : tail + to - at;
       for (let i = 0; i < n && births.length < this.limitCount; i++) births.push({ late, at: at / length });
+      // Measured: one burst comes once in a step at most; repeats that are closer together get lost.
+      break;
     }
   }
 
@@ -855,11 +882,11 @@ export class ParticleSim {
       const distance = Math.hypot(v.x, v.y, v.z) * step, passed = distance > 0 ? Math.max(0, evalMinMax(e.rateOverDistance, u, this.rng.next())) * distance : 0;
       const rate = Math.max(0, evalMinMax(e.rateOverTime, u, this.rng.next()));
       // Both rates share what is left over; distance comes first.
-      const [along, rated] = [[passed, step], [rate * length, length]].map(([many, span]) => {
+      const [along, rated] = [[passed, step], [f32(f32(rate) * f32(length)), length]].map(([many, span]) => {
         const list: Birth[] = [];
         if (!(many > 0)) return list;
         const all = f32(feed.rest + f32(many)), whole = Math.floor(all);
-        for (let k = Math.max(1, whole - this.limitCount + 1); k <= whole; k++) list.unshift({ late: past + Math.max(0, span * (all - k) / many), at: source.t });
+        for (let k = Math.max(1, whole - this.limitCount + 1); k <= whole; k++) list.unshift({ late: past + f32(Math.max(1e-6, f32(f32(all - k) * f32(1 / f32(many)))) * f32(span)), at: source.t });
         feed.rest = f32(all - whole);
         return list;
       });
@@ -913,8 +940,11 @@ export class ParticleSim {
       // Measured: by the seconds it has left, not by a share.
       if (take.inheritLifetime) life *= s.left;
     }
-    // Prewarming that way leaves out what will not live to see the end.
-    if (this.exact ? life < late + this.ahead - 1e-5 : life <= late) return;
+    // Measured: prewarming that way keeps what does not live to see the end, unseen, until the first step.
+    const over = this.exact && share(late + this.ahead, life) > 100;
+    if (!this.exact && life <= late) return;
+    // It leaves out only four at a time, of which three may be mere draws of a random lifetime.
+    if (over && [1, 2, 3].every(k => evalMinMax(m.startLifetime, t, particleRandom(this.seed + order, Salt.Lane + k)) < late + this.ahead)) return;
 
     const { inverse, shape: k } = this.space, matrix = from ? from.matrix : this.space.matrix, e = from ? from.source.position : this.emitter;
     let p: Vec3 = { x: pos.x * k.x, y: pos.y * k.y, z: pos.z * k.z }, v: Vec3 = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };
@@ -944,7 +974,8 @@ export class ParticleSim {
     this.seeds[i] = (Math.imul(this.seed ^ 0x5bd1e995, 31) + order) >>> 0;
     d[o + PX] = p.x; d[o + PY] = p.y; d[o + PZ] = p.z;
     d[o + VX] = v.x; d[o + VY] = v.y; d[o + VZ] = v.z;
-    d[o + AGE] = late / life * 100; d[o + LIFE] = life;
+    d[o + AGE] = share(late, life); d[o + LIFE] = life;
+    if (this.exact) this.ages[i] = over ? -1 : share(late + this.ahead, life);
     d[o + SIZE] = size; d[o + ROT] = rot * flip;
     d[o + CR] = this.col.r; d[o + CG] = this.col.g; d[o + CB] = this.col.b; d[o + CA] = this.col.a;
     d[o + SPIN] = flip * Math.PI / 180;
@@ -997,7 +1028,7 @@ export class ParticleSim {
       if (last.length) { order.splice(0, n, ...order.filter(i => !gone(i)), ...last); this.drawn = n - last.length; }
     }
     const lt = lead * c.main.simulationSpeed;
-    const col = this.col, flip = c.renderer.flip;
+    const col = this.col, flip = c.renderer.flip, axes = this.axes;
     for (let k = 0; k < n; k++) {
       const i = order[k], o = i * FIELDS, seed = this.seeds[i];
       const age = Math.min(d[o + AGE] * PERCENT * d[o + LIFE] + lt, d[o + LIFE]), t = Math.min(1, d[o + AGE] * PERCENT + lt / d[o + LIFE]);
@@ -1016,13 +1047,13 @@ export class ParticleSim {
       out.velocity[k3] = v.x; out.velocity[k3 + 1] = v.y; out.velocity[k3 + 2] = v.z;
       out.misc[k4] = Math.max(0, size); out.misc[k4 + 1] = d[o + ROT]; out.misc[k4 + 2] = f[0]; out.misc[k4 + 3] = f[1];
       out.extra[k4] = Math.max(0, height); out.extra[k4 + 1] = d[o + ROTX]; out.extra[k4 + 2] = d[o + ROTY];
-      out.extra[k4 + 3] = (particleRandom(seed, Salt.FlipU) < flip.x ? 1 : 0) + (particleRandom(seed, Salt.FlipV) < flip.y ? 2 : 0) + (particleRandom(seed, Salt.FlipW) < flip.z ? 4 : 0);
-      out.mesh[k4] = d[o + KX]; out.mesh[k4 + 1] = d[o + KY]; out.mesh[k4 + 2] = d[o + KZ]; out.mesh[k4 + 3] = Math.max(0, depth);
+      out.extra[k4 + 3] = this.mirrored(i, flip);
+      out.mesh[k4] = axes ? d[o + KX] : 0; out.mesh[k4 + 1] = axes ? d[o + KY] : 0; out.mesh[k4 + 2] = axes ? d[o + KZ] : 1; out.mesh[k4 + 3] = Math.max(0, depth);
       if (out.life.length) {
         const past = d[o + DEAD] ? 1 : Math.min(1, Math.max(0, t - this.lag / d[o + LIFE]));
-        this.custom(0, seed, past, out.custom1, k4); this.custom(1, seed, past, out.custom2, k4);
+        this.custom(0, i, past, out.custom1, k4); this.custom(1, i, past, out.custom2, k4);
         out.life[k3] = t; out.life[k3 + 1] = 1 / d[o + LIFE]; out.life[k3 + 2] = f[0] + f[2];
-        for (let j = 0; j < 4; j++) out.random[k4 + j] = particleRandom(seed, Salt.Stable + j);
+        for (let j = 0; j < 4; j++) out.random[k4 + j] = this.stable(i, j);
       }
       out.color[k4] = d[o + CR] * col.r; out.color[k4 + 1] = d[o + CG] * col.g;
       out.color[k4 + 2] = d[o + CB] * col.b; out.color[k4 + 3] = d[o + CA] * col.a;
@@ -1070,9 +1101,9 @@ export class ParticleSim {
     return { x: w.x + o.x, y: w.y + o.y, z: w.z + o.z };
   }
 
-  private frameOut: [number, number, number] = [0, 0, 0];
+  protected frameOut: [number, number, number] = [0, 0, 0];
   /** [frame, next frame, blend] for texture sheet animation. */
-  private frame(seed: number, t: number, age: number, o: number): [number, number, number] {
+  protected frame(seed: number, t: number, age: number, o: number): [number, number, number] {
     const s = this.cfg.textureSheetAnimation, out = this.frameOut;
     const cut = s.sheetMode === 'Sprites';
     if (!s.enabled || (cut && !(s.sprites.length && s.spriteSheet))) { out[0] = out[1] = out[2] = 0; return out; }
