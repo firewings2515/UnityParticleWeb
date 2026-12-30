@@ -137,7 +137,7 @@ export function defaultSystem(name = 'Particle System'): ParticleSystemConfig {
     renderer: {
       enabled: true, renderMode: 'Billboard', mesh: 'builtin:Cube', cameraVelocityScale: 0, velocityScale: 0, lengthScale: 2, sortMode: 'None', sortingLayer: 'Default', sortingOrder: 0, sortingFudge: 0, maskInteraction: 'None',
       alignment: 'View', allowRoll: true, normalDirection: 1, pivot: { x: 0, y: 0, z: 0 }, flip: { x: 0, y: 0, z: 0 }, minParticleSize: 0, maxParticleSize: 0.5,
-      enableGPUInstancing: true, customStreams: false, vertexStreams: [...DEFAULT_STREAMS], trailMaterial: defaultMaterial(''),
+      enableGPUInstancing: true, customStreams: false, vertexStreams: [...DEFAULT_STREAMS], customTrailStreams: false, trailVertexStreams: [...DEFAULT_STREAMS], trailMaterial: defaultMaterial(''),
       material: defaultMaterial('builtin:Default-Particle'),
     },
   };
@@ -213,7 +213,7 @@ function merge(def: unknown, src: unknown, name = ''): unknown {
   if (name === 'curveMin' || name === 'curveMax') return keyList(src, def as Keyframe[]);
   if (name === 'gradientMin' || name === 'gradientMax') return gradientFrom(src, def as Gradient);
   if (name === 'shader') return typeof src === 'string' ? src.slice(0, 200) : def;
-  if (name === 'vertexStreams') return Array.isArray(src) ? [...new Set(src.filter((s): s is VertexStream => typeof s === 'string' && Object.hasOwn(VERTEX_STREAMS, s)))] : def;
+  if (name === 'vertexStreams' || name === 'trailVertexStreams') return Array.isArray(src) ? [...new Set(src.filter((s): s is VertexStream => typeof s === 'string' && Object.hasOwn(VERTEX_STREAMS, s)))] : def;
   if (name === 'keywords') return Array.isArray(src) ? [...new Set(src.filter((k): k is string => typeof k === 'string' && /^\w{1,200}$/.test(k)))].slice(0, 256) : [];
   if (name === 'properties') return Array.isArray(src) ? src.filter(isObj).filter(p => typeof p.name === 'string' && /^\w{1,200}$/.test(p.name)).slice(0, 1000).map((p): MaterialProperty => ({
     name: p.name as string, value: Array.isArray(p.value) && p.value.length ? p.value.slice(0, 4).map(v => num(v, 0)) : [0], texture: merge('', p.texture, 'baseMap') as string, linear: p.linear === true })) : def;

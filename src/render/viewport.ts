@@ -3,8 +3,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { ParticleSystemConfig, Vec3 } from '../core/types';
 import type { ParticleSim } from '../core/simulation';
 import { onSurface } from '../core/surface';
-import { quatEuler, rotate } from '../core/math';
-import { ScenePass, sceneUniforms } from './scenePass';
+import { quatEuler, rotate, toEuler } from '../core/math';
+import { ScenePass, sceneUniforms, type AnyCamera } from './scenePass';
 
 export type ToneMap = 'None' | 'ACES';
 
@@ -26,7 +26,13 @@ export const outputMaterial = (scene: THREE.Texture) => new THREE.ShaderMaterial
 /** Linear half-float scene buffer + final tone map / sRGB pass, like a Linear + HDR URP project. */
 export class Viewport {
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 500);
+  private perspective = new THREE.PerspectiveCamera(60, 1, 0.1, 500);
+  private parallel = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 500);
+  /** Half the height of the view, as in Unity. 0: not chosen yet. */
+  private halfHeight = 0;
+  private aspect = 1;
+  private turn: THREE.Quaternion | null = null;
+  camera: AnyCamera = this.perspective;
   readonly renderer: THREE.WebGLRenderer;
   readonly grid = new THREE.GridHelper(20, 20, 0x777777, 0x555555);
   private controls: OrbitControls;
@@ -58,6 +64,13 @@ export class Viewport {
     this.scene.add(this.grid, this.ground, this.gizmo, this.helpers);
     this.setBackground('#26282b');
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.addEventListener('change', () => {
+      // Moving and zooming must not turn the camera, which they would when it looks straight down or is tilted.
+      if ([0, 3, 6].includes((this.controls as unknown as { state: number }).state) || !this.turn) this.turn = this.camera.quaternion.clone();
+      else this.camera.quaternion.copy(this.turn);
+      // The wheel zooms an orthographic camera; here that is its Size.
+      const z = this.parallel.zoom; if (z !== 1) { this.parallel.zoom = 1; this.size = this.halfHeight / z; }
+    });
     this.resetCamera();
 
     this.output = outputMaterial(this.target.texture);
@@ -67,9 +80,50 @@ export class Viewport {
   }
 
   resetCamera() {
+    this.turn = null;
     this.camera.position.set(0, 2.4, 6.2);
     this.controls.target.set(0, 1.4, 0);
     this.controls.update();
+    if (this.orthographic) this.size = this.framed();
+  }
+
+  /** The Size that shows as much as the perspective camera does at the point it turns around. */
+  private framed() { return Math.tan(this.fov * Math.PI / 360) * this.camera.position.distanceTo(this.controls.target); }
+  private project() {
+    const p = this.perspective, o = this.parallel, h = this.halfHeight || 1;
+    p.aspect = this.aspect;
+    o.top = h; o.bottom = -h; o.right = h * this.aspect; o.left = -o.right;
+    p.updateProjectionMatrix(); o.updateProjectionMatrix();
+  }
+
+  get orthographic() { return this.camera === this.parallel; }
+  set orthographic(on: boolean) {
+    if (on === this.orthographic) return;
+    if (on) this.halfHeight ||= this.framed();
+    const next = on ? this.parallel : this.perspective;
+    next.position.copy(this.camera.position); next.quaternion.copy(this.camera.quaternion);
+    this.camera = this.controls.object = next;
+    this.project();
+  }
+  /** Unity's Orthographic Size. */
+  get size() { return this.halfHeight || this.framed(); }
+  set size(v: number) { this.halfHeight = Math.max(0.001, v); this.project(); }
+  get fov() { return this.perspective.fov; }
+  set fov(v: number) { this.perspective.fov = v; this.project(); }
+
+  /** Position and Rotation as in Unity's Inspector. */
+  get cameraPose() {
+    const q = this.camera.quaternion, tidy = (v: number) => +v.toFixed(4) + 0, e = toEuler([-q.x, -q.y, q.z, q.w]);
+    return { position: this.cameraPosition, rotation: { x: tidy(e.x), y: tidy(e.y), z: tidy(e.z) } };
+  }
+  set cameraPose({ position: p, rotation }: { position: Vec3; rotation: Vec3 }) {
+    const q = quatEuler(rotation), far = this.camera.position.distanceTo(this.controls.target), f = rotate(q, { x: 0, y: 0, z: 1 });
+    this.camera.position.set(p.x, p.y, -p.z);
+    this.camera.quaternion.set(-q[0], -q[1], q[2], q[3]);
+    this.camera.updateMatrixWorld();
+    this.turn = this.camera.quaternion.clone();
+    // Dragging goes on from here, around what is in front.
+    this.controls.target.set(p.x + f.x * far, p.y + f.y * far, -p.z - f.z * far);
   }
 
   setBackground(hex: string) { this.scene.background = new THREE.Color(hex); }
@@ -97,8 +151,8 @@ export class Viewport {
     this.renderer.setSize(w, h);
     const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.target.setSize(s.x, s.y);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.aspect = w / h;
+    this.project();
   }
 
   render() {

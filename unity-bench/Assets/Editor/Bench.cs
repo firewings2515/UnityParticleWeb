@@ -19,7 +19,7 @@ public static class Bench
     /// <summary>The whole effect goes this way: velocity * t + acceleration * t * t.</summary>
     [Serializable] class Move { public Vector3 velocity, acceleration; }
     [Serializable] class LightData { public Vector2 rotation; public string color, ambient; public float intensity; }
-    [Serializable] class Cam { public Vector3 position, target; }
+    [Serializable] class Cam { public Vector3 position, target; /* orthographic, unless 0 */ public float size; }
     // ---- results
     [Serializable] class Shot { public int step; public Parts[] systems; }
     /// <summary>12 numbers per particle, world space: position, velocity, size, rotation (degrees), colour.</summary>
@@ -184,6 +184,7 @@ public static class Bench
         cam.transform.position = c.camera.position;
         cam.transform.LookAt(c.camera.target);
         cam.fieldOfView = file.fov;
+        cam.orthographic = c.camera.size > 0; if (cam.orthographic) cam.orthographicSize = c.camera.size;
         cam.nearClipPlane = 0.1f;
         cam.farClipPlane = 500;
         cam.clearFlags = CameraClearFlags.SolidColor;

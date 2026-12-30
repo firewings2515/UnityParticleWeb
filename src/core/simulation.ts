@@ -17,13 +17,17 @@ export const FIXED_STEP = 1 / 60;
 const MAX_STEP = 0.03;
 const PREWARM_STEP = 0.02;
 const GRAVITY = -9.81;
-const FIELDS = 33;
+const FIELDS = 40;
+/** Numbers in a record: eleven texels of what only vertex streams ask for, see `record`. */
+export const RECORD = 44;
 // Particle record layout. AGE is in percent of LIFE: as in Unity, its rounding decides the step of death.
 const PX = 0, PY = 1, PZ = 2, VX = 3, VY = 4, VZ = 5, AGE = 6, LIFE = 7, SIZE = 8, ROT = 9, CR = 10, CG = 11, CB = 12, CA = 13, SPIN = 14, SIZEY = 15, ROTX = 16, ROTY = 17, SIZEZ = 18,
   /** Velocity the modules add for one step only, and what all velocity is multiplied by. */ AX = 19, AY = 20, AZ = 21, MOD = 22,
   /** What noise makes of the size. */ GROWX = 23, GROWY = 24, /** Velocity of the emitter at birth. */ EX = 25, EY = 26, EZ = 27,
   /** Whether the ring buffer has given its place to another one: it only lives out its time. */ OUT = 28,
-  /** Axis a mesh turns around. */ KX = 29, KY = 30, KZ = 31, /** Whether it touched a collider of the trigger. */ WITHIN = 32;
+  /** Axis a mesh turns around. */ KX = 29, KY = 30, KZ = 31, /** Whether it touched a collider of the trigger. */ WITHIN = 32,
+  /** What noise adds, and the sum of that over time: three each. */ PUSH = 33, SHIFT = 36,
+  /** Dead, but still in the list, where it takes a place until its trail is gone. */ DEAD = 39;
 
 /** Per-instance output, in Unity (left-handed) world space. */
 export interface InstanceBuffers {
@@ -89,6 +93,8 @@ export class ParticleSim {
   private capacity = 0;
   /** How many particles may be alive, and whose turn it is to be replaced in a ring buffer. */
   private limitCount = 0;
+  /** Places that the dead have left in this step. */
+  private held = 0;
   /** How many of what write() gave are to be drawn: the first ones. */
   drawn = 0;
   private ring = 0;
@@ -206,6 +212,7 @@ export class ParticleSim {
     this.seed = seed;
     this.rng = new Rng(seed);
     this.count = 0;
+    this.noted = false;
     this.time = 0;
     this.spawned = 0;
     this.accumulator = 0;
@@ -267,6 +274,7 @@ export class ParticleSim {
     this.emitter = from;
     this.events.length = 0;
     this.advance(dt);
+    this.noted ||= this.count > 0;
     this.emitter = this.was = to;
     // Measured: what happens during the step comes before Birth.
     for (const birth of [false, true]) for (const l of this.fedBy) if (birth === (l.cfg.type === 'Birth')) this.feed(l, FIXED_STEP * l.from.cfg.main.simulationSpeed);
@@ -299,6 +307,10 @@ export class ParticleSim {
     for (let i = 0; i < n; i++) this.substep(dt / n);
   }
 
+  /** Measured: Unity keeps account of the noise only once it has drawn particles that ask for it. */
+  private noted = false;
+  /** Small steps so far, which VaryingRandom goes by. */
+  private ticks = 0;
   /** Length of the last small step. */
   private lag = 0;
   /** Custom data as Unity has it: from where the particle was one small step ago (measured, docs/BENCH.md). */
@@ -315,6 +327,7 @@ export class ParticleSim {
 
   private substep(dt: number) {
     this.lag = dt;
+    this.ticks++;
     this.clock = this.emitTime + dt;
     this.emitter = { x: this.emitter.x + this.pace.x * dt, y: this.emitter.y + this.pace.y * dt, z: this.emitter.z + this.pace.z * dt };
     if (this.cfg.noise.enabled) this.scroll += evalMinMax(this.cfg.noise.scrollSpeed, this.cycleTime(this.clock), 1) * dt;
@@ -326,11 +339,18 @@ export class ParticleSim {
       const o = i * FIELDS + AGE, span = (max - min) * 100, over = d[o] - max * 100;
       if (over > 0 && !d[i * FIELDS + OUT]) d[o] = span > 0 ? min * 100 + over % span : max * 100;
     }
+    this.held = 0;
     // Unity works on four particles at a time, each four from the back; without sorting this order is the draw order.
     for (let block = 0; block < this.count; block += 4) {
       for (let i = Math.min(block + 3, this.count - 1); i >= block; i--) {
         while (!this.exact && i < this.count && d[i * FIELDS + AGE] >= 100 && (!ring || d[i * FIELDS + OUT])) {
-          if (this.trails.size) this.leaveTrail(i);
+          if (d[i * FIELDS + DEAD]) {
+            if (this.lingers(i)) break;
+            // Measured: its place is not free before the next step.
+            this.held++; this.kill(i); continue;
+          }
+          if (this.lingers(i)) { this.lay(i, dt); break; }
+          this.trails.delete(this.seeds[i]);
           if (this.wants('Death')) { this.integrate(i, dt); this.events.push({ type: 'Death', source: this.source(i) }); }
           this.kill(i);
         }
@@ -373,21 +393,29 @@ export class ParticleSim {
       if (!trail) continue;
       const h = this.head(i);
       extend(trail, h, this.now, c.minVertexDistance);
-      shorten(trail, this.now, trailLifetime(this.cfg, h));
+      if (!shorten(trail, this.now, trailLifetime(this.cfg, h))) this.trails.delete(this.seeds[i]);
     }
-    for (const [seed, trail] of this.trails) if (trail.ghost && !shorten(trail, this.now, trailLifetime(this.cfg, trail.ghost))) this.trails.delete(seed);
   }
-  /** A particle is about to go; its trail may stay. */
-  private leaveTrail(i: number) {
-    const seed = this.seeds[i], trail = this.trails.get(seed);
-    if (!trail) return;
-    if (this.cfg.trails.dieWithParticles || !this.cfg.trails.enabled) this.trails.delete(seed);
-    else trail.ghost = this.head(i);
+  /** Whether particle `i`, whose time is up, stays for the sake of its trail. */
+  private lingers(i: number): boolean {
+    const { trails: m, main } = this.cfg;
+    return m.enabled && !m.dieWithParticles && main.ringBufferMode === 'Disabled' && this.trails.has(this.seeds[i]);
+  }
+  private lay(i: number, dt: number) {
+    const d = this.data, o = i * FIELDS;
+    if (this.wants('Death')) {
+      const was = d.slice(o, o + FIELDS);
+      this.integrate(i, dt); this.events.push({ type: 'Death', source: this.source(i) });
+      d.set(was, o);
+    }
+    this.trails.get(this.seeds[i])!.over = true;
+    d[o + DEAD] = 1; d[o + AGE] = 100;
+    for (const k of [VX, VY, VZ, AX, AY, AZ]) d[o + k] = 0;
   }
 
   /** All trails as lines in world space. */
   lines(out: Lines, lead = 0) {
-    out.data.length = out.ends.length = 0;
+    out.data.length = out.ends.length = out.along.length = 0;
     const c = this.cfg, m = c.trails;
     if (!m.enabled || !this.count && !this.trails.size) return;
     this.locate();
@@ -402,7 +430,7 @@ export class ParticleSim {
       const d = this.data, base = Math.imul(this.seed ^ 0x5bd1e995, 31) >>> 0, born = (i: number) => (this.seeds[i] - base) >>> 0, age = (i: number) => d[i * FIELDS + AGE] * d[i * FIELDS + LIFE];
       const all = Array.from({ length: this.count }, (_, i) => i).filter(i => particleRandom(this.seeds[i], Salt.TrailRatio) < m.ratio).sort((a, b) => Math.abs(age(b) - age(a)) > 1e-3 ? age(b) - age(a) : born(a) - born(b));
       for (let k = 0; k < m.ribbonCount; k++) {
-        const heads = all.filter(i => born(i) % m.ribbonCount === k).map(i => this.head(i, lt)), pts = heads.flatMap(h => [h.x, h.y, h.z]);
+        const heads = all.filter(i => born(i) % m.ribbonCount === k).map(i => ({ ...this.head(i, lt), row: i })), pts = heads.flatMap(h => [h.x, h.y, h.z]);
         if (!heads.length) continue;
         if (m.attachRibbonsToTransform) { const e = c.main.simulationSpace === 'World' ? this.home.position : NONE; pts.push(e.x, e.y, e.z); }
         addLine(out, c, world(pts), i => heads[Math.min(i, heads.length - 1)], scale);
@@ -410,8 +438,36 @@ export class ParticleSim {
       return;
     }
     const draw = (trail: Trail, h: Head) => addLine(out, c, world(trailPoints(trail, h, this.now + lt, trailLifetime(c, h))), () => h, scale, travelledBy(trail, h));
-    for (let i = 0; i < this.count; i++) { const trail = this.trails.get(this.seeds[i]); if (trail) draw(trail, this.head(i, lt)); }
-    for (const trail of this.trails.values()) if (trail.ghost) draw(trail, trail.ghost);
+    for (let i = 0; i < this.count; i++) { const trail = this.trails.get(this.seeds[i]); if (trail) draw(trail, { ...this.head(i, lt), row: i }); }
+  }
+
+  /** The records of all particles, in the order drawn last or as they are kept. */
+  records(out: Float32Array, drawn: boolean, lead = 0) {
+    this.locate();
+    for (let n = 0; n < this.count; n++) this.record(drawn ? this.order[n] : n, out, n * RECORD, lead);
+  }
+  /**
+   * What a vertex stream may ask for of particle `i`, four by four: rotation speed and its place in the list; VaryingRandom; sum of the noise
+   * and sheet frame; noise and blend; size and rotation; rotation about x and y, age, 1 / lifetime; velocity; StableRandom; Custom1; Custom2; axis of rotation.
+   */
+  private record(i: number, out: Float32Array, at: number, lead = 0) {
+    const d = this.data, o = i * FIELDS, c = this.cfg, seed = this.seeds[i], life = d[o + LIFE], lt = lead * c.main.simulationSpeed, t = Math.min(1, d[o + AGE] * PERCENT + lt / life), past = d[o + DEAD] ? 1 : Math.min(1, Math.max(0, t - this.lag / life));
+    const over = c.rotationOverLifetime, by = c.rotationBySpeed, u = particleRandom(seed, Salt.Rotation), w = particleRandom(seed, Salt.RotationSpeed), x = by.enabled ? within(by.range, this.speed(o)) : 0;
+    const spin = (k: 'x' | 'y' | 'z') => d[o + SPIN] * ((over.enabled && (k === 'z' || over.separateAxes) ? evalMinMax(over[k], past, u) : 0) + (by.enabled && (k === 'z' || by.separateAxes) ? evalMinMax(by[k], x, w) : 0));
+    const f = this.frame(seed, t, Math.min(d[o + AGE] * PERCENT * life + lt, life), o), s = this.size(i, t), mod = d[o + MOD], now = (seed + Math.imul(this.ticks, 0x9e3779b9)) >>> 0;
+    let v: Vec3 = { x: (d[o + VX] + d[o + AX]) * mod, y: (d[o + VY] + d[o + AY]) * mod, z: (d[o + VZ] + d[o + AZ]) * mod };
+    const own = c.renderer.renderMode === 'Mesh';
+    // Measured: trails, the only ones to read this, get it turned along with the system even in World space.
+    v = apply(this.space.matrix, v);
+    out[at] = spin('x'); out[at + 1] = spin('y'); out[at + 2] = spin('z'); out[at + 3] = i;
+    for (let k = 0; k < 4; k++) { out[at + 4 + k] = particleRandom(now, Salt.Varying + k); out[at + 28 + k] = particleRandom(seed, Salt.Stable + k); }
+    for (let k = 0; k < 3; k++) { out[at + 8 + k] = d[o + SHIFT + k]; out[at + 12 + k] = d[o + PUSH + k]; }
+    out[at + 11] = d[o + DEAD] ? 0 : f[0] + f[2]; out[at + 15] = d[o + DEAD] ? 0 : f[2];
+    out[at + 16] = Math.max(0, s.x); out[at + 17] = Math.max(0, s.y); out[at + 18] = Math.max(0, s.z); out[at + 19] = d[o + ROT];
+    out[at + 20] = d[o + ROTX]; out[at + 21] = d[o + ROTY]; out[at + 22] = t; out[at + 23] = 1 / life;
+    out[at + 24] = v.x; out[at + 25] = v.y; out[at + 26] = v.z; out[at + 27] = 0;
+    out[at + 40] = own ? d[o + KX] : 0; out[at + 41] = own ? d[o + KY] : 0; out[at + 42] = own ? d[o + KZ] : 1; out[at + 43] = 0;
+    this.custom(0, seed, past, out, at + 32); this.custom(1, seed, past, out, at + 36);
   }
 
   /** Removes particle `i` for what it did with the trigger's colliders on its way from `was`. As after a collision, it is gone in the next step. */
@@ -457,6 +513,13 @@ export class ParticleSim {
 
   private integrate(i: number, dt: number, born = false) {
     const d = this.data, o = i * FIELDS, c = this.cfg, seed = this.seeds[i], life = d[o + LIFE];
+    if (d[o + DEAD]) {
+      d[o + AGE] = 100;
+      // Measured: all it does is turn.
+      const r = c.rotationOverLifetime, k = d[o + SPIN] * dt, u = particleRandom(seed, Salt.Rotation);
+      if (r.enabled) { d[o + ROT] += k * evalMinMax(r.z, 1, u); if (r.separateAxes) { d[o + ROTX] += k * evalMinMax(r.x, 1, u); d[o + ROTY] += k * evalMinMax(r.y, 1, u); } }
+      return;
+    }
     const t = d[o + AGE] * PERCENT, rand = (salt: Salt) => particleRandom(seed, salt);
     const was: Vec3 = { x: d[o + PX], y: d[o + PY], z: d[o + PZ] };
     const half = this.exact ? dt / 2 : 0, vx = d[o + VX], vy = d[o + VY], vz = d[o + VZ];
@@ -484,7 +547,7 @@ export class ParticleSim {
     const mod = c.velocityOverLifetime.enabled ? evalMinMax(c.velocityOverLifetime.speedModifier, at, rand(Salt.SpeedModifier)) : 1;
     const a = this.animated(i, at, dt * mod, born);
     let turn = NONE;
-    if (c.noise.enabled) turn = this.noise(i, at, a);
+    if (c.noise.enabled) turn = this.noise(i, at, a, dt);
     if (c.limitVelocityOverLifetime.enabled) this.limit(o, at, dt, a, width, rand);
     d[o + AX] = a.x; d[o + AY] = a.y; d[o + AZ] = a.z; d[o + MOD] = mod;
     d[o + PX] += ((d[o + VX] + a.x) * dt - (d[o + VX] - vx) * half) * mod; d[o + PY] += ((d[o + VY] + a.y) * dt - (d[o + VY] - vy) * half) * mod; d[o + PZ] += ((d[o + VZ] + a.z) * dt - (d[o + VZ] - vz) * half) * mod;
@@ -574,7 +637,7 @@ export class ParticleSim {
   }
 
   /** Adds noise to the velocity `a` and sets what it does to the size; returns degrees per second. */
-  private noise(i: number, at: number, a: Vec3): Vec3 {
+  private noise(i: number, at: number, a: Vec3, dt: number): Vec3 {
     const c = this.cfg, z = c.noise, d = this.data, o = i * FIELDS, seed = this.seeds[i], w = this.noiseAt, n = { x: 0, y: 0, z: 0 };
     let f = z.frequency, k = 1, sum = 0;
     for (let q = 0; q < z.octaveCount; q++) {
@@ -589,6 +652,10 @@ export class ParticleSim {
     };
     const s = z.separateAxes;
     n.x = one(n.x, z.remap, z.strength); n.y = one(n.y, s ? z.remapY : z.remap, s ? z.strengthY : z.strength); n.z = one(n.z, s ? z.remapZ : z.remap, s ? z.strengthZ : z.strength);
+    if (this.noted) {
+      d[o + PUSH] = n.x; d[o + PUSH + 1] = n.y; d[o + PUSH + 2] = n.z;
+      d[o + SHIFT] += n.x * dt; d[o + SHIFT + 1] += n.y * dt; d[o + SHIFT + 2] += n.z * dt;
+    }
     const move = evalMinMax(z.positionAmount, at, particleRandom(seed, Salt.NoisePosition));
     a.x += n.x * move; a.y += n.y * move; a.z += n.z * move;
     const grow = evalMinMax(z.sizeAmount, at, particleRandom(seed, Salt.NoiseSize)) / 2, spin = evalMinMax(z.rotationAmount, at, particleRandom(seed, Salt.NoiseRotation)) / 2;
@@ -701,7 +768,7 @@ export class ParticleSim {
   /** Bursts in `from`..`to` of a cycle; `tail` is what remains of the step after it, `end` the clock once the step is over. */
   /** In what order `n` newborns go in: fills up the last group of four, then adds the rest. Without room for all, the latest get in. */
   private places(n: number): number[] {
-    const ring = this.cfg.main.ringBufferMode !== 'Disabled', fits = ring ? n : Math.min(n, Math.max(0, this.limitCount - this.count)), head = Math.min(fits, (4 - this.count % 4) % 4);
+    const ring = this.cfg.main.ringBufferMode !== 'Disabled', fits = ring ? n : Math.min(n, Math.max(0, this.limitCount - this.count - this.held)), head = Math.min(fits, (4 - this.count % 4) % 4);
     return Array.from({ length: fits }, (_, i) => i < head ? fits - head + i : i - head);
   }
 
@@ -769,6 +836,7 @@ export class ParticleSim {
     }
     const alive = new Set<number>();
     for (let i = 0; i < from.count; i++) {
+      if (from.data[i * FIELDS + DEAD]) continue;
       const source = from.source(i), v = source.velocity;
       alive.add(source.key);
       let feed = feeds.get(source.key), step = dt;
@@ -880,6 +948,7 @@ export class ParticleSim {
     d[o + SIZE] = size; d[o + ROT] = rot * flip;
     d[o + CR] = this.col.r; d[o + CG] = this.col.g; d[o + CB] = this.col.b; d[o + CA] = this.col.a;
     d[o + SPIN] = flip * Math.PI / 180;
+    d.fill(0, o + PUSH, o + FIELDS);
     d[o + SIZEY] = height; d[o + ROTX] = rx * flip + ax; d[o + ROTY] = ry * flip + ay;
     d[o + SIZEZ] = depth; d[o + GROWX] = d[o + GROWY] = 1;
     d[o + OUT] = d[o + WITHIN] = 0;
@@ -922,10 +991,10 @@ export class ParticleSim {
       order.sort((a, b) => key[b] - key[a]);
     }
     this.drawn = n;
-    if (c.collision.enabled || c.trigger.enabled) {
-      // One that a collision or trigger removed still counts in this step, but is not drawn any more.
-      const gone = (i: number) => d[i * FIELDS + AGE] >= 100 && (c.main.ringBufferMode === 'Disabled' || d[i * FIELDS + OUT] > 0), out = order.filter(gone);
-      if (out.length) { order.splice(0, n, ...order.filter(i => !gone(i)), ...out); this.drawn = n - out.length; }
+    if (c.collision.enabled || c.trigger.enabled || (c.trails.enabled && !c.trails.dieWithParticles)) {
+      // One that a collision or trigger removed still counts in this step, and one with a trail until that is gone, but neither is drawn any more.
+      const gone = (i: number) => d[i * FIELDS + AGE] >= 100 && (out.bytes || !d[i * FIELDS + DEAD]) && (c.main.ringBufferMode === 'Disabled' || d[i * FIELDS + OUT] > 0), last = order.filter(gone);
+      if (last.length) { order.splice(0, n, ...order.filter(i => !gone(i)), ...last); this.drawn = n - last.length; }
     }
     const lt = lead * c.main.simulationSpeed;
     const col = this.col, flip = c.renderer.flip;
@@ -950,7 +1019,7 @@ export class ParticleSim {
       out.extra[k4 + 3] = (particleRandom(seed, Salt.FlipU) < flip.x ? 1 : 0) + (particleRandom(seed, Salt.FlipV) < flip.y ? 2 : 0) + (particleRandom(seed, Salt.FlipW) < flip.z ? 4 : 0);
       out.mesh[k4] = d[o + KX]; out.mesh[k4 + 1] = d[o + KY]; out.mesh[k4 + 2] = d[o + KZ]; out.mesh[k4 + 3] = Math.max(0, depth);
       if (out.life.length) {
-        const past = Math.min(1, Math.max(0, t - this.lag / d[o + LIFE]));
+        const past = d[o + DEAD] ? 1 : Math.min(1, Math.max(0, t - this.lag / d[o + LIFE]));
         this.custom(0, seed, past, out.custom1, k4); this.custom(1, seed, past, out.custom2, k4);
         out.life[k3] = t; out.life[k3 + 1] = 1 / d[o + LIFE]; out.life[k3 + 2] = f[0] + f[2];
         for (let j = 0; j < 4; j++) out.random[k4 + j] = particleRandom(seed, Salt.Stable + j);
@@ -972,7 +1041,7 @@ export class ParticleSim {
       const { center: c } = meshSize(spriteMesh(s.sprite, s.pixelsPerUnit, s.pivot, s.meshType)), p = apply(matrix, { x: turn && s.flipX ? -c.x : c.x, y: turn && s.flipY ? -c.y : c.y, z: 0 });
       return { x: p.x + o.x, y: p.y + o.y, z: p.z + o.z };
     }
-    const { matrix, position: o, size } = this.space;
+    const { matrix, position: o } = this.space;
     if (this.outlet?.lost) return o;
     if (predictable(this.cfg) && !this.fedBy.length && !this.feeding.length) {
       const b = predictedBounds(this.cfg, this.down, this.space.shape, this.space.inverse, this.surface);
@@ -983,7 +1052,7 @@ export class ParticleSim {
     for (let i = 0; i < this.count; i++) {
       const o = i * FIELDS, speed = r.renderMode === 'Stretch' ? this.speed(o) : 0;
       // A stretched particle reaches back from its position.
-      const tail = speed > 0 ? (r.lengthScale * d[o + SIZEY] * size.x + r.velocityScale * speed) / speed : 0;
+      const tail = speed > 0 ? (r.lengthScale * d[o + SIZE] + r.velocityScale * speed) / speed : 0;
       for (let k = 0; k < 3; k++) {
         const p = d[o + k], e = p - (d[o + VX + k] + d[o + AX + k]) * tail;
         lo[k] = Math.min(lo[k], p, e); hi[k] = Math.max(hi[k], p, e);

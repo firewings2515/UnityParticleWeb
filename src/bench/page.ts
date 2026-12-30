@@ -1,7 +1,7 @@
 import { effectSystem, get, loadEffect } from '../pixelfx/library';
 import { fmt, h } from '../ui/dom';
 import { buildCases, PIXELFX_CASES, pixelfxCases, SIZE, type BenchCase } from './cases';
-import { compareDistributions, compareImages, compareParticles, FIELDS, ksLimit } from './compare';
+import { compareColours, compareDistributions, compareImages, compareParticles, FIELDS, ksLimit } from './compare';
 import { loadCharacters } from './models';
 import { benchShaders, loadSamples, loadShaders } from './shaderCases';
 import { setShaders } from '../shader/registry';
@@ -28,6 +28,7 @@ async function check(c: BenchCase, unity: UnityReport['results'][number]): Promi
     const image = await unityImage(`${c.id}-${web.step}.png`), d = compareImages(web.pixels, image.data, bg);
     out.push({ step: web.step, web, unity: image, ...d });
     if (!c.random && d.bad > (c.slack ?? 0.02)) notes.push(`第 ${web.step} 步畫面有 ${(d.bad * 100).toFixed(1)}% 像素不同`);
+    if (c.colours) { const n = unity.shots[i].systems[0].count, limit = ksLimit(n, n); compareColours(web.pixels, image.data, SIZE, bg).forEach((v, k) => { if (v > limit) notes.push(`第 ${web.step} 步 ${'RGB'[k]} 分布距離 ${fmt(v)}`); }); }
     unity.shots?.[i]?.systems.forEach((u, k) => {
       const w = web.systems[k], where = `第 ${web.step} 步${c.systems.length > 1 ? ` ${c.systems[k].name}` : ''}`;
       if (Math.abs(u.count - w.count) > (c.random ? 4 * Math.sqrt(u.count) : 0)) notes.push(`${where} 粒子數 Unity ${u.count}、網頁 ${w.count}`);

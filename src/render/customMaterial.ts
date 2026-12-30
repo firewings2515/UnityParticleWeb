@@ -4,7 +4,7 @@ import { propertyOf, loaded, renderQueue, shaderResult, type Result } from '../s
 import { renderState } from '../shader/shaderlab';
 import type { Translated } from '../shader/translate';
 import { createParticleMaterial, trailShader, vertexShader } from './particleMaterial';
-import { sceneUniforms } from './scenePass';
+import { sceneUniforms, type AnyCamera } from './scenePass';
 import { getTexture } from './textures';
 
 /** What each stream puts into the vertices, number by number (measured, docs/BENCH.md). */
@@ -16,7 +16,25 @@ const PARTS: Record<VertexStream, string[]> = {
   StableRandomX: four('iRandom', 1), StableRandomXY: four('iRandom', 2), StableRandomXYZ: four('iRandom', 3), StableRandomXYZW: four('iRandom', 4),
   Custom1X: four('iCustom1', 1), Custom1XY: four('iCustom1', 2), Custom1XYZ: four('iCustom1', 3), Custom1XYZW: four('iCustom1', 4),
   Custom2X: four('iCustom2', 1), Custom2XY: four('iCustom2', 2), Custom2XYZ: four('iCustom2', 3), Custom2XYZW: four('iCustom2', 4),
+  RotationSpeed: noted(2, 1), RotationSpeed3D: noted(0, 3), VaryingRandomX: noted(4, 1), VaryingRandomXY: noted(4, 2), VaryingRandomXYZ: noted(4, 3), VaryingRandomXYZW: noted(4, 4),
+  NoiseSumX: noted(8, 1), NoiseSumXY: noted(8, 2), NoiseSumXYZ: noted(8, 3), NoiseImpulseX: noted(12, 1), NoiseImpulseXY: noted(12, 2), NoiseImpulseXYZ: noted(12, 3),
+  MeshIndex: ['0.0'], ParticleIndex: noted(3, 1), ColorPackedAsTwoFloats: ['hz_packed().x', 'hz_packed().y'], MeshAxisOfRotation: ['hz_axis().x', 'hz_axis().y', 'hz_axis().z'],
+  NextTrailCenter: ['0.0', '0.0', '0.0'], PreviousTrailCenter: ['0.0', '0.0', '0.0'], PercentageAlongTrail: ['0.0'], TrailWidth: ['0.0'],
 };
+/** What ParticleSim.records has: numbers `from` that place on. */
+function noted(from: number, n: number): string[] { return Array.from({ length: n }, (_, k) => `hz_record(${(from + k) >> 2}).${'xyzw'[(from + k) & 3]}`); }
+/** Trails carry what their particle has now, and what the line has there. */
+const TRAIL_PARTS: Record<VertexStream, string[]> = {
+  ...PARTS, UV2: ['0.0', '0.0'], AnimBlend: noted(15, 1), AnimFrame: noted(11, 1), Center: ['tCenter.x', 'tCenter.y', 'tCenter.z'], SizeX: noted(16, 1), SizeXY: noted(16, 2), SizeXYZ: noted(16, 3), Rotation: noted(19, 1), Rotation3D: [...noted(20, 2), ...noted(19, 1)],
+  Velocity: noted(24, 3), Speed: ['length(hz_record(6).xyz)'], AgePercent: noted(22, 1), InvStartLifetime: noted(23, 1), StableRandomX: noted(28, 1), StableRandomXY: noted(28, 2), StableRandomXYZ: noted(28, 3), StableRandomXYZW: noted(28, 4),
+  Custom1X: noted(32, 1), Custom1XY: noted(32, 2), Custom1XYZ: noted(32, 3), Custom1XYZW: noted(32, 4), Custom2X: noted(36, 1), Custom2XY: noted(36, 2), Custom2XYZ: noted(36, 3), Custom2XYZW: noted(36, 4),
+  MeshAxisOfRotation: noted(40, 3), NextTrailCenter: ['tNext.x', 'tNext.y', 'tNext.z'], PreviousTrailCenter: ['tPrevious.x', 'tPrevious.y', 'tPrevious.z'], PercentageAlongTrail: ['tLine.x'], TrailWidth: ['tLine.y'],
+};
+/** Records side by side in one row of their texture. */
+export const RECORDS_ACROSS = 100;
+const streamsOf = (cfg: ParticleSystemConfig, trail: boolean): VertexStream[] => { const r = cfg.renderer; return trail ? (r.customTrailStreams ? r.trailVertexStreams : TRAIL) : r.customStreams ? r.vertexStreams : TRAIL; };
+/** Whether the shader reads ParticleSim.records. */
+export const needsRecords = (cfg: ParticleSystemConfig, trail: boolean): boolean => streamsOf(cfg, trail).some(s => (trail ? TRAIL_PARTS : PARTS)[s].some(p => p.includes('hz_record')));
 function four(name: string, n: number): string[] { return ['x', 'y', 'z', 'w'].slice(0, n).map(c => `${name}.${c}`); }
 
 /** Which stream lands in which number of which TEXCOORD, as the Inspector lists them: "TEXCOORD0.zw". */
@@ -33,12 +51,16 @@ export function layout(streams: readonly VertexStream[]): string[] {
 }
 
 function vertexOf(t: Translated, streams: readonly VertexStream[], trail: boolean, instanced: boolean): string {
-  const has = (s: VertexStream) => streams.includes(s), numbers = streams.flatMap(s => PARTS[s]), sets: string[] = [];
+  const has = (s: VertexStream) => streams.includes(s), numbers = streams.flatMap(s => (trail ? TRAIL_PARTS : PARTS)[s]), sets: string[] = [];
   // What is missing in a set of numbers is 0, 0, 0, 1; a set that is missing altogether is the one before it.
   for (let i = 0; i < 8; i++) sets.push(`hz_uv[${i}] = ${i * 4 < numbers.length ? `vec4(${[0, 1, 2, 3].map(k => numbers[i * 4 + k] ?? (k === 3 ? '1.0' : '0.0')).join(', ')})` : i ? `hz_uv[${i - 1}]` : 'vec4(0.0, 0.0, 0.0, 1.0)'};`);
   const own = (trail ? trailShader : vertexShader).replace(/^out /gm, '').replace('void main()', 'void hz_particle()');
-  return `${own}
-${trail ? '' : 'in vec4 iCustom1, iCustom2, iRandom;\nin vec3 iLife;'}
+  return `${trail ? '' : '#define OWN_SHADER true\n'}${own}
+${trail ? 'in vec3 tCenter, tNext, tPrevious, tLine, tAlong;' : 'in vec4 iCustom1, iCustom2, iRandom;\nin vec3 iLife;\nvec3 hz_axis() { return uMode == 4 ? iMesh.xyz : vec3(0.0, 0.0, 1.0); }'}
+${numbers.some(n => n.includes('hz_record')) ? `uniform highp sampler2D uRecords;
+vec4 hz_record(int k) { int row = ${trail ? 'int(tLine.z + 0.5)' : 'gl_InstanceID'}; return texelFetch(uRecords, ivec2(row % ${RECORDS_ACROSS} * 11 + k, row / ${RECORDS_ACROSS}), 0); }` : ''}
+// Two bytes to a number: one before the point and one after it.
+vec2 hz_packed() { vec4 c = floor(vColor * 255.0 + 0.5); return c.rb + c.ga * (0.999 / 255.0); }
 float hz_vertex() { return ${trail ? 'float(gl_VertexID)' : 'uMode == 4 ? float(gl_VertexID) : float(gl_InstanceID * 4 + 3 - gl_VertexID)'}; }
 // Unity's own cube has a second set of coordinates. Without one the first counts again.
 ${trail ? 'vec2 hz_second() { return vUvNext; }' : 'in vec2 uv1;\nvec2 hz_second() { return uMode == 4 && uv1 != vec2(0.0) && uTiles == vec2(1.0) ? uv1 : vUvNext; }'}
@@ -49,7 +71,7 @@ void main() {
   hz_position = vec4(vWorld, 1.0);
   hz_normal = ${has('Normal') ? 'vNormal' : 'vec3(0.0, 0.0, 1.0)'};
   // A mesh brings its own along in any case.
-  hz_tangent = ${trail ? 'vec4(1.0, 0.0, 0.0, 1.0)' : `uMode == 4 ? vec4(vAlong, tangent.w) : ${has('Tangent') ? 'vec4(vAlong, -1.0)' : 'vec4(1.0, 0.0, 0.0, 1.0)'}`};
+  hz_tangent = ${trail ? (has('Tangent') ? 'vec4(tAlong, 1.0)' : 'vec4(1.0, 0.0, 0.0, 1.0)') : `uMode == 4 ? vec4(vAlong, tangent.w) : ${has('Tangent') ? 'vec4(vTangent, dot(cross(vNormal, vTangent), vBitangent) < 0.0 ? -1.0 : 1.0)' : 'vec4(1.0, 0.0, 0.0, 1.0)'}`};
   hz_color = ${has('Color') ? 'vColor' : 'vec4(1.0)'};
   ${sets.join('\n  ')}
   hz_object = hz_unobject = mat4(1.0);
@@ -65,7 +87,7 @@ const PLACE = `vec3 hz_place(vec3 p) {
   vec3 at = (p + FLIP * uPivot) * mirror * vec3(iMisc.x, iExtra.x, iMesh.w);
   if (uEuler) at = turned(at, uAligned ? -1.0 : 1.0);
   else { float a = iMisc.y; at = at * cos(a) + cross(iMesh.xyz, at) * sin(a) + iMesh.xyz * dot(iMesh.xyz, at) * (1.0 - cos(a)); }
-  return iPosBlend.xyz + axes(iPosBlend.xyz) * (uScale * at);
+  return iPosBlend.xyz + grown(axes(iPosBlend.xyz)) * at;
 }`;
 const OWN_SPACE = `  if (uMode == 4) {
     vec3 o = hz_place(vec3(0.0));
@@ -104,7 +126,7 @@ export const passCount = (m: MaterialConfig): number => { const { ok } = shaderR
 
 /** The material for one pass of a shader of the effect's own: the one there is if nothing about it has changed. */
 export function customMaterial(now: THREE.ShaderMaterial, m: MaterialConfig, cfg: ParticleSystemConfig, trail: boolean, pass = 0): THREE.ShaderMaterial {
-  const result = shaderResult(m), list = trail || !cfg.renderer.customStreams ? TRAIL : cfg.renderer.vertexStreams, instanced = !trail && cfg.renderer.enableGPUInstancing, streams = `${list.join(' ')} ${instanced}`, made = now.userData.made as Made | undefined;
+  const result = shaderResult(m), list = streamsOf(cfg, trail), instanced = !trail && cfg.renderer.enableGPUInstancing, streams = `${list.join(' ')} ${instanced}`, made = now.userData.made as Made | undefined;
   const t = result.ok?.passes[pass];
   if (made && made.result === result && made.pass === pass && made.streams === streams) return now;
   now.dispose();
@@ -112,6 +134,7 @@ export function customMaterial(now: THREE.ShaderMaterial, m: MaterialConfig, cfg
   if (t) {
     mat.vertexShader = vertexOf(t, list, trail, instanced && t.instanced);
     mat.fragmentShader = t.fragment;
+    mat.uniforms.uRecords = { value: null };
     for (const u of t.uniforms) mat.uniforms[u.glsl] = { value: u.kind === 'texture' ? EMPTY : u.kind === 'matrix' ? new Array(16).fill(0) : u.kind === 'vector' ? new Array(u.n).fill(0) : 0 };
   }
   mat.name = m.shader;
@@ -177,7 +200,7 @@ const TURN = new THREE.Matrix4().makeScale(1, 1, -1);
 /** Clip space as Unity has it on Direct3D: depth goes from w at the near plane to 0, and y points down, because it draws into textures upside down. */
 const CLIP = new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -0.5, 0.5, 0, 0, 0, 1);
 /** What depends on the camera; called right before drawing. */
-export function syncCamera(mat: THREE.ShaderMaterial, camera: THREE.PerspectiveCamera) {
+export function syncCamera(mat: THREE.ShaderMaterial, camera: AnyCamera) {
   if (!mat.userData.made) return;
   const u = mat.uniforms, put = (name: string, m: THREE.Matrix4) => { const k = `h${name}`; if (u[k]) u[k].value = t.copy(m).transpose().toArray(); };
   const has = (name: string, x: number[]) => { const k = `h${name}`; if (u[k]) u[k].value = x; };
@@ -190,7 +213,7 @@ export function syncCamera(mat: THREE.ShaderMaterial, camera: THREE.PerspectiveC
   const at = camera.matrixWorld.elements, { near, far } = camera, { x: w, y: h } = sceneUniforms.uScreen.value, x = far / near - 1;
   has('_WorldSpaceCameraPos', [at[12], at[13], -at[14]]);
   has('_ProjectionParams', [-1, near, far, 1 / far]); has('_ScreenParams', [w, h, 1 + 1 / w, 1 + 1 / h]); has('_ScaledScreenParams', [w, h, 1 + 1 / w, 1 + 1 / h]);
-  has('_ZBufferParams', [x, 1, x / far, 1 / far]); has('unity_OrthoParams', [0, 0, 0, 0]);
+  has('_ZBufferParams', [x, 1, x / far, 1 / far]); has('unity_OrthoParams', camera instanceof THREE.OrthographicCamera ? [camera.right / camera.zoom, camera.top / camera.zoom, 0, 1] : [0, 0, 0, 0]);
   const { uLightDir: d, uLightColor: c, uAmbient: a } = sceneUniforms, ambient = [a.value.r, a.value.g, a.value.b, 1];
   has('_MainLightPosition', [d.value.x, d.value.y, d.value.z, 0]); has('_MainLightColor', [c.value.r, c.value.g, c.value.b, 1]);
   has('unity_AmbientSky', ambient); has('unity_AmbientEquator', ambient); has('unity_AmbientGround', ambient);

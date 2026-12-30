@@ -197,8 +197,8 @@ float3 TransformTangentToWorld(float3 d, float3x3 m, bool unit = false) { float3
 float3 GetCameraPositionWS() { return _WorldSpaceCameraPos; }
 float3 GetCurrentViewPosition() { return _WorldSpaceCameraPos; }
 bool IsPerspectiveProjection() { return unity_OrthoParams.w == 0.0; }
-float3 GetWorldSpaceViewDir(float3 p) { return _WorldSpaceCameraPos - p; }
-float3 GetWorldSpaceNormalizeViewDir(float3 p) { return SafeNormalize(_WorldSpaceCameraPos - p); }
+float3 GetWorldSpaceViewDir(float3 p) { return IsPerspectiveProjection() ? _WorldSpaceCameraPos - p : UNITY_MATRIX_V[2].xyz; }
+float3 GetWorldSpaceNormalizeViewDir(float3 p) { return IsPerspectiveProjection() ? SafeNormalize(_WorldSpaceCameraPos - p) : UNITY_MATRIX_V[2].xyz; }
 float3 GetViewForwardDir() { return -UNITY_MATRIX_V[2].xyz; }
 
 float4 ComputeScreenPos(float4 p) { return float4((p.x + p.w) * 0.5, (p.y * _ProjectionParams.x + p.w) * 0.5, p.zw); }
@@ -279,7 +279,7 @@ float3 RgbToHsv(float3 c) {
 }
 
 float LinearDepthToEyeDepth(float d) { return _ProjectionParams.z - (_ProjectionParams.z - _ProjectionParams.y) * d; }
-float3 GetObjectSpaceNormalizeViewDir(float3 p) { return SafeNormalize(_WorldSpaceCameraPos - p); }
+float3 GetObjectSpaceNormalizeViewDir(float3 p) { return IsPerspectiveProjection() ? SafeNormalize(_WorldSpaceCameraPos - p) : UNITY_MATRIX_V[2].xyz; }
 float4x4 GetViewToWorldMatrix() { return UNITY_MATRIX_I_V; }
 float3 TransformViewToWorld(float3 p) { return mul(UNITY_MATRIX_I_V, float4(p, 1.0)).xyz; }
 float3 TransformViewToWorldDir(float3 d, bool unit = false) { float3 v = mul((float3x3)UNITY_MATRIX_I_V, d); return unit ? normalize(v) : v; }

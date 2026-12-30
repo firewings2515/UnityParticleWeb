@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-29，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1111 個案例中 1107 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-30，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1405 個案例中 1401 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -24,8 +24,8 @@ npm run bench:unity
 ## 判定標準
 
 - **固定案例**：粒子數相同；位置、速度、大小差 ≤ 0.002，旋轉 ≤ 0.05°，顏色 ≤ 0.006；畫面上差超過 8/255 的像素 ≤ 2%。
-- **亂數案例**（發射形狀、範例）：亂數序列不同，不可能逐點相同，只比各數值的分布（Kolmogorov–Smirnov），不比畫面。Noise 屬於這一類。
-- **放寬的案例**：包圍盒中心一般差 ≤ 0.01，有拖尾時 ≤ 0.05，有 Sub Emitters 時 ≤ 0.1；使用內建球體網格的案例，像素標準放寬為 6%（`src-see-mesh` 為 3%），因為球體的頂點與 Unity 不完全相同。煙火範例由少數幾顆火箭決定所有火花的位置，統計沒有意義，所以不列入，改由 `sub-*` 案例驗證。
+- **亂數案例**（發射形狀、範例）：亂數序列不同，不可能逐點相同，只比各數值的分布（Kolmogorov–Smirnov），不比畫面。Noise 屬於這一類。要看 Noise 與亂數的 Vertex Streams 時，改比畫面上各顏色通道的分布。
+- **放寬的案例**：包圍盒中心一般差 ≤ 0.01，有拖尾時 ≤ 0.05，有 Sub Emitters 時 ≤ 0.1；使用內建球體或 Capsule 斜放的案例，像素標準放寬為 6%（`src-see-mesh` 為 3%），因為頂點與 Unity 不完全相同。煙火範例由少數幾顆火箭決定所有火花的位置，統計沒有意義，所以不列入，改由 `sub-*` 案例驗證。
 - 「一致」是指通過以上標準，不是每個像素都相同。
 
 ## 依 Unity 實測修正的地方
@@ -184,6 +184,39 @@ Unity 的 Tight 外框由內部演算法產生，沒有公開規則。網頁用�
 | 沒指定貼圖 | 用 shader 寫的預設；寫 `""` 時是灰色 |
 | Custom Data | 比粒子年齡慢一個模擬步；每個分量有各自的亂數；Color 不轉 Linear，也不限制在 1 以內；沒用到的分量是 0 |
 | 四邊形 | 沿左上到右下的對角線切開 |
+| Billboard 的 Tangent | 每個頂點各自計算，沿著貼圖的 U 方向；Flip X 時反向。w 平常是 −1，只翻 X 或只翻 Y 時是 +1，兩個都翻時是 −1 |
+| RotationSpeed | 弧度／秒，取該步開始時的年齡，包含 Flip Rotation 與 Rotation by Speed，不含 Noise |
+| NoiseSum、NoiseImpulse | 模擬空間裡的原始數值，Sum 是 Impulse × 時間的總和。Unity 第一次畫出粒子之前不累計，之後出生的粒子從出生起算；網頁當成每一步都有畫。拖尾也讀得到，與粒子自己有沒有要求無關 |
+| VaryingRandom | 每一步都換一組新的亂數 |
+| ParticleIndex、MeshIndex | 排序前在清單裡的編號；只有一個網格時 MeshIndex 是 0 |
+| ColorPackedAsTwoFloats | 兩個數各裝兩個通道：整數部分是 R（B），小數部分是 G（A）× 0.999，都用 Linear 的 0～255 |
+| MeshAxisOfRotation | Mesh 模式是那顆粒子的旋轉軸，其他模式是 (0,0,1) |
+| 拖尾讀到的粒子資料 | 是粒子**現在**的數值，不是該點當時的；速度即使在 World 空間也會再乘一次系統的矩陣 |
+| 拖尾的 Center、NextTrailCenter、PreviousTrailCenter | 線上的點、下一點、上一點，到端點就停住 |
+| PercentageAlongTrail、TrailWidth、VertexID | 依長度算的比例、寬度、所有拖尾連續編號；第二組 UV 是 0 |
+| 粒子要求只有拖尾才有的資料 | 讀到沒有初始化的記憶體，每次執行都可能不同，所以不測；網頁給 0 |
+
+### Pivot、不等比縮放與正交相機
+
+| 項目 | Unity 的行為 |
+|---|---|
+| Mesh 的 Pivot | 偏移量 ＝ Pivot × 網格 Local Bounds 的**完整大小** × 粒子大小；Billboard 則是 Pivot × 粒子大小 |
+| Alignment Local、World 與不等比縮放 | 先旋轉粒子，再用系統的完整矩陣變形，所以父子都有旋轉與縮放時會歪斜 |
+| Alignment Velocity（Local 模擬） | 前方是世界速度的方向，右方是「矩陣 ×（模擬空間的 Z × 模擬空間的速度）」，兩者決定上方；大小沿自己的軸縮放 |
+| Lit 的法線 | URP 在頂點先正規化再內插，自訂 shader 收到的是還沒正規化的 |
+| 正交相機的 Min／Max Particle Size | 佔畫面高度的比例，與距離無關 |
+| 正交相機的排序 | 看沿視線方向的深度，不是到相機的距離 |
+| 正交相機的視線方向 | 整個畫面都是同一個方向；但 Stretch 的寬度方向仍照透視的算法，用相機到粒子的連線 |
+| 正交相機的 Camera Fading | URP 仍用透視的公式換算深度 |
+| Stretch 的包圍盒 | 長度用 X 方向的大小計算，而且不含縮放 |
+
+### 死亡後拖尾還在的粒子
+
+Trails 的 Die with Particles 關閉時：
+
+- 粒子死後留在清單裡，算進粒子數，也佔用 Max Particles 的名額，但不畫出來。
+- 位置停住，速度是 0，只剩旋轉繼續。
+- 拖尾消失的那一步離開清單，空出的名額要到下一步才能用。
 
 ### Texture Sheet Animation 的 Sprites 模式
 
@@ -242,8 +275,7 @@ Unity 的 Tight 外框由內部演算法產生，沒有公開規則。網頁用�
 - **自訂 shader 沒有作用的**：Stencil、UsePass、GrabPass、SV_Depth（會在材質欄位提示）；霧、陰影、附加光源、環境反射與 Clear Coat 當成沒有。
 - **網頁比 Unity 寬鬆**：少引用檔案的 shader，Unity 可能編譯失敗，網頁仍然能畫。
 - **內建 Sphere、Capsule、Cylinder 的第二組 UV**：網頁用第一組代替，只影響讀取 UV2 的 shader。
-- **Vertex Streams**：不支援 RotationSpeed、Varying Random、Noise、MeshIndex 等幾種；拖尾只有預設資料。
-
+- **自訂 shader 讀到的 VaryingRandom、StableRandom**：亂數序列不同，只能比分布。
 - **Animator 的範圍**：每個狀態只有一個轉換，由 Exit Time 觸發。沒有參數條件、多個 Layer、Avatar Mask、2D Blend Tree 與中斷過渡。
 - **比一格還短的狀態或過渡**：Unity 每格最多轉換一次，結果隨幀率改變，網頁不模擬。
 - **FBX 的 Blend Shape**：不讀檔案裡的初始權重（Unity 會讀，要在 Inspector 手動設定），也不支援一個 Blend Shape 有多個中間形狀。
@@ -257,7 +289,6 @@ Unity 的 Tight 外框由內部演算法產生，沒有公開規則。網頁用�
 - **沒有測的排序**：排序值完全相同的粒子。
 - **Lit 的環境反射**：網頁沒有，只有一盞方向光與單色環境光；測試時 Unity 端的反射貼圖是空的。實際場景的 Reflection Probe、天空盒、陰影和其他光源會讓 Lit 粒子看起來不同。
 - **內建網格**：Cube、Quad、Plane、Cylinder 的形狀與 Unity 相同，Sphere 和 Capsule 只是很接近。Cylinder 端面在 Unity 的切線不規則，貼 Normal Map 時會不同。
-- **沒死完的拖尾**：Die with Particles 關閉時，Unity 的粒子數會包含已死亡但拖尾還在的粒子，網頁不包含。
 - **粒子剛好在 Orbital／Radial 的中心出生（`src-mr-center` 未通過）**：這時沒有方向可言。Unity 在 World 模擬時把座標換算的捨入誤差當成方向，這顆粒子會往任意方向偏一點（實測速度差 0.03），無法重現；Local 模擬時一致。
 - **Sub Emitters 的包圍盒**：網頁算出的中心會差一步，只在距離幾乎相同時影響排序。
 - **`Simulate(withChildren)`**：Unity 用它預覽 Sub Emitters 時，子系統會多走步數；網頁以 Play 模式的結果為準。
