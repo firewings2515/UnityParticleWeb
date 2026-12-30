@@ -1,5 +1,6 @@
 import { between, constant, curve, defaultBurst, gradient, key, linearKeys, over, rgba, solid } from '../core/defaults';
 import type { MaterialConfig, MaterialProperty, MinMaxCurve, ParticleSystemConfig, ShaderFile, Vec3, VertexStream } from '../core/types';
+import { VERTEX_STREAMS } from '../core/types';
 import { loaded } from '../shader/registry';
 import type { BenchCase } from './cases';
 import classic from './shaders/Classic.shader?raw';
@@ -83,11 +84,77 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   for (const mode of ['Stretch', 'HorizontalBillboard', 'VerticalBillboard'] as const) for (const [id, which] of [['normal', 0], ['tangent', 1]] as const)
     add(`shader-stream-${id}-${mode.toLowerCase()}`, G, `頂點資料 ${id}，${mode}`, [draw(streams, { _Which: which, _Scale: [0.5, 0.5, 0.5, 1], _Bias: [0.5, 0.5, 0.5, 0] }, all(busy, send('Tangent'), s => { s.renderer.renderMode = mode; }))], [20], { camera: oblique });
   for (const a of ['View', 'World', 'Local', 'Facing', 'Velocity'] as const) add(`shader-stream-tangent-${a.toLowerCase()}`, G, `頂點資料 tangent，Alignment ${a}`, [draw(streams, { _Which: 1, _Scale: [0.5, 0.5, 0.5, 1], _Bias: [0.5, 0.5, 0.5, 0] }, all(busy, send('Tangent'), s => { s.renderer.alignment = a; }))], [20], { camera: oblique });
+  for (const [id, flip] of [['x', xyz(1, 0, 0)], ['y', xyz(0, 1, 0)], ['xy', xyz(1, 1, 0)]] as const) for (const last of [0, 1]) add(`shader-stream-tangent-flip-${id}${last ? '-w' : ''}`, G, `頂點資料 tangent，Flip ${id}${last ? '，第 4 個數' : ''}`, [draw(streams, { _Which: 1, _Scale: [0.5, 0.5, 0.5, 0.5], _Bias: [0.5, 0.5, 0.5, 0.5], _Last: last }, all(busy, send('Tangent'), s => { s.renderer.flip = flip; }))], [20], { camera: oblique });
   const sheet: Edit = s => { Object.assign(s.textureSheetAnimation, { enabled: true, numTilesX: 4, numTilesY: 2, frameOverTime: curve(linearKeys(0, 1)) }); };
   for (const [id, list, scale] of [['uv2', ['UV2'], [1, 1, 1, 1]], ['blend', ['UV2', 'AnimBlend'], [1, 1, 1, 1]], ['frame', ['UV2', 'AnimFrame'], [0.125, 0.125, 0.125, 0.5]]] as const)
     add(`shader-sheet-${id}`, G, `序列圖的 ${list.join('、')}`, [draw(streams, { _Which: id === 'uv2' ? 3 : 4, _Scale: [...scale] }, all(send(...list), sheet))], [1, 30, 37, 71]);
   add('shader-trail', G, '拖尾的頂點資料', [one(s => { s.main.startSpeed = constant(2); s.main.startSize = constant(0.6); s.transform.rotation = xyz(-30, 60, 0); s.main.gravityModifier = constant(0.2); s.trails.enabled = true; s.trails.colorOverTrail = over(gradient([[0, 1, 0.2, 0.1], [1, 0.1, 0.4, 1]], [[0, 1], [1, 0.3]])); look(s.renderer.trailMaterial, streams, { _Which: 3 }); })], [40]);
   add('shader-trail-color', G, '拖尾的頂點顏色', [one(s => { s.main.startSpeed = constant(2); s.main.startSize = constant(0.6); s.transform.rotation = xyz(-30, 60, 0); s.trails.enabled = true; s.trails.colorOverTrail = over(gradient([[0, 1, 0.2, 0.1], [1, 0.1, 0.4, 1]], [[0, 1], [1, 0.3]])); look(s.renderer.trailMaterial, streams, { _Which: 2 }); })], [40]);
+
+  // The rest of the streams. What is shown is TEXCOORD1, after UV and UV2.
+  const S = '更多 Vertex Streams', half = [0.5, 0.5, 0.5, 0.5], none = [0, 0, 0, 0], whole = [1, 1, 1, 1];
+  const both = (id: string, title: string, list: VertexStream[], scale: number[], bias: number[], edit: Edit, steps = [1, 2, 30], extra: Partial<BenchCase> = {}) => {
+    for (const mode of ['Billboard', 'Mesh'] as const) for (const last of list.reduce((n, v) => n + VERTEX_STREAMS[v], 0) > 3 ? [0, 1] : [0]) add(`stream-${id}${mode === 'Mesh' ? '-mesh' : ''}${last ? '-w' : ''}`, S, `${title}，${mode}${last ? '，第 4 個數' : ''}`,
+      [draw(streams, { _Which: 4, _Scale: scale, _Bias: bias, _Last: last }, all(send('UV2', ...list), edit, s => { s.renderer.renderMode = mode; }))], steps, extra);
+  };
+  const turning: Edit = s => { Object.assign(s.rotationOverLifetime, { enabled: true, separateAxes: true, x: constant(30), y: constant(60), z: curve(linearKeys(0, 1), 180) }); };
+  both('spin', '旋轉速度', ['RotationSpeed'], [0.3, 1, 1, 1], none, s => { Object.assign(s.rotationOverLifetime, { enabled: true, z: constant(90) }); });
+  both('spin-3d', '三軸的旋轉速度', ['RotationSpeed3D'], [0.5, 0.5, 0.3, 0.5], none, turning, [1, 2, 30, 90]);
+  both('spin-flip', '旋轉速度，Flip Rotation 1', ['RotationSpeed'], [0.3, 1, 1, 1], half, all(turning, s => { s.main.flipRotation = 1; }), [60]);
+  both('spin-speed', '旋轉速度，Rotation by Speed', ['RotationSpeed'], [0.3, 1, 1, 1], none, s => { s.main.startSpeed = constant(0.6); Object.assign(s.rotationBySpeed, { enabled: true, range: { min: 0, max: 2 }, z: curve(linearKeys(0, 1), 180) }); Object.assign(s.rotationOverLifetime, { enabled: true, z: constant(45) }); }, [1, 30]);
+  both('spin-noise', '旋轉速度，Noise 的 Rotation Amount', ['RotationSpeed'], [0.3, 1, 1, 1], half, s => { Object.assign(s.noise, { enabled: true, rotationAmount: constant(90), positionAmount: constant(0) }); }, [30], { random: true, colours: true });
+  const noisy = (edit: Edit = () => {}): Edit => s => { Object.assign(s.noise, { enabled: true, strength: constant(0.5), frequency: 3, damping: false, positionAmount: constant(0) }); edit(s); };
+  // Where in the noise a system lies is up to chance: only many particles compare.
+  const crowd: Edit = s => { Object.assign(s.main, { startLifetime: constant(2), startSpeed: constant(0), startSize: constant(0.12) }); s.emission.bursts = [{ ...defaultBurst(), count: constant(300) }]; Object.assign(s.shape, { enabled: true, shapeType: 'Sphere', radius: 2 }); };
+  for (const [id, title, edit] of [['', '', () => {}], ['-move', '，會移動', s => { s.noise.positionAmount = constant(1); }], ['-turned', '，物件轉向並縮放', s => { s.transform.rotation = xyz(20, 40, 0); s.transform.scale = xyz(1.4, 1, 0.8); }],
+    ['-world', '，World 空間並轉向', s => { s.transform.rotation = xyz(20, 40, 0); s.main.simulationSpace = 'World'; }], ['-axes', '，每軸不同', s => { Object.assign(s.noise, { separateAxes: true, strengthY: constant(1), strengthZ: constant(0.2) }); }], ['-fast', '，Simulation Speed 3', s => { s.main.simulationSpeed = 3; }],
+    ['-modifier', '，Speed Modifier 0.5', s => { Object.assign(s.velocityOverLifetime, { enabled: true, speedModifier: constant(0.5) }); s.noise.positionAmount = constant(1); }]] as [string, string, Edit][]) {
+    both(`noise-sum${id}`, `Noise Sum${title}`, ['NoiseSumXYZ'], half, half, all(crowd, noisy(edit)), [1, 2, 30], { random: true, colours: true });
+    both(`noise-impulse${id}`, `Noise Impulse${title}`, ['NoiseImpulseXYZ'], [0.3, 0.3, 0.3, 1], half, all(crowd, noisy(edit)), [1, 2, 30], { random: true, colours: true });
+  }
+  both('noise-off', 'Noise 關閉', ['NoiseSumX', 'NoiseImpulseXY'], half, half, () => {}, [30]);
+  both('packed', '顏色壓成兩個數', ['ColorPackedAsTwoFloats'], [0.004, 0.004, 1, 1], none, s => { s.main.startColor = solid(rgba(0.8, 0.4, 0.2, 0.6)); }, [1]);
+  both('packed-fine', '顏色壓成兩個數，小數部分', ['ColorPackedAsTwoFloats'], whole, [-154, -8, 0, 0], s => { s.main.startColor = solid(rgba(0.8, 0.4, 0.2, 0.6)); }, [1]);
+  both('index', 'Mesh Index 與 Particle Index', ['MeshIndex', 'ParticleIndex'], [1, 0.25, 1, 1], none, () => {}, [1]);
+  for (const sort of ['None', 'Distance', 'OldestInFront', 'YoungestInFront'] as const) both(`index-${sort.toLowerCase()}`, `Particle Index，Sort Mode ${sort}`, ['MeshIndex', 'ParticleIndex'], [1, 0.25, 1, 1], none, s => {
+    Object.assign(s.main, { startLifetime: constant(5), startSize: constant(1) }); Object.assign(s.emission, { rateOverTime: constant(12), bursts: [] });
+    s.transform.rotation = xyz(0, 60, 0); Object.assign(s.main, { startSpeed: constant(3) }); s.renderer.sortMode = sort;
+  }, [16]);
+  both('axis', '旋轉軸', ['MeshAxisOfRotation'], half, half, s => { s.main.startRotation = constant(30); }, [1]);
+  both('axis-3d', '旋轉軸，3D 旋轉', ['MeshAxisOfRotation'], half, half, busy, [1]);
+  both('axis-cone', '旋轉軸，從 Cone 斜著發射', ['MeshAxisOfRotation'], half, half, s => { Object.assign(s.shape, { enabled: true, shapeType: 'SingleSidedEdge', radius: 0.001, rotation: xyz(20, 30, 40) }); s.transform.rotation = xyz(10, 20, 0); s.main.startRotation = constant(30); }, [1]);
+  both('varying', '每一步都變的隨機數', ['VaryingRandomXYZW'], whole, none, s => { Object.assign(s.main, { startLifetime: constant(2), startSpeed: constant(0), startSize: constant(0.12) }); s.emission.bursts = [{ ...defaultBurst(), count: constant(300) }]; Object.assign(s.shape, { enabled: true, shapeType: 'Sphere', radius: 2 }); }, [1, 30], { random: true, colours: true });
+  // Not here: particles that ask for NextTrailCenter, PreviousTrailCenter, PercentageAlongTrail or TrailWidth get whatever was in memory.
+  // Trails.
+  const tail = (which: number, scale: number[], bias: number[], last: number, list: VertexStream[], edit: Edit = () => {}): ParticleSystemConfig => one(s => {
+    Object.assign(s.main, { startSpeed: constant(2), startSize: constant(0.6), startLifetime: constant(3), startRotation: constant(20), startColor: solid(rgba(0.8, 0.4, 0.2, 0.6)), gravityModifier: constant(0.2) });
+    s.transform.rotation = xyz(-30, 60, 0); Object.assign(s.trails, { enabled: true, lifetime: constant(0.4), widthOverTrail: curve(linearKeys(1, 0.3)), minVertexDistance: 0.3 }); s.renderer.enabled = true;
+    Object.assign(s.rotationOverLifetime, { enabled: true, z: constant(90) });
+    look(s.renderer.trailMaterial, streams, { _Which: which, _Scale: scale, _Bias: bias, _Last: last }); s.renderer.customTrailStreams = true; s.renderer.trailVertexStreams = ['Position', 'Normal', 'Color', 'UV', 'UV2', ...list]; edit(s);
+  });
+  const TRAILS: [string, VertexStream[], number[], number[]][] = [
+    ['center', ['Center'], half, [0.3, 0, 0.3, 0]], ['next', ['NextTrailCenter'], half, [0.3, 0, 0.3, 0]], ['previous', ['PreviousTrailCenter'], half, [0.3, 0, 0.3, 0]], ['along', ['PercentageAlongTrail', 'TrailWidth', 'VertexID'], [1, 1, 0.1, 1], none],
+    ['size', ['SizeXYZ', 'Rotation'], half, none], ['rotation', ['Rotation3D', 'RotationSpeed'], half, none], ['velocity', ['Velocity', 'Speed'], [0.25, 0.25, 0.25, 0.25], [0.5, 0.5, 0.5, 0]], ['life', ['AgePercent', 'InvStartLifetime', 'ParticleIndex'], whole, none],
+    ['custom', ['Custom1XYZW'], whole, none], ['custom-2', ['Custom2XYZW'], whole, none], ['packed', ['ColorPackedAsTwoFloats'], [0.004, 0.004, 1, 1], none], ['axis', ['MeshAxisOfRotation', 'MeshIndex'], half, half], ['anim', ['AnimFrame', 'AnimBlend'], [0.125, 1, 1, 1], none],
+  ];
+  const data: Edit = all(custom(1, constant(0.7), curve(linearKeys(0, 1)), constant(0.2), constant(0.4)), custom(2, constant(0.1), constant(0.8)));
+  for (const [id, list, scale, bias] of TRAILS) for (const last of list.reduce((n, v) => n + VERTEX_STREAMS[v], 0) > 3 ? [0, 1] : [0]) for (const [how, note, edit] of [['', '', () => {}], ['-local', '，Local 空間，轉向並縮放', s => { s.transform.scale = xyz(1.3, 0.9, 1.1); }], ['-dead', '，粒子已死', s => { s.main.startLifetime = constant(0.5); s.trails.dieWithParticles = false; s.trails.lifetime = constant(1); }]] as [string, string, Edit][])
+    add(`stream-trail-${id}${how}${last ? '-w' : ''}`, S, `拖尾的 ${list.join('、')}${note}${last ? '，第 4 個數' : ''}`, [tail(4, scale, bias, last, list, all(data, id === 'anim' ? sheet : () => {}, how === '-local' ? () => {} : s => { s.main.simulationSpace = 'World'; }, edit))], [40]);
+  for (const [id, which] of [['normal', 0], ['tangent', 1]] as const) for (const last of [0, 1]) add(`stream-trail-${id}${last ? '-w' : ''}`, S, `拖尾的 ${id}${last ? '，第 4 個數' : ''}`, [tail(which, half, half, last, ['Tangent'])], [40], { camera: oblique });
+  add('stream-trail-velocity-turned', S, '拖尾的 Velocity，World 空間，轉向並縮放', [tail(4, [0.25, 0.25, 0.25, 0.25], [0.5, 0.5, 0.5, 0], 0, ['Velocity'], s => { s.main.simulationSpace = 'World'; s.transform.scale = xyz(1.3, 0.9, 1.1); s.transform.rotation = xyz(-30, 60, 40); })], [40]);
+  add('stream-trail-axis-of-mesh', S, '拖尾的旋轉軸，粒子是 Mesh', [tail(4, half, half, 0, ['MeshAxisOfRotation'], s => { s.renderer.renderMode = 'Mesh'; s.main.startSize = constant(0.4); Object.assign(s.shape, { enabled: true, shapeType: 'SingleSidedEdge', radius: 0.001, rotation: xyz(20, 30, 40) }); })], [40]);
+  // From the first step on, as Unity takes no account of the noise before it has drawn the particles.
+  for (const own of [true, false]) for (const [id, stream, scale] of [['sum', 'NoiseSumXYZ', half], ['impulse', 'NoiseImpulseXYZ', [0.3, 0.3, 0.3, 1]]] as [string, VertexStream, number[]][]) add(`stream-trail-noise-${id}${own ? '-both' : ''}`, S, `拖尾的 ${stream}${own ? '，粒子也有要求' : ''}`, [tail(4, scale, half, 0, [stream], all(crowd, noisy(), s => {
+    s.main.simulationSpace = 'World'; s.main.startSize = constant(0.02); s.main.startSpeed = constant(8); s.main.gravityModifier = constant(0); Object.assign(s.trails, { sizeAffectsWidth: false, widthOverTrail: constant(0.12), minVertexDistance: 0.1 });
+    look(s.renderer.material, streams, { _Which: 4, _Scale: scale, _Bias: half }); if (own) { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Color', 'UV', 'UV2', stream]; }
+  }))], [1, 2, 12], { random: true, colours: true });
+  // The dead that wait for their trails stay in the list.
+  for (const [id, title, edit] of [['', '', () => {}], ['-many', '，不同壽命', s => { s.main.startLifetime = curve(linearKeys(0.3, 1)); Object.assign(s.emission, { rateOverTime: constant(12), bursts: [] }); }], ['-full', '，佔滿 Max Particles', s => { s.main.maxParticles = 5; Object.assign(s.emission, { rateOverTime: constant(20), bursts: [] }); }],
+    ['-spin', '，會旋轉、縮小', s => { Object.assign(s.rotationOverLifetime, { enabled: true, z: constant(90) }); Object.assign(s.sizeOverLifetime, { enabled: true, size: curve(linearKeys(1, 0.5)) }); }], ['-fall', '，World 空間、有重力', s => { s.main.simulationSpace = 'World'; s.main.gravityModifier = constant(1); s.transform.rotation = xyz(0, 50, 0); }]] as [string, string, Edit][])
+    add(`trail-outlives${id}`, S, `粒子死後拖尾還在${title}`, [one(s => { Object.assign(s.main, { startSpeed: constant(2), startSize: constant(0.4), startLifetime: constant(0.5) }); s.transform.rotation = xyz(-30, 60, 0); Object.assign(s.trails, { enabled: true, dieWithParticles: false, lifetime: constant(1), minVertexDistance: 0.21 }); edit(s); })], [28, 30, 31, 45, 59, 60, 61, 62, 90]);
+  add('stream-trail-uv2', S, '拖尾的 UV2', [tail(3, whole, none, 1, [])], [40]);
+  add('stream-trail-ribbon', S, 'Ribbon 的拖尾：粒子各自的資料', [tail(4, [0.3, 0.3, 0.5, 1], none, 0, ['AgePercent', 'ParticleIndex', 'PercentageAlongTrail'], s => { s.trails.mode = 'Ribbon'; s.main.simulationSpace = 'World'; Object.assign(s.emission, { rateOverTime: constant(8), bursts: [] }); })], [40]);
+  add('stream-trail-off', S, '拖尾要求了串流但沒有開啟', [tail(4, whole, none, 0, ['SizeXYZ'], s => { s.renderer.customTrailStreams = false; })], [40]);
 
   // Custom Data.
   const show = (which: number, edit: Edit, scale = [1, 1, 1, 1]) => draw(streams, { _Which: which, _Scale: scale }, all(send('UV2', 'Custom1XYZW', 'Custom2XYZW'), edit));
@@ -276,6 +343,10 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   return {
     streams: (which: number, scale: number[], list: VertexStream[]): Edit => all(s => { look(s.renderer.material, streams, { _Which: which, _Scale: scale }); }, send(...list)),
     sheet: (which: number, marked: boolean, st = [1, 1, 0, 0]) => (s: ParticleSystemConfig) => { look(s.renderer.material, marked ? sheetShader : UNMARKED, { _MainTex: { map: LETTER, st }, _BaseMap: LETTER, _Marked: LETTER, _Map: LETTER, _Which: which }); },
+    shield: all((s: ParticleSystemConfig) => { look(s.renderer.material, shield, {}); }, ball),
+    instanced: (s: ParticleSystemConfig) => { look(s.renderer.material, instanced, { _Show: 0, _Out: 0.25 }); },
+    normal: (s: ParticleSystemConfig) => { look(s.renderer.material, streams, { _Which: 0, _Scale: [0.5, 0.5, 0.5, 1], _Bias: [0.5, 0.5, 0.5, 0], _Cull: 0 }); },
+    tangent: all((s: ParticleSystemConfig) => { look(s.renderer.material, streams, { _Which: 1, _Scale: [0.5, 0.5, 0.5, 1], _Bias: [0.5, 0.5, 0.5, 0], _Cull: 0 }); }, send('Tangent')),
     passes: (s: ParticleSystemConfig) => { look(s.renderer.material, passes, { _Map: LETTER }); },
   };
 }

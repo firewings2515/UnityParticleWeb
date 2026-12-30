@@ -52,4 +52,21 @@ export function compareDistributions(a: Particles, b: Particles): number[] {
   });
 }
 /** What chance alone produces, at about 1 in 1000. */
+/** For each channel, how far apart the distributions of the colours in flat places are (Kolmogorov–Smirnov), two steps of 255 being the same. */
+export function compareColours(a: ArrayLike<number>, b: ArrayLike<number>, width: number, bg: number[]): number[] {
+  const sums = (p: ArrayLike<number>) => {
+    const all = [0, 1, 2].map(() => new Float64Array(256)), at = (i: number, c: number) => p[i * 4 + c];
+    let n = 0;
+    for (let i = width + 1; i < p.length / 4 - width - 1; i++) {
+      if ([0, 1, 2].every(c => Math.abs(at(i, c) - bg[c]) < 3) || [1, -1, width, -width].some(d => [0, 1, 2].some(c => at(i, c) !== at(i + d, c)))) continue;
+      n++;
+      for (const c of [0, 1, 2]) all[c][at(i, c)]++;
+    }
+    for (const s of all) for (let v = 0, sum = 0; v < 256; v++) s[v] = (sum += s[v]) / Math.max(1, n);
+    return all;
+  };
+  const u = sums(a), w = sums(b);
+  return u.map((x, c) => { let far = 0; for (let v = 0; v < 256; v++) far = Math.max(far, (v > 1 ? x[v - 2] : 0) - w[c][v], (v > 1 ? w[c][v - 2] : 0) - x[v]); return far; });
+}
+
 export const ksLimit = (n: number, m: number) => 1.95 * Math.sqrt((n + m) / Math.max(1, n * m));

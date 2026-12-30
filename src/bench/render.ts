@@ -25,7 +25,7 @@ export async function renderCase(c: BenchCase): Promise<Shot[]> {
   await texturesReady(refs, c.systems.flatMap(s => [s.renderer.material, s.renderer.trailMaterial].flatMap(dataMaps)));
   setLighting(LIGHT);
   await readPixels(c.systems.flatMap(shapeMap));
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 500), { position: p, target: t } = c.camera;
+  const scene = new THREE.Scene(), { position: p, target: t, size } = c.camera, camera = size ? new THREE.OrthographicCamera(-size, size, size, -size, 0.1, 500) : new THREE.PerspectiveCamera(FOV, 1, 0.1, 500);
   scene.background = new THREE.Color(c.background);
   camera.position.set(p.x, p.y, -p.z);
   camera.lookAt(t.x, t.y, -t.z);
@@ -43,7 +43,7 @@ export async function renderCase(c: BenchCase): Promise<Shot[]> {
       running.forEach((r, i) => { r.sim.place = { ...places[i], position: { x: places[i].position.x + by[i].x, y: places[i].position.y + by[i].y, z: places[i].position.z + by[i].z } }; });
       for (const r of running) r.sim.step();
     }
-    updateViews(running, p, forward, up, 0, SORTING_LAYERS);
+    updateViews(running, p, forward, up, 0, SORTING_LAYERS, !!size);
     pass.render(renderer, scene, camera, hdr);
     renderer.setRenderTarget(ldr);
     renderer.render(screen, flat);

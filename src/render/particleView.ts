@@ -4,10 +4,11 @@ import { cross } from '../core/math';
 import { getMesh, tangents } from '../core/meshes';
 import type { MaterialConfig, ParticleSystemConfig, Vec3 } from '../core/types';
 import { ribbon, type Lines, type RibbonMesh } from '../core/trails';
-import type { InstanceBuffers, ParticleSim } from '../core/simulation';
+import { RECORD, type InstanceBuffers, type ParticleSim } from '../core/simulation';
 import { isCustom, renderQueue } from '../shader/registry';
-import { customMaterial, passCount, syncCamera, syncCustom, wasCustom } from './customMaterial';
+import { customMaterial, needsRecords, passCount, RECORDS_ACROSS, syncCamera, syncCustom, wasCustom } from './customMaterial';
 import { SourceView } from './sourceView';
+import type { AnyCamera } from './scenePass';
 import { comparePlaces, Kind, maskFinder, MaskView, syncStencil, type Place } from './spriteMasks';
 import { createParticleMaterial, syncLayout, syncMaterial, syncParticleMaterial } from './particleMaterial';
 
@@ -16,16 +17,35 @@ const UV = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]);
 
 const NONE = new Float32Array(0);
 
+/** Both corners of a trail at each point: where its middle is there, at the next and at the previous point; share of the way, width, row of the particle; the way of the strip on screen. */
+function spot(lines: Lines, strip: RibbonMesh, forward: Vec3, to: { center: Float32Array; next: Float32Array; previous: Float32Array; line: Float32Array; along: Float32Array }) {
+  let start = 0;
+  for (const end of lines.ends) {
+    for (let i = start; i < end; i++) for (const v of [i * 2, i * 2 + 1]) {
+      const p = strip.position, o = i * 6, way = cross({ x: p[o + 3] - p[o], y: p[o + 4] - p[o + 1], z: p[o + 5] - p[o + 2] }, forward), l = Math.hypot(way.x, way.y, way.z) || 1;
+      to.along[v * 3] = -way.x / l; to.along[v * 3 + 1] = -way.y / l; to.along[v * 3 + 2] = -way.z / l;
+      const after = Math.min(end - 1, i + 1), before = Math.max(start, i - 1);
+      for (let k = 0; k < 3; k++) { to.center[v * 3 + k] = lines.data[i * 9 + k]; to.next[v * 3 + k] = lines.data[after * 9 + k]; to.previous[v * 3 + k] = lines.data[before * 9 + k]; }
+      to.line[v * 3] = lines.along[i * 2]; to.line[v * 3 + 1] = lines.data[i * 9 + 3]; to.line[v * 3 + 2] = lines.along[i * 2 + 1];
+    }
+    start = end;
+  }
+}
+
 /** Draws one simulated system with a single instanced call, and its trails with another. */
 export class ParticleView {
   readonly object = new THREE.Group();
   private trail: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> | null = null;
-  private lines: Lines = { data: [], ends: [] };
+  private lines: Lines = { data: [], ends: [], along: [] };
   private strip: RibbonMesh | null = null;
   private mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   /** For the passes after the first, of the particles and of the trails. */
   private more: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[][] = [[], []];
   private buffers!: InstanceBuffers;
+  /** Of the particles and of the trails: what only some vertex streams ask for. */
+  private records: (THREE.DataTexture | null)[] = [null, null];
+  /** Attributes of the trails for vertex streams. */
+  private spots: { center: Float32Array; next: Float32Array; previous: Float32Array; line: Float32Array; along: Float32Array } | null = null;
   private capacity = 0;
   private source: SourceView;
   private masks = new MaskView();
@@ -37,7 +57,7 @@ export class ParticleView {
   constructor(private cfg: ParticleSystemConfig, private sim: ParticleSim) {
     this.mesh = new THREE.Mesh(new THREE.InstancedBufferGeometry(), createParticleMaterial());
     this.mesh.frustumCulled = false;
-    this.mesh.onBeforeRender = (_r, _s, camera) => syncCamera(this.mesh.material, camera as THREE.PerspectiveCamera);
+    this.mesh.onBeforeRender = (_r, _s, camera) => syncCamera(this.mesh.material, camera as AnyCamera);
     this.source = new SourceView(cfg, sim);
     this.object.add(this.mesh, this.source.object, this.masks.object);
   }
@@ -73,6 +93,22 @@ export class ParticleView {
     this.mesh.geometry = g;
   }
 
+  /** Brings the records up to date for `mat`, if its shader reads them. */
+  private note(mat: THREE.ShaderMaterial, trail: boolean, lead: number) {
+    const { cfg, sim } = this;
+    if (!needsRecords(cfg, trail)) return;
+    const need = sim.count;
+    let tex = this.records[+trail];
+    if (!tex || (tex.image.data as Float32Array).length < need * RECORD) {
+      tex?.dispose();
+      const rows = Math.ceil(Math.max(64, need * 1.5) / RECORDS_ACROSS);
+      this.records[+trail] = tex = new THREE.DataTexture(new Float32Array(rows * RECORDS_ACROSS * RECORD), RECORDS_ACROSS * RECORD / 4, rows, THREE.RGBAFormat, THREE.FloatType);
+    }
+    sim.records(tex.image.data as Float32Array, !trail, lead);
+    tex.needsUpdate = true;
+    if (mat.uniforms.uRecords) mat.uniforms.uRecords.value = tex;
+  }
+
   /** Draws the rest of the passes of a shader of the effect's own, right after the first. */
   private rest(first: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>, trail: boolean, m: MaterialConfig, on: boolean, time: number) {
     const list = this.more[+trail], n = on && isCustom(m) ? passCount(m) : 1;
@@ -84,14 +120,15 @@ export class ParticleView {
         list.push(extra = new THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>(first.geometry, createParticleMaterial(trail)));
         const it = extra;
         it.frustumCulled = false;
-        it.onBeforeRender = (_r, _s, camera) => syncCamera(it.material, camera as THREE.PerspectiveCamera);
+        it.onBeforeRender = (_r, _s, camera) => syncCamera(it.material, camera as AnyCamera);
         this.object.add(it);
       }
       extra.visible = true;
       extra.geometry = first.geometry;
       extra.renderOrder = first.renderOrder + i / 8;
       extra.material = customMaterial(extra.material, m, this.cfg, trail, i);
-      if (!trail) syncLayout(extra.material, this.cfg, this.sim.toWorld.size, this.sim.home.rotation);
+      if (extra.material.uniforms.uRecords) extra.material.uniforms.uRecords.value = this.records[+trail];
+      if (!trail) syncLayout(extra.material, this.cfg, this.sim.toWorld, this.sim.home.rotation);
       syncCustom(extra.material, m, time, trail ? '' : sheetOf(this.cfg.textureSheetAnimation)[0]);
     }
   }
@@ -130,13 +167,14 @@ export class ParticleView {
     mesh.renderOrder = place * 2 + 10;
     if (custom) {
       mesh.material = customMaterial(mesh.material, m, cfg, false);
-      syncLayout(mesh.material, cfg, this.sim.toWorld.size, this.sim.home.rotation);
+      this.note(mesh.material, false, lead);
+      syncLayout(mesh.material, cfg, this.sim.toWorld, this.sim.home.rotation);
       syncCustom(mesh.material, m, this.sim.time + lead, sheetOf(cfg.textureSheetAnimation)[0]);
       return this.rest(mesh, false, m, true, this.sim.time + lead);
     }
     this.rest(mesh, false, m, false, 0);
     if (wasCustom(mesh.material)) { mesh.material.dispose(); mesh.material = createParticleMaterial(); }
-    syncParticleMaterial(mesh.material, cfg, this.sim.toWorld.size, this.sim.home.rotation);
+    syncParticleMaterial(mesh.material, cfg, this.sim.toWorld, this.sim.home.rotation);
   }
 
   private updateTrail(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number) {
@@ -146,7 +184,7 @@ export class ParticleView {
       this.trail = new THREE.Mesh(new THREE.BufferGeometry(), createParticleMaterial(true));
       const { trail } = this;
       trail.frustumCulled = false;
-      trail.onBeforeRender = (_r, _s, camera) => syncCamera(trail.material, camera as THREE.PerspectiveCamera);
+      trail.onBeforeRender = (_r, _s, camera) => syncCamera(trail.material, camera as AnyCamera);
       this.object.add(this.trail);
     }
     const { trail, lines } = this;
@@ -154,20 +192,24 @@ export class ParticleView {
     const points = lines.data.length / 9;
     trail.visible = points > 0;
     if (!points) return this.rest(trail, true, cfg.renderer.trailMaterial, false, 0);
-    if (!this.strip || this.strip.index.length < points * 6) {
+    const m = cfg.renderer.trailMaterial, own = isCustom(m) && cfg.renderer.customTrailStreams;
+    if (!this.strip || this.strip.index.length < points * 6 || own !== !!this.spots) {
       const n = Math.max(64, points * 2), g = new THREE.BufferGeometry();
       this.strip = { position: new Float32Array(n * 6), color: new Float32Array(n * 8), uv: new Float32Array(n * 4), index: new Uint32Array(n * 6) };
       trail.geometry.dispose();
       const add = (name: string, a: Float32Array, size: number) => g.setAttribute(name, new THREE.BufferAttribute(a, size).setUsage(THREE.DynamicDrawUsage));
       add('position', this.strip.position, 3); add('color', this.strip.color, 4); add('uv', this.strip.uv, 2);
+      const three = () => new Float32Array(n * 6);
+      this.spots = own ? { center: three(), next: three(), previous: three(), line: three(), along: three() } : null;
+      if (this.spots) { add('tCenter', this.spots.center, 3); add('tNext', this.spots.next, 3); add('tPrevious', this.spots.previous, 3); add('tLine', this.spots.line, 3); add('tAlong', this.spots.along, 3); }
       g.setIndex(new THREE.BufferAttribute(this.strip.index, 1).setUsage(THREE.DynamicDrawUsage));
       trail.geometry = g;
     }
     trail.geometry.setDrawRange(0, ribbon(lines, { at: camera, right: cross(up, forward), up }, cfg.trails.textureScale.y, this.strip));
+    if (this.spots) spot(lines, this.strip, forward, this.spots);
     for (const a of [...Object.values(trail.geometry.attributes), trail.geometry.index!] as THREE.BufferAttribute[]) a.needsUpdate = true;
     trail.renderOrder = place * 2 + 11;
-    const m = cfg.renderer.trailMaterial;
-    if (isCustom(m)) { trail.material = customMaterial(trail.material, m, cfg, true); syncCustom(trail.material, m, sim.time + lead); return this.rest(trail, true, m, true, sim.time + lead); }
+    if (isCustom(m)) { trail.material = customMaterial(trail.material, m, cfg, true); this.note(trail.material, true, lead); syncCustom(trail.material, m, sim.time + lead); return this.rest(trail, true, m, true, sim.time + lead); }
     this.rest(trail, true, m, false, 0);
     if (wasCustom(trail.material)) { trail.material.dispose(); trail.material = createParticleMaterial(true); }
     syncMaterial(trail.material, m, false);
@@ -185,6 +227,7 @@ export class ParticleView {
     this.source.dispose();
     this.masks.dispose();
     for (const x of this.more.flat()) x.material.dispose();
+    for (const t of this.records) t?.dispose();
     this.trail?.geometry.dispose();
     this.trail?.material.dispose();
     this.mesh.geometry.dispose();
@@ -198,9 +241,13 @@ export class ParticleView {
  */
 type Drawn = { cfg: ParticleSystemConfig; sim: ParticleSim };
 const layerIn = (layers: readonly string[]) => (name: string) => { const i = layers.indexOf(name); return i < 0 ? layers.indexOf('Default') : i; };
-const farFrom = (camera: Vec3) => (sim: ParticleSim, fudge = 0) => { const p = sim.center(); return Math.fround(Math.hypot(p.x - camera.x, p.y - camera.y, p.z - camera.z) + fudge); };
-function places(systems: readonly Drawn[], camera: Vec3, layers: readonly string[]): Place[] {
-  const layerOf = layerIn(layers), far = farFrom(camera);
+/** Under an orthographic camera, along its `ahead`. */
+const farFrom = (camera: Vec3, ahead?: Vec3) => (sim: ParticleSim, fudge = 0) => {
+  const p = sim.center(), x = p.x - camera.x, y = p.y - camera.y, z = p.z - camera.z;
+  return Math.fround((ahead ? x * ahead.x + y * ahead.y + z * ahead.z : Math.hypot(x, y, z)) + fudge);
+};
+function places(systems: readonly Drawn[], camera: Vec3, layers: readonly string[], ahead?: Vec3): Place[] {
+  const layerOf = layerIn(layers), far = farFrom(camera, ahead);
   return systems.map(({ cfg: { particles, renderer: r, source }, sim }, index) => {
     const by = particles ? r : source, m = r.material;
     return { layer: layerOf(by.sortingLayer), order: by.sortingOrder, queue: !particles || m.shader === 'PixelFX/Sprite' ? 0 : renderQueue(m) - 3000, far: far(sim, particles ? r.sortingFudge : 0), kind: particles ? Kind.Particles : Kind.Sprite, index };
@@ -208,7 +255,7 @@ function places(systems: readonly Drawn[], camera: Vec3, layers: readonly string
 }
 export const drawOrder = (systems: readonly Drawn[], camera: Vec3, layers: readonly string[]): number[] => places(systems, camera, layers).sort(comparePlaces).map(p => p.index);
 
-export function updateViews(systems: (Drawn & { view: ParticleView })[], camera: Vec3, forward: Vec3, up: Vec3, lead: number, layers: readonly string[]) {
-  const masks = maskFinder(systems, layerIn(layers), farFrom(camera));
-  places(systems, camera, layers).sort(comparePlaces).forEach((at, place) => systems[at.index].view.update(camera, forward, up, lead, place, masks(at)));
+export function updateViews(systems: (Drawn & { view: ParticleView })[], camera: Vec3, forward: Vec3, up: Vec3, lead: number, layers: readonly string[], parallel = false) {
+  const ahead = parallel ? forward : undefined, masks = maskFinder(systems, layerIn(layers), farFrom(camera, ahead));
+  places(systems, camera, layers, ahead).sort(comparePlaces).forEach((at, place) => systems[at.index].view.update(camera, forward, up, lead, place, masks(at)));
 }

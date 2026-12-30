@@ -6,15 +6,15 @@ import type { Color, ParticleSystemConfig, Vec3 } from './types';
 
 /** Per recorded point: place, when it was there, and how far the particle had come. */
 const STEP = 5;
-export interface Trail { pts: number[]; /** Set once the particle has died and only the trail lives on. */ ghost: Head | null }
+export interface Trail { pts: number[]; /** The particle has died and only waits for the trail to go. */ over: boolean }
 /** What a trail needs to know of its particle now. */
-export interface Head { x: number; y: number; z: number; t: number; life: number; size: number; color: Color; seed: number }
+export interface Head { x: number; y: number; z: number; t: number; life: number; size: number; color: Color; seed: number; /** Where the records have its particle. */ row?: number }
 /** Points of all trails, from the head to the tail: place, width, colour, u. */
-export interface Lines { data: number[]; ends: number[] }
+export interface Lines { data: number[]; ends: number[]; /** Of each point: share of the way to the tail, row of its particle. */ along: number[] }
 const POINT = 9;
 export const linePoint = POINT;
 
-export function startTrail(p: Vec3, time: number): Trail { return { pts: [p.x, p.y, p.z, time, 0], ghost: null }; }
+export function startTrail(p: Vec3, time: number): Trail { return { pts: [p.x, p.y, p.z, time, 0], over: false }; }
 
 /** Records where the particle is, if it has come far enough. */
 export function extend(trail: Trail, p: Vec3, time: number, apart: number) {
@@ -29,7 +29,7 @@ export function shorten(trail: Trail, time: number, lifetime: number): boolean {
   let gone = 0;
   while (a.length - gone > STEP && time - a[gone + STEP + 3] >= lifetime) gone += STEP;
   if (gone) a.splice(0, gone);
-  return !trail.ghost || time - a[a.length - STEP + 3] < lifetime;
+  return !trail.over || time - a[a.length - STEP + 3] < lifetime;
 }
 
 export function trailLifetime(c: ParticleSystemConfig, h: Head): number {
@@ -55,6 +55,7 @@ export function addLine(out: Lines, c: ParticleSystemConfig, points: number[], w
     const at = m.textureMode === 'Stretch' ? u : m.textureMode === 'Tile' ? dist[i] : m.textureMode === 'Static' ? dist[i] - travelled : m.textureMode === 'DistributePerSegment' ? i / (n - 1) : i;
     out.data.push(points[i * 3], points[i * 3 + 1], points[i * 3 + 2], width,
       tint.r * along.r * (base ? base.r : 1), tint.g * along.g * (base ? base.g : 1), tint.b * along.b * (base ? base.b : 1), tint.a * along.a * (base ? base.a : 1), at * m.textureScale.x);
+    out.along.push(u, h.row ?? 0);
   }
   out.ends.push(out.data.length / POINT);
 }

@@ -6,10 +6,12 @@ import * as THREE from 'three';
  */
 export const sceneUniforms = {
   uSceneDepth: { value: null as THREE.Texture | null }, uSceneColor: { value: null as THREE.Texture | null }, uScreen: { value: new THREE.Vector2(1, 1) },
-  uNearFar: { value: new THREE.Vector2(0.1, 500) },
+  uNearFar: { value: new THREE.Vector2(0.1, 500) }, uParallel: { value: false },
   /** Towards the light, in Unity's axes; colours are linear. */
   uLightDir: { value: new THREE.Vector3(0, 1, 0) }, uLightColor: { value: new THREE.Color(1, 1, 1) }, uAmbient: { value: new THREE.Color(0, 0, 0) },
 };
+
+export type AnyCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 
 export interface Lighting { rotation: { x: number; y: number }; color: string; intensity: number; ambient: string }
 /** The directional light of a new scene in Unity, and its flat ambient colour. */
@@ -38,9 +40,10 @@ export class ScenePass {
     })));
   }
 
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, target: THREE.WebGLRenderTarget) {
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: AnyCamera, target: THREE.WebGLRenderTarget) {
     sceneUniforms.uScreen.value.set(target.width, target.height);
     sceneUniforms.uNearFar.value.set(camera.near, camera.far);
+    sceneUniforms.uParallel.value = camera instanceof THREE.OrthographicCamera;
     const see: THREE.Object3D[] = [];
     let asked = false;
     scene.traverseVisible((o) => {

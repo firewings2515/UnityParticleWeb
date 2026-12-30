@@ -4,7 +4,7 @@ import { predictedBounds } from '../src/core/bounds';
 import { placeAll, placeAlone } from '../src/core/hierarchy';
 import { curl, noiseSlope } from '../src/core/noise';
 import { ribbon, type Lines, type RibbonMesh } from '../src/core/trails';
-import { makeBuffers, ParticleSim } from '../src/core/simulation';
+import { makeBuffers, ParticleSim, RECORD } from '../src/core/simulation';
 import type { MinMaxCurve, ParticleSystemConfig, SubEmitter } from '../src/core/types';
 
 // One particle flying at 2 units a second for a second, as the probes in Unity 6000.3 had it. The numbers are Unity's.
@@ -133,7 +133,7 @@ describe('bounds that Unity predicts', () => {
 describe('Trails', () => {
   /** Side of the strip at each point, twice its reach, seen from ten units in front. */
   const sides = (points: number[][], width = 1) => {
-    const lines: Lines = { data: points.flatMap(([x, y, z = 0]) => [x, y, z, width, 1, 1, 1, 1, 0]), ends: [points.length] };
+    const lines: Lines = { data: points.flatMap(([x, y, z = 0]) => [x, y, z, width, 1, 1, 1, 1, 0]), ends: [points.length], along: [] };
     const out: RibbonMesh = { position: new Float32Array(points.length * 6), color: new Float32Array(points.length * 8), uv: new Float32Array(points.length * 4), index: new Uint32Array(points.length * 6) };
     ribbon(lines, { at: { x: 0, y: 0, z: -10 }, right: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 } }, 1, out);
     return points.map((_, i) => [0, 1].map(k => out.position[i * 6 + 3 + k] - out.position[i * 6 + k]));
@@ -156,7 +156,7 @@ describe('Trails', () => {
   });
   it('smooth a gentle curve', () => check([[0.8, -0.40875], [0.76667, -0.37605], [0.6, -0.233], [0.4, -0.10628], [0.2, -0.02861], [0, 0]],
     [[0.67618, 0.73674], [0.66313, 0.7485], [0.5504, 0.8349], [0.40734, 0.91327], [0.32126, 0.94699], [0.32126, 0.94699]].map(([x, y]) => [-x, y].map((v, k) => k ? v : -v)), 1, 2));
-  const line = (steps: number, edit: Edit) => { const { sim } = run(steps, s => { s.trails.enabled = true; edit(s); }), l: Lines = { data: [], ends: [] }; sim.lines(l); return Array.from({ length: l.data.length / 9 }, (_, i) => l.data.slice(i * 9, i * 9 + 9)); };
+  const line = (steps: number, edit: Edit) => { const { sim } = run(steps, s => { s.trails.enabled = true; edit(s); }), l: Lines = { data: [], ends: [], along: [] }; sim.lines(l); return Array.from({ length: l.data.length / 9 }, (_, i) => l.data.slice(i * 9, i * 9 + 9)); };
   it('records points by distance and cuts the tail by time', () => {
     near(line(45, s => { s.trails.minVertexDistance = 0.21; }).map(p => p[2]), [1.5, 1.4, 1.16667, 0.93333, 0.7, 0.46667, 0.23333, 0]);
     near(line(40, s => { s.trails.lifetime = constant(0.237); s.trails.minVertexDistance = 0.21; }).map(p => p[2]), [1.33333, 1.16667, 0.93333, 0.85933]);
@@ -221,5 +221,34 @@ describe('Sub Emitters', () => {
     const r = fed(6, { inheritSize: true, inheritLifetime: true }, s => { s.main.startSize = constant(3); s.main.startLifetime = constant(0.5); }, s => { s.main.startSize = constant(0.5); s.main.startLifetime = constant(2); });
     const b = makeBuffers(1); r.sims[1].write(b, { x: 0, y: 0, z: -10 });
     expect(b.misc[0]).toBeCloseTo(1.5);
+  });
+});
+
+describe('what vertex streams get to know', () => {
+  const noisy: Edit = s => { s.main.startSpeed = constant(0); s.main.startLifetime = constant(5); Object.assign(s.noise, { enabled: true, strength: constant(1), frequency: 0.5, positionAmount: constant(0) }); };
+  const look = (steps: number, edit: Edit) => { const { sim, n } = run(steps, s => { noisy(s); edit(s); }), out = new Float32Array(n * RECORD); sim.records(out, false); return Array.from({ length: n }, (_, i) => ({ age: out[i * RECORD + 22] * 5, sum: out[i * RECORD + 8], push: out[i * RECORD + 12] })); };
+  it('starts to sum up the noise after the step that brought the first particles', () => {
+    expect(look(1, () => {})[0]).toMatchObject({ sum: 0, push: 0 });
+    const [p] = look(3, () => {});
+    expect(p.push).not.toBe(0); expect(p.sum).toBeCloseTo(p.push / 30, 5);
+  });
+  it('counts the part of a step that later ones have lived', () => {
+    const [first, second] = look(3, s => { s.emission.bursts = []; s.emission.rateOverTime = constant(50); });
+    expect(first.age).toBeCloseTo(0.03, 5); expect(first.sum).toBeCloseTo(first.push / 60, 5);
+    expect(second.age).toBeCloseTo(0.01, 5); expect(second.sum).toBeCloseTo(second.push * 0.01, 5);
+  });
+});
+
+describe('dead particles whose trails live on', () => {
+  const tail: Edit = s => { s.main.startLifetime = constant(0.2); Object.assign(s.trails, { enabled: true, dieWithParticles: false, lifetime: constant(1), minVertexDistance: 0.1 }); };
+  it('counts them, standing still and not drawn, until the trail is gone', () => {
+    const at = (steps: number) => { const r = run(steps, tail); r.sim.write({ ...makeBuffers(4), bytes: true }, { x: 0, y: 0, z: -10 }); return { n: r.n, drawn: r.sim.drawn, speed: Math.hypot(...r.v) }; };
+    expect(at(10)).toMatchObject({ n: 1, drawn: 1 }); expect(at(10).speed).toBeCloseTo(2, 4);
+    expect(at(16)).toEqual({ n: 1, drawn: 0, speed: 0 });
+    expect(at(60).n).toBe(0);
+  });
+  it('gives them a place among Max Particles', () => {
+    const count = (die: boolean) => run(20, s => { tail(s); s.trails.dieWithParticles = die; s.main.maxParticles = 1; s.emission.bursts.push({ ...defaultBurst(), time: 0.25, count: constant(1) }); }).v;
+    expect(Math.hypot(...count(true))).toBeCloseTo(2, 4); expect(Math.hypot(...count(false))).toBe(0);
   });
 });

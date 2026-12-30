@@ -238,6 +238,11 @@ namespace ParticleWeb
             if (!string.IsNullOrEmpty(s.customData?.custom1?.customMode)) Custom(ps, s.customData);
             var streams = Own(s.renderer.material) ? s.renderer.customStreams && s.renderer.vertexStreams != null ? s.renderer.vertexStreams.Select(Parse<ParticleSystemVertexStream>).ToList() : null : Streams(s.renderer.material);
             if (streams != null) r.SetActiveVertexStreams(streams);
+#if UNITY_6000_0_OR_NEWER
+            if (Own(s.renderer.trailMaterial) && s.renderer.customTrailStreams && s.renderer.trailVertexStreams != null) r.SetActiveTrailVertexStreams(s.renderer.trailVertexStreams.Select(Parse<ParticleSystemVertexStream>).ToList());
+#else
+            if (s.renderer.customTrailStreams) Debug.LogWarning(s.name + ": Custom Trail Vertex Streams are only imported in Unity 6.");
+#endif
             go.SetActive(s.active);
             return ps;
         }

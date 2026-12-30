@@ -288,6 +288,7 @@ export class Inspector {
         r.renderMode !== 'Mesh' && r.renderMode !== 'None' ? slider(x, 'Normal Direction', r, 'normalDirection', 0, 1, '受光材質用：1 當成平面，0 當成圓球') : null,
         r.renderMode === 'Mesh' ? check(x, 'Enable Mesh GPU Instancing', r, 'enableGPUInstancing', '只影響支援 GPU Instancing 的自訂 shader：開啟時，物件空間是每顆粒子自己的空間') : null,
         ...streamRows(x, r),
+        ...(s.trails.enabled ? streamRows(x, r, true) : []),
       ], r),
       h('h2', {}, 'Material'),
       this.material('material', '', r.material),

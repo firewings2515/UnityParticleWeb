@@ -144,13 +144,25 @@ function viewOptions() {
     popup(lit, h('div', { className: 'menu' }, ...(['x', 'y'] as const).map((k) => field(`Rotation ${k.toUpperCase()}`, numberInput(() => light.rotation[k], (v) => { light.rotation[k] = v; set(); }, { label: `Light Rotation ${k}` }))),
       field('Intensity', numberInput(() => light.intensity, (v) => { light.intensity = v; set(); }, { min: 0, max: 100, step: 0.01, label: 'Light Intensity' })), pick('color', 'Color'), pick('ambient', 'Ambient')));
   });
+  const lens = button('相機', '預覽用的相機，數值和 Unity 的 Camera 相同；不會存進檔案', () => {
+    const row = (name: string, ...els: HTMLElement[]) => h('div', { className: 'row' }, h('span', { className: 'label' }, name), h('div', { className: 'control' }, ...els));
+    const kind = h('select', { ariaLabel: 'Projection' }, ...['Perspective', 'Orthographic'].map((k) => h('option', { value: k }, k)));
+    kind.value = viewport.orthographic ? 'Orthographic' : 'Perspective';
+    const size = row('Size', numberInput(() => viewport.size, (v) => { viewport.size = v; }, { min: 0.001, max: 1000, step: 0.1, label: 'Orthographic Size' }));
+    const fov = row('Field of View', numberInput(() => viewport.fov, (v) => { viewport.fov = v; }, { min: 1, max: 179, step: 1, label: 'Field of View' }));
+    const which = () => { size.style.display = viewport.orthographic ? '' : 'none'; fov.style.display = viewport.orthographic ? 'none' : ''; };
+    kind.onchange = () => { viewport.orthographic = kind.value === 'Orthographic'; size.querySelector('input')!.value = fmt(viewport.size); which(); };
+    which();
+    const axes = (part: 'position' | 'rotation', name: string) => row(name, h('div', { className: 'split' }, ...(['x', 'y', 'z'] as const).map((k) => h('label', { className: 'vec' }, h('span', { className: 'axis' }, k.toUpperCase()), numberInput(() => viewport.cameraPose[part][k], (v) => { const pose = viewport.cameraPose; pose[part][k] = v; viewport.cameraPose = pose; }, { step: part === 'position' ? 0.1 : 1, label: `Camera ${name} ${k.toUpperCase()}` })))));
+    popup(lens, h('div', { className: 'menu' }, row('Projection', kind), size, fov, axes('position', 'Position'), axes('rotation', 'Rotation')));
+  });
   const gizmo = h('input', { type: 'checkbox', checked: true });
   gizmo.onchange = () => { showGizmo = gizmo.checked; showShape(); };
   const tone = h('select', { ariaLabel: 'Tonemapping', title: 'Tonemapping' }, h('option', { value: 'None' }, 'Tonemap: None'), h('option', { value: 'ACES' }, 'Tonemap: ACES'));
   tone.onchange = () => viewport.setToneMap(tone.value as ToneMap);
   const move = h('select', { ariaLabel: '移動發射器', title: '預覽時移動整個特效，用來看 Rate over Distance、Inherit Velocity 等設定；不會存進檔案' }, ...Object.keys(PATHS).map((k) => h('option', { value: k }, `移動：${k}`)));
   move.onchange = () => { path = PATHS[move.value]; for (const r of running) r.sim.path = path; seek(time); showShape(); };
-  return h('div', { className: 'view-options' }, move, h('label', {}, grid, '格線'), h('label', {}, ground, '地面'), lit, h('label', {}, gizmo, '發射形狀'), bg, tone, button('重設視角', '重設視角', () => viewport.resetCamera()));
+  return h('div', { className: 'view-options' }, move, h('label', {}, grid, '格線'), h('label', {}, ground, '地面'), lit, lens, h('label', {}, gizmo, '發射形狀'), bg, tone, button('重設視角', '重設視角', () => viewport.resetCamera()));
 }
 let showGizmo = true;
 const showShape = () => viewport.showShape(showGizmo ? effect.systems[selected] : null, running[selected]?.sim);
@@ -409,7 +421,7 @@ function frame(now: number) {
 
   const cam = viewport.cameraPosition;
   let count = 0;
-  updateViews(running, cam, viewport.cameraForward, viewport.cameraUp, lead, effect.sortingLayers);
+  updateViews(running, cam, viewport.cameraForward, viewport.cameraUp, lead, effect.sortingLayers, viewport.orthographic);
   for (const r of running) if (r.sim.place.active) count += r.sim.count;
   if (path || running[selected]?.sim.surface?.vertex) showShape();
   viewport.render();

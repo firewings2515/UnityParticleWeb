@@ -1,5 +1,5 @@
 // The Inspector's part for shaders of the effect's own: choosing them, their properties, what the particles hand them.
-import { DEFAULT_STREAMS, SHADERS, VERTEX_STREAMS } from '../core/types';
+import { DEFAULT_STREAMS, SHADERS, TRAIL_STREAMS, VERTEX_STREAMS } from '../core/types';
 import type { CustomDataStream, EffectFile, MaterialConfig, MaterialProperty, ParticleSystemConfig, VertexStream } from '../core/types';
 import { useEffect } from '../core/defaults';
 import { layout } from '../render/customMaterial';
@@ -152,13 +152,14 @@ export function customDataRows(ctx: Ctx, s: ParticleSystemConfig): Rows {
 }
 
 const spaced = (v: string) => v.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/(Custom\d|Random|Size)([XYZW]+)$/, '$1.$2');
-export function streamRows(ctx: Ctx, r: ParticleSystemConfig['renderer']): Rows {
-  const top = check(ctx, 'Custom Vertex Streams', r, 'customStreams', '決定 shader 的 TEXCOORD 收到哪些粒子資料；順序要和 shader 一致。只對自訂 shader 有作用', true);
-  if (!r.customStreams) return [top];
-  const list = r.vertexStreams, places = layout(list), t = shaderResult(r.material).ok, given = Math.ceil(list.reduce((n, v) => n + VERTEX_STREAMS[v], 0) / 4);
-  const apply = (next: VertexStream[]) => { r.vertexStreams = next; ctx.change(); ctx.rebuild(); };
+export function streamRows(ctx: Ctx, r: ParticleSystemConfig['renderer'], trail = false): Rows {
+  const key = trail ? 'trailVertexStreams' : 'vertexStreams', on = trail ? 'customTrailStreams' : 'customStreams';
+  const top = check(ctx, trail ? 'Custom Trail Vertex Streams' : 'Custom Vertex Streams', r, on, '決定 shader 的 TEXCOORD 收到哪些粒子資料；順序要和 shader 一致。只對自訂 shader 有作用', true);
+  if (!r[on]) return [top];
+  const list = r[key], places = layout(list), t = shaderResult(trail ? r.trailMaterial : r.material).ok, given = Math.ceil(list.reduce((n, v) => n + VERTEX_STREAMS[v], 0) / 4);
+  const apply = (next: VertexStream[]) => { r[key] = next; ctx.change(); ctx.rebuild(); };
   const swap = (i: number, j: number) => { const next = [...list]; [next[i], next[j]] = [next[j], next[i]]; apply(next); };
-  const add = h('select', { ariaLabel: '加入 Vertex Stream' }, h('option', { value: '' }, '＋ 加入…'), ...(Object.keys(VERTEX_STREAMS) as VertexStream[]).filter(v => !list.includes(v)).map(v => h('option', { value: v }, spaced(v))));
+  const add = h('select', { ariaLabel: '加入 Vertex Stream' }, h('option', { value: '' }, '＋ 加入…'), ...(Object.keys(VERTEX_STREAMS) as VertexStream[]).filter(v => !list.includes(v) && (trail || !TRAIL_STREAMS.includes(v))).map(v => h('option', { value: v }, spaced(v))));
   add.onchange = () => { if (add.value) apply([...list, add.value as VertexStream]); };
   const step = (text: string, name: string, off: boolean, go: () => void) => h('button', { className: 'caret', ariaLabel: name, title: name, disabled: off, onclick: go }, text);
   return [top, h('div', { className: 'burst' }, ...list.map((v, i) => h('div', { className: 'stream' }, h('span', {}, spaced(v)), h('code', {}, places[i]),

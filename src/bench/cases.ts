@@ -4,6 +4,7 @@ import { motionCases } from './motion';
 import { sourceCases } from './sources';
 import { shaderCases } from './shaderCases';
 import { spriteCases } from './sprites';
+import { viewCases } from './views';
 import { images } from '../core/images';
 import { BUILTIN_MESHES } from '../core/meshes';
 import { PRESETS } from '../core/presets';
@@ -14,12 +15,15 @@ export interface BenchCase {
   systems: ParticleSystemConfig[];
   /** Moments to capture, in 1/60 s steps. */
   steps: number[];
-  camera: { position: Vec3; target: Vec3 };
+  /** With a `size` it is orthographic: half of what fits into the height. */
+  camera: { position: Vec3; target: Vec3; size?: number };
   background: string;
   /** Random cases use another random sequence than Unity, so only their distributions can be compared. */
   random: boolean;
   /** Share of the pixels that may differ, for what is known to be only close. */
   slack?: number;
+  /** Of a random case: the colours have to be distributed alike, too. */
+  colours?: boolean;
   /** Moves the nodes without a particle system, which have to be at the top. */
   sourceMove?: { velocity: Vec3; acceleration: Vec3 };
   /** Placed in a running game, playing by itself, rather than step by step in the editor. Its random seeds are not set. */
@@ -427,6 +431,7 @@ export function buildCases(): BenchCase[] {
       add(`${L}-mesh-scaled`, M, `${shader}，OBJ，不等比縮放、Flip`, [lit(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: OBJ, flip: xyz(1, 0, 0) }); axes3(s, 20, 35, 50); s.transform.scale = xyz(1.5, 0.7, 1.2); s.main.startSize = constant(1.5); }, { surfaceType: 'Opaque', renderFace: 'Both' })], [1], slanted);
       add(`${L}-mesh-size`, M, `${shader}，圓柱，3D 大小`, [lit(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cylinder' }); axes3(s, 20, 35, 50); Object.assign(s.main, { startSize3D: true, startSize: constant(2.5), startSizeY: constant(1), startSizeZ: constant(0.8) }); }, { surfaceType: 'Opaque' })], [1]);
       add(`${L}-normal`, M, `${shader}，Normal Map`, [lit(() => {}, { baseMap: '', normalMap: BUMPS })], [1]);
+      for (const [id, x, y] of [['y', 0, 1], ['xy', 1, 1]] as const) add(`${L}-normal-flip-${id}`, M, `${shader}，Normal Map，Flip ${id}`, [lit(s => { s.renderer.flip.x = x; s.renderer.flip.y = y; }, { baseMap: '', normalMap: BUMPS })], [1]);
       add(`${L}-normal-scale`, M, `${shader}，Normal Map 0.4，左右翻轉`, [lit(s => { s.renderer.flip.x = 1; }, { baseMap: '', normalMap: BUMPS, normalScale: 0.4 })], [1]);
       add(`${L}-normal-mesh`, M, `${shader}，方塊，Normal Map`, [cube({ normalMap: BUMPS, surfaceType: 'Opaque', baseColor: rgba(1, 1, 1) })], [1]);
       add(`${L}-map`, M, `${shader}，${shader === 'Lit' ? 'Metallic' : 'Specular'} Map`, [body({ specularMap: GLOSS, surfaceType: 'Opaque', smoothness: 0.8 })], [1]);
@@ -445,6 +450,7 @@ export function buildCases(): BenchCase[] {
     const NOISE = png(64, 64, (x, y) => { const X = x >> 3, Y = y >> 3, u = smooth((x & 7) / 8), v = smooth((y & 7) / 8), n = Math.round(255 * ((at(X, Y) * (1 - u) + at(X + 1, Y) * u) * (1 - v) + (at(X, Y + 1) * (1 - u) + at(X + 1, Y + 1) * u) * v)); return [n, n, n, 255]; });
     const own = shaderCases(add, one, () => one(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube' }); axes3(s, 20, 35, 10); s.main.startSize = constant(1.6); Object.assign(s.renderer.material, { surfaceType: 'Opaque', baseMap: LETTER }); }), { LETTER, RAMP, BUMPS, NOISE }, oblique, views.roll);
     spriteCases(add, one, png, { LETTER, RAMP, RING, TILES, BUMPS, OBJ }, oblique, own);
+    viewCases(add, one, { LETTER, RAMP, BUMPS, OBJ }, own);
   }
 
   for (const [name, make] of Object.entries(PRESETS)) {

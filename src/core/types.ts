@@ -29,8 +29,12 @@ export const SHADERS = ['Universal Render Pipeline/Particles/Unlit', 'Universal 
 export const VERTEX_STREAMS = {
   Position: 0, Normal: 0, Tangent: 0, Color: 0, UV: 2, UV2: 2, UV3: 2, UV4: 2, AnimBlend: 1, AnimFrame: 1, Center: 3, VertexID: 1, SizeX: 1, SizeXY: 2, SizeXYZ: 3, Rotation: 1, Rotation3D: 3, Velocity: 3, Speed: 1,
   AgePercent: 1, InvStartLifetime: 1, StableRandomX: 1, StableRandomXY: 2, StableRandomXYZ: 3, StableRandomXYZW: 4, Custom1X: 1, Custom1XY: 2, Custom1XYZ: 3, Custom1XYZW: 4, Custom2X: 1, Custom2XY: 2, Custom2XYZ: 3, Custom2XYZW: 4,
+  RotationSpeed: 1, RotationSpeed3D: 3, VaryingRandomX: 1, VaryingRandomXY: 2, VaryingRandomXYZ: 3, VaryingRandomXYZW: 4, NoiseSumX: 1, NoiseSumXY: 2, NoiseSumXYZ: 3, NoiseImpulseX: 1, NoiseImpulseXY: 2, NoiseImpulseXYZ: 3,
+  MeshIndex: 1, ParticleIndex: 1, ColorPackedAsTwoFloats: 2, MeshAxisOfRotation: 3, NextTrailCenter: 3, PreviousTrailCenter: 3, PercentageAlongTrail: 1, TrailWidth: 1,
 } as const;
 export type VertexStream = keyof typeof VERTEX_STREAMS;
+/** These say nothing about a particle. */
+export const TRAIL_STREAMS: readonly VertexStream[] = ['NextTrailCenter', 'PreviousTrailCenter', 'PercentageAlongTrail', 'TrailWidth'];
 export const DEFAULT_STREAMS: VertexStream[] = ['Position', 'Normal', 'Color', 'UV'];
 export const CUSTOM_MODES = ['Disabled', 'Vector', 'Color'] as const;
 
@@ -347,6 +351,9 @@ export interface ParticleSystemConfig {
     enableGPUInstancing: boolean;
     customStreams: boolean;
     vertexStreams: VertexStream[];
+    /** The same for the trails. */
+    customTrailStreams: boolean;
+    trailVertexStreams: VertexStream[];
     trailMaterial: MaterialConfig;
   };
 }
