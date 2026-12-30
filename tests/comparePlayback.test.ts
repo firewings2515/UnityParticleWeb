@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { defaultSystem } from '../src/core/defaults';
-import { getMesh, registerMesh } from '../src/core/meshes';
+import { getMesh, meshSize, registerMesh } from '../src/core/meshes';
 import { ParticleSim } from '../src/core/simulation';
 import { parseCapture, Playback } from '../src/compare/playback';
+import { boundsMesh, heatMap, matchLayers } from '../src/compare/tools';
 import { createParticleMaterial } from '../src/render/particleMaterial';
 import { ParticleView } from '../src/render/particleView';
 
@@ -64,5 +65,33 @@ describe('runtime resources', () => {
     material.addEventListener('dispose', () => { disposed = true; });
     view.dispose();
     expect(disposed).toBe(true);
+  });
+});
+
+describe('recordings that tell about themselves', () => {
+  const at = { x: 0, y: 1, z: -6 }, layer = { name: 'One', seed: 6, shown: true, mesh: '', meshCenter: at, meshSize: at }, view = { position: at, rotation: at, size: 5, fov: 60 };
+  const notes = { unity: '6000.3', mode: 'play', time: 2, orthographic: false, near: 0.1, far: 500, background: '#102030', light: { rotation: at, color: '#ffffff', ambient: '#363a42', intensity: 1, simple: true }, layers: [layer], cameras: [view, view], counts: [0, 3] };
+  const told = (n: unknown) => {
+    const text = new TextEncoder().encode(JSON.stringify(n)), all = new Uint8Array(40 + text.length), v = new DataView(all.buffer);
+    all.set(new Uint8Array(sequence())); v.setUint32(0, 0x32524655, true); v.setUint32(36, text.length, true); all.set(text, 40);
+    return all.buffer;
+  };
+  it('reads cameras and counts', () => expect(parseCapture(told(notes)).notes).toEqual(notes));
+  it('rejects what does not add up', () => {
+    for (const bad of [{ counts: [0] }, { cameras: [view] }, { background: 'url(x)' }, { near: 5, far: 1 }, { layers: [{ name: 3 }] }]) expect(() => parseCapture(told({ ...notes, ...bad }))).toThrow();
+    expect(() => parseCapture(told(notes).slice(0, 60))).toThrow();
+  });
+  it('finds the layer of the same name, each one once', () => {
+    const s = (name: string, particles = true) => ({ name, particles });
+    expect(matchLayers([s('A', false), s('B'), s('A'), s('A'), s('C')], [{ name: 'Root' }, { name: 'A' }, { name: 'B' }, { name: 'A' }])).toEqual([-1, 2, 1, 3, -1]);
+  });
+  it('maps differences and counts those that show', () => {
+    const a = new Uint8ClampedArray([10, 10, 10, 255, 10, 10, 10, 255, 200, 10, 10, 255, 10, 10, 10, 255]), b = new Uint8ClampedArray([10, 10, 10, 255, 18, 10, 10, 255, 0, 10, 10, 255, 19, 10, 10, 255]);
+    const { over, mean } = heatMap(a, b);
+    expect(over).toBe(0.5); expect(mean).toBeCloseTo((8 + 200 + 9) / 12);
+    expect([...a]).toEqual([0, 0, 0, 255, 0, 0, 96, 255, 255, 0, 0, 255, expect.any(Number), 255, 0, 255]);
+  });
+  it('draws bounds as large as the mesh', () => {
+    for (const name of ['Cube', 'Capsule', 'Quad']) { const m = getMesh(`builtin:${name}`); expect(meshSize(boundsMesh(m))).toMatchObject({ center: meshSize(m).center, half: meshSize(m).half }); }
   });
 });

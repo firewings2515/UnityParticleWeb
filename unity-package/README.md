@@ -18,6 +18,24 @@ Unity 選單 **Window > Package Manager > ＋ > Install package from disk…**�
 ParticleWeb.Importer.Import("C:/fire.unity.json");
 ```
 
+## 錄製影格，和網頁比對
+
+選單 **Tools > Particle Web > 錄製比對影格…**，選特效（場景裡的物件或 prefab）與相機，錄成 `.bin`，再到網頁的 `compare.html` 載入。
+
+- **先進入 Play 模式再錄**，結果才和遊戲相同；會把特效從頭播放，並以固定每秒 60 步推進。不在 Play 模式也能錄，但 Prewarm、Simulation Speed、Sub Emitters 與自訂 shader 的時間會不同，視窗會提醒。
+- 要看差異熱圖時勾選「無失真」。
+- 圖層可以取消勾選：不畫，但照樣模擬與計數。
+- 非 Play 模式錄的是複本，錄完會還原場景。特效上的腳本不會執行。
+- 相機的後製會一起錄進去；網頁沒有後製，要比對時請先關閉。
+
+從腳本呼叫：
+
+```csharp
+var options = new ParticleWeb.Recorder.Options { effect = go, camera = cam, file = "C:/fire.bin", seconds = 3, lossless = true };
+ParticleWeb.Recorder.Record(options);                                             // 非 Play 模式
+ParticleWeb.Recorder.RecordPlaying(options, (file, error) => Debug.Log(file));    // Play 模式
+```
+
 ## 從角色身上發射的特效
 
 網頁匯出時可以勾選「包含角色模型」：

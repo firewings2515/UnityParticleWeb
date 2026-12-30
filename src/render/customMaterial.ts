@@ -144,9 +144,12 @@ export function customMaterial(now: THREE.ShaderMaterial, m: MaterialConfig, cfg
 /** Whether it was made for a shader of the effect's own. */
 export const wasCustom = (mat: THREE.ShaderMaterial) => !!mat.userData.made;
 
+/** What shaders read as _Time when an effect starts. */
+export const clock = { start: 0 };
 /** Puts the values of the material into its uniforms, and its render state in place.
  *  `sheet`, the texture of the sprites, takes the place of the main one: that marked as such, else _MainTex (measured, docs/BENCH.md). */
 export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: number, sheet = '') {
+  time += clock.start;
   const { result, pass } = mat.userData.made as Made, shader = loaded(m.shader)?.shader, t = result.ok?.passes[pass];
   mat.userData.needsScene = !!t?.needsScene;
   mat.transparent = renderQueue(m) > 2500;

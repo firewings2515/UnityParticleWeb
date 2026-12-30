@@ -21,6 +21,8 @@ npm run bench:unity
 
 有 Prewarm 或 Simulation Speed 不是 1 的案例在 Unity 的 Play 模式裡執行，其他案例用 `ParticleSystem.Simulate()`。兩者的粒子數值比對過，只有 Prewarm 和高速（10 倍）時不同，以 Play 模式為準。
 
+`npm run bench:unity -- --record <案例>` 改為測試 `unity-package` 的錄製工具，結果在 `unity-bench/Bench/record/`，用 `compare.html` 載入。實測時，沒有亂數的案例在 Play 模式無失真錄製下，熱圖是 0.0%，每層粒子數也相同。
+
 ## 判定標準
 
 - **固定案例**：粒子數相同；位置、速度、大小差 ≤ 0.002，旋轉 ≤ 0.05°，顏色 ≤ 0.006；畫面上差超過 8/255 的像素 ≤ 2%。

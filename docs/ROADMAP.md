@@ -70,7 +70,7 @@
 - Mesh 的 Pivot、不等比縮放下的 Alignment、正交相機與相機設定（完成）
 - 全部的 Custom Vertex Streams，包含拖尾用的（完成）
 - 死亡後拖尾還在的粒子（完成）
-- 比對工具：Unity 錄製、相機同步、差異熱圖、粒子數、排除圖層、Mesh Bounds、固定 Seed（未開始）
+- 比對工具：Unity 錄製、相機與燈光同步、差異熱圖、粒子數、排除圖層、Mesh Bounds、固定 Seed（完成，用法見 README）
 
 ## 還沒做
 

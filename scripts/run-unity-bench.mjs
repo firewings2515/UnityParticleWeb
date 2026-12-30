@@ -2,6 +2,7 @@
 //   npm run bench:unity                 with the newest Unity 6 under the Hub's default folder
 //   UNITY_EXE=<path to Unity.exe>       to use another editor
 //   npm run bench:unity -- stretch      only cases whose id matches this regular expression (results.json then holds only those)
+//   npm run bench:unity -- --record fire  tries the recorder of unity-package on these cases: Bench/record/*.bin
 //   BENCH_SAMPLES=1                     also the shaders of others in external/samples.json (docs/BENCH.md)
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -20,5 +21,7 @@ const unity = (method, env) => {
   if (code) { console.error(`失敗，記錄檔在 ${log}`); process.exit(code); }
 };
 if (!existsSync(`${project}/Assets/Settings/URP.asset`)) unity('Setup');
-unity('Run', { BENCH_ONLY: process.argv[2] ?? '' });
+const record = process.argv[2] === '--record';
+unity(record ? 'Record' : 'Run', { BENCH_ONLY: process.argv[record ? 3 : 2] ?? '' });
+if (record) process.exit(0);
 console.log('完成。開發伺服器啟動後開 /bench.html 看結果');

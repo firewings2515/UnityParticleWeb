@@ -14,6 +14,7 @@ import { keepTextures, readPixels, setTextureErrorHandler } from './render/textu
 import { applyEffect, effectSystem, loadEffect, type Entry } from './pixelfx/library';
 import { fetchModels, readModels, tidyModels, writeFile } from './render/modelStore';
 import { exportUnity } from './unity/exportUnity';
+import { cameraPanel } from './ui/cameraPanel';
 import { drag, fmt, h, popup } from './ui/dom';
 import { numberInput } from './ui/fields';
 import { Inspector } from './ui/inspector';
@@ -144,18 +145,7 @@ function viewOptions() {
     popup(lit, h('div', { className: 'menu' }, ...(['x', 'y'] as const).map((k) => field(`Rotation ${k.toUpperCase()}`, numberInput(() => light.rotation[k], (v) => { light.rotation[k] = v; set(); }, { label: `Light Rotation ${k}` }))),
       field('Intensity', numberInput(() => light.intensity, (v) => { light.intensity = v; set(); }, { min: 0, max: 100, step: 0.01, label: 'Light Intensity' })), pick('color', 'Color'), pick('ambient', 'Ambient')));
   });
-  const lens = button('相機', '預覽用的相機，數值和 Unity 的 Camera 相同；不會存進檔案', () => {
-    const row = (name: string, ...els: HTMLElement[]) => h('div', { className: 'row' }, h('span', { className: 'label' }, name), h('div', { className: 'control' }, ...els));
-    const kind = h('select', { ariaLabel: 'Projection' }, ...['Perspective', 'Orthographic'].map((k) => h('option', { value: k }, k)));
-    kind.value = viewport.orthographic ? 'Orthographic' : 'Perspective';
-    const size = row('Size', numberInput(() => viewport.size, (v) => { viewport.size = v; }, { min: 0.001, max: 1000, step: 0.1, label: 'Orthographic Size' }));
-    const fov = row('Field of View', numberInput(() => viewport.fov, (v) => { viewport.fov = v; }, { min: 1, max: 179, step: 1, label: 'Field of View' }));
-    const which = () => { size.style.display = viewport.orthographic ? '' : 'none'; fov.style.display = viewport.orthographic ? 'none' : ''; };
-    kind.onchange = () => { viewport.orthographic = kind.value === 'Orthographic'; size.querySelector('input')!.value = fmt(viewport.size); which(); };
-    which();
-    const axes = (part: 'position' | 'rotation', name: string) => row(name, h('div', { className: 'split' }, ...(['x', 'y', 'z'] as const).map((k) => h('label', { className: 'vec' }, h('span', { className: 'axis' }, k.toUpperCase()), numberInput(() => viewport.cameraPose[part][k], (v) => { const pose = viewport.cameraPose; pose[part][k] = v; viewport.cameraPose = pose; }, { step: part === 'position' ? 0.1 : 1, label: `Camera ${name} ${k.toUpperCase()}` })))));
-    popup(lens, h('div', { className: 'menu' }, row('Projection', kind), size, fov, axes('position', 'Position'), axes('rotation', 'Rotation')));
-  });
+  const lens = button('相機', '預覽用的相機，數值和 Unity 的 Camera 相同；不會存進檔案', () => { popup(lens, cameraPanel(viewport)); });
   const gizmo = h('input', { type: 'checkbox', checked: true });
   gizmo.onchange = () => { showGizmo = gizmo.checked; showShape(); };
   const tone = h('select', { ariaLabel: 'Tonemapping', title: 'Tonemapping' }, h('option', { value: 'None' }, 'Tonemap: None'), h('option', { value: 'ACES' }, 'Tonemap: ACES'));
