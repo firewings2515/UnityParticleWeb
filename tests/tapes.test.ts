@@ -7,6 +7,7 @@ import { placeAll } from '../src/core/hierarchy';
 import { makeBuffers, ParticleSim } from '../src/core/simulation';
 import { setProcessor } from '../src/core/reciprocal';
 import counts from './fixtures/unityCounts.json';
+import seeds from './fixtures/unitySeeds.json';
 
 // Numbers of particles in each of 181 steps of Unity 6000.3.31f1 in Play mode, as "count*steps" (docs/BENCH.md).
 const unity = counts as unknown as Record<string, Record<string, string>>;
@@ -23,7 +24,7 @@ afterEach(() => setProcessor('intel'));
 
 const cases = tapeCases();
 describe('particles as Unity counts them', () => {
-  for (const c of cases.filter(c => !c.copies)) it(`${c.id} has as many in every step`, () => {
+  for (const c of cases.filter(c => !c.copies && !c.id.startsWith('seed-'))) it(`${c.id} has as many in every step`, () => {
     expect(c.systems.map(s => s.name).sort()).toEqual(Object.keys(unity[c.id]).sort());
     // Together, as some emit into others.
     const places = placeAll(c.systems), sims = c.systems.map((s, i) => new ParticleSim(s, 1, places[i]));
@@ -41,6 +42,29 @@ describe('particles as Unity counts them', () => {
       const s = cases.find(c => c.id === id)!.systems[0], run = () => { const sim = new ParticleSim(s, 99, placeAll([s])[0]); for (let i = 0; i < 77; i++) sim.step(); return particles(sim).map(p => [...p]); };
       expect(run()).toEqual(run());
     }
+  });
+});
+
+/** The same seed as in Unity: numbers of particles, and the first three in step 110 as [seed, x, y, z, size, rotation]. */
+const same = seeds as unknown as Record<string, Record<string, { seed: number; counts: string; at: number[][] }>>;
+/** Where rounding decides on which side of a step or of the end of an arc something falls, see docs/BENCH.md; and what is drawn anew in every step. */
+const APART = ['All, Prewarm, Speed 1.5', 'Ring', 'Cone PingPong 0.2', 'Circle PingPong 0.2', 'Donut PingPong 0.2', 'Birth child', 'Force randomized'];
+describe('particles with the seed that Unity had', () => {
+  for (const [id, layers] of Object.entries(same)) it(`${id} has the very same ones`, () => {
+    const { systems } = cases.find(c => c.id === id)!, places = placeAll(systems), sims = systems.map((s, i) => new ParticleSim(s, layers[s.name].seed, places[i]));
+    expect(systems.map(s => s.name).sort()).toEqual(Object.keys(layers).sort());
+    ParticleSim.link(systems, sims); ParticleSim.seek(sims, 0);
+    const seen: number[][] = [], at: number[][][] = [];
+    for (let i = 0; i < 181; i++) { if (i) for (const s of sims) s.step(); seen.push(sims.map(s => s.count)); if (i === 110) for (const s of sims) at.push(particles(s).slice(0, 3).map((p, k) => [s['seeds'][k], p[0], p[1], p[2], p[4], p[5]])); }
+    systems.forEach((s, k) => {
+      if (APART.includes(s.name)) return;
+      const want = layers[s.name].counts.split(' ').flatMap(x => { const [n, m = 1] = x.split('*').map(Number); return Array<number>(m).fill(n); });
+      expect(seen.map(n => n[k]), s.name).toEqual(want);
+      const parts = layers[s.name].at;
+      expect(at[k].map(p => p[0]), s.name).toEqual(parts.map(p => p[0]));
+      // Scripts are not told what noise does to the size.
+      parts.forEach((p, j) => p.slice(1).forEach((v, c) => { if (!(c === 3 && s.noise.enabled)) expect(Math.abs(at[k][j][c + 1] - v), `${s.name} ${c}`).toBeLessThan(c === 4 ? 0.1 : 0.003 * Math.max(1, Math.abs(v))); }));
+    });
   });
 });
 

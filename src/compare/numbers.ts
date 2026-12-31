@@ -4,7 +4,7 @@ import type { ParticleSystemConfig } from '../core/types';
 import { ReplaySim, type Tape } from './replay';
 
 // Which numbers of the particles differ from those of Unity, and whether other random numbers explain it: for that the simulation
-// runs with many seeds. What comes out the same with every one of them has nothing to do with chance.
+// runs with many seeds, first with that of the recording. What comes out the same with every one of them has nothing to do with chance.
 
 export const GROUPS = ['位置', '速度', '大小', '旋轉', '顏色'] as const;
 /** same: as in Unity. chance: differs, but within what other seeds give. outside: beyond that. wrong: the seed does not matter, and still it differs. */
@@ -31,7 +31,7 @@ function table(sim: ParticleSim, cfg: ParticleSystemConfig, room: { b: InstanceB
 export function* apart(systems: ParticleSystemConfig[], places: Placement[], seeds: readonly number[], tape: Tape, match: readonly number[]): Generator<void, (Apart[] | null)[]> {
   const room: { b: InstanceBuffers | null } = { b: null }, looks = new Set(Array.from({ length: LOOKS }, (_, i) => Math.round((i + 1) * (tape.steps - 1) / LOOKS)));
   const theirs = systems.map((s, i) => (match[i] < 0 ? null : new ReplaySim(s, tape, match[i], places[i])));
-  const runs = Array.from({ length: SEEDS }, (_, k) => { const sims = systems.map((s, i) => new ParticleSim(s, seeds[i] + k * 7919, places[i])); ParticleSim.link(systems, sims); ParticleSim.seek(sims, 0); return sims; });
+  const runs = Array.from({ length: SEEDS }, (_, k) => { const sims = systems.map((s, i) => new ParticleSim(s, (seeds[i] + Math.imul(k, 0x9e3779b1)) >>> 0, places[i])); ParticleSim.link(systems, sims); ParticleSim.seek(sims, 0); return sims; });
   // Of every number of every system: largest difference without chance, and how many values there were beyond the others.
   const found = systems.map(() => PARTS.map(() => ({ off: 0, first: -1, differs: false, chance: false, beyond: 0, values: 0, out: -1 })));
   const seen = systems.map(() => false);
@@ -56,6 +56,7 @@ export function* apart(systems: ParticleSystemConfig[], places: Placement[], see
           return;
         }
         f.chance = true;
+        if (mine.length !== unity.length) f.differs = true;
         const more = (high - low) * BEYOND + near;
         unity.forEach((p, k) => { f.values++; if (mine[k] && Math.abs(p[c] - mine[k][c]) > near) f.differs = true; if (p[c] < low - more || p[c] > high + more) { f.beyond++; if (f.out < 0) f.out = step; } });
       });
@@ -63,7 +64,7 @@ export function* apart(systems: ParticleSystemConfig[], places: Placement[], see
   }
   return systems.map((_, i) => (seen[i] ? GROUPS.map((_, g) => found[i].filter((_, c) => PARTS[c][0] === g).map((f): Apart => {
     if (f.first >= 0) return { verdict: 'wrong', off: f.off, step: f.first };
-    if (f.values && f.beyond / f.values > FEW) return { verdict: 'outside', off: f.beyond / f.values, step: f.out };
+    if (f.differs && f.values && f.beyond / f.values > FEW) return { verdict: 'outside', off: f.beyond / f.values, step: f.out };
     return { verdict: f.differs ? 'chance' : 'same', off: 0, step: -1 };
   }).reduce((a, b) => (ORDER.indexOf(b.verdict) > ORDER.indexOf(a.verdict) || a.verdict === b.verdict && b.off > a.off ? b : a))) : null));
 }

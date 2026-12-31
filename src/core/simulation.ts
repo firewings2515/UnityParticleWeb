@@ -7,9 +7,9 @@ import { FROM_RENDERER, noOutlet, outletOf, ownSurface, sourceIndex, spriteMesh,
 import { apply, conj, lookRotation, matMul, mul, normalize, quatEuler, rotate, turnScale, type Mat3 } from './math';
 import { push } from './forceField';
 import { curl } from './noise';
-import { particleRandom, Rng, Salt } from './rng';
+import { Lanes, particleRandom, Salt, Xorshift, type Draws } from './rng';
 import { addLine, extend, shorten, startTrail, trailLifetime, trailPoints, travelledBy, type Head, type Lines, type Trail } from './trails';
-import { sampleShape, type Turn } from './shape';
+import { sampleShape, type Sample, type Turn } from './shape';
 import { touches } from './trigger';
 import { reciprocal } from './reciprocal';
 
@@ -27,7 +27,9 @@ const MOST = 5000;
 /** Measured by how far things fall: what lies further back goes by in long steps, but no longer than a cycle; the last may reach into those seconds. */
 const longStep = (span: number, cycle: number) => Math.fround(Math.min(span > 2 * FINE ? 1 : 0.2, cycle));
 const GRAVITY = -9.81;
-export const FIELDS = 41;
+export const FIELDS = 42;
+/** How many were born before it. */
+const ORDER = 41;
 /** One over LIFE, as Unity keeps it. */
 const PART = 40;
 /** Numbers in a record: eleven texels of what only vertex streams ask for, see `record`. */
@@ -67,7 +69,7 @@ export const makeBuffers = (n: number, streams = false): InstanceBuffers => ({
 });
 
 /** `late` = seconds from birth to the end of the step, `at` = the moment of birth in the cycle. */
-interface Birth { late: number; at: number }
+interface Birth { burst?: boolean; late: number; at: number }
 
 /** A particle that another system emits from, in world space at the end of the step. */
 interface Source {
@@ -89,11 +91,12 @@ const NONE: Vec3 = { x: 0, y: 0, z: 0 };
 /** Where a speed is in the range of a module. */
 const within = (r: Range, speed: number) => r.max > r.min ? Math.min(1, Math.max(0, (speed - r.min) / (r.max - r.min))) : 0;
 /** Particles in a burst. Measured: only whole ones count, and between two constants every whole number is as likely, both ends included. */
-const howMany = (c: MinMaxCurve, t: number, r: number) => {
-  if (c.mode !== 'TwoConstants') return Math.max(0, Math.floor(f32(evalMinMax(c, t, r))));
+const howMany = (c: MinMaxCurve, t: number, r: Draws) => {
+  if (c.mode !== 'TwoConstants') return Math.max(0, Math.floor(f32(evalMinMax(c, t, c.mode === 'TwoCurves' ? r.next() : 0))));
   const [a, b] = [c.constantMin, c.constantMax].map(v => Math.trunc(f32(v))), low = Math.min(a, b);
-  return Math.max(0, low + Math.floor(r * (Math.abs(b - a) + 1)));
+  return Math.max(0, low + r.bits() % (Math.abs(b - a) + 1));
 };
+const constantly = (c: MinMaxCurve) => c.mode === 'Constant' || c.mode === 'Curve';
 const constantMode = (c: MinMaxCurve) => c.mode === 'Constant' || c.mode === 'TwoConstants';
 
 /** Unity keeps the numbers of a sheet's frames just short of the end (measured, docs/BENCH.md). */
@@ -105,6 +108,9 @@ const shortOf = (c: MinMaxCurve): MinMaxCurve => (c.constantMin <= SHORT && c.co
  * Deterministic CPU simulation of one particle system. Works in Unity's
  * coordinate system; the renderer converts handedness.
  */
+/** The random numbers a particle starts with, 0..1. */
+interface Drawn { seed: number; life: number; size: number[]; /** About x, y and z. */ rot: number[]; color: number; place: Sample }
+
 export class ParticleSim {
   count = 0;
   time = 0;
@@ -126,9 +132,20 @@ export class ParticleSim {
   private vertex = 0;
   /** Moves the emitter on its own, as something in the game would; for the preview. */
   path: ((time: number) => Vec3) | null = null;
-  protected rng = new Rng(0);
-  seed = 0;
+  /** When things are born: one number for Rate over Time in every step, and those of the bursts that are due (measured). */
+  protected rng = new Xorshift(0);
+  /** What newborns start with, and where. */
+  private lanes = new Lanes(0);
+  private shapeLanes = new Lanes(0);
+  /** For collisions: how many there were in this step so far, and what the latest four got: bounce, lifetime loss and dampen. */
+  private hitLanes = new Lanes(0);
+  /** Seed of the first of the four that are born together. */
+  private lead = 0;
   private spawned = 0;
+  /** Measured: four neighbours share the Speed Modifier of the first; as they were before the dead made room, and at first those born together. */
+  private leads = new Map<number, number>();
+  private hits = { step: -1, count: 0, drawn: [] as number[][] };
+  seed = 0;
   private emitTime = 0;
   /** Where emitTime will be at the end of the step under way. */
   private clock = 0;
@@ -146,6 +163,8 @@ export class ParticleSim {
   /** Age of each particle, in percent, by the end of that; -1 if it does not live that long. */
   private ages: number[] = [];
   private warming = false;
+  /** In the first step of prewarming. What rounding puts a hair before it is over. */
+  private opening = false;
   /** While prewarming that way: how long it still goes on after this step. */
   private ahead = 0;
   /** Time prewarming left over for the next step. */
@@ -238,22 +257,23 @@ export class ParticleSim {
 
   reset(seed = this.seed) {
     this.seed = seed;
-    this.rng = new Rng(seed);
+    this.rng = new Xorshift(seed);
+    this.lanes = new Lanes(seed); this.shapeLanes = new Lanes(seed); this.hitLanes = new Lanes(seed); this.hits.step = -1;
     this.told = this.fate?.() ?? null;
     this.count = 0;
     this.noted = false;
     this.time = 0;
-    this.spawned = 0;
     this.accumulator = 0;
     this.cycle = 0;
     this.arc = this.edge = 0;
     this.exact = false;
     this.rest = this.ring = this.vertex = 0;
+    this.spawned = 0;
     this.trails.clear(); this.now = 0; this.events.length = 0;
     for (const l of this.fedBy) l.feeds.clear();
     this.was = null; this.pace = NONE; this.scroll = 0;
-    const own = new Rng(seed ^ 0x3c6ef372);
-    this.noiseAt = { x: own.next() * 256, y: own.next() * 256, z: own.next() * 256 };
+    const own = new Xorshift(seed);
+    this.noiseAt = { x: own.next() * 100, y: own.next() * 100, z: own.next() * 100 };
     if (!this.cfg.particles) return;
     this.locate();
     this.emitter = this.home.position;
@@ -271,11 +291,12 @@ export class ParticleSim {
         const sizes: number[] = [], long = longStep(left[0], m.duration);
         for (let rest = left[0]; rest > FINE || rest >= PREWARM_STEP; left.push(rest)) { sizes.push(rest > FINE ? long : PREWARM_STEP); rest = f32(rest - sizes[sizes.length - 1]); }
         const steps = sizes.length, after = sizes.map((_, i) => { let sum = 0; for (let k = i + 1; k < steps; k++) sum = f32(sum + sizes[k]); return sum; });
-        this.exact = true;
+        this.exact = true; this.opening = true;
         this.ensureCapacity();
         for (let i = 0; i < steps; i++) {
           this.ahead = after[i];
           this.substep(sizes[i]);
+          this.opening = false;
         }
         this.exact = false;
         this.lost = 0;
@@ -285,7 +306,7 @@ export class ParticleSim {
         this.ages.length = 0;
       } else { this.warming = true; this.advance(span); this.warming = false; }
     } else {
-      this.emitTime = f32(-Math.max(0, evalMinMax(m.startDelay, 0, this.rng.next())));
+      this.emitTime = f32(-Math.max(0, evalMinMax(m.startDelay, 0, new Xorshift(seed).next())));
     }
   }
 
@@ -322,7 +343,8 @@ export class ParticleSim {
     const { maxParticles, ringBufferMode: ring } = this.cfg.main;
     // A looping ring buffer lets the replaced ones live on for a while; both need one place to put a new one in.
     const twice = ring === 'LoopUntilReplaced' ? maxParticles * 2 : maxParticles, cap = ring === 'Disabled' ? maxParticles : twice + 1;
-    this.limitCount = maxParticles; this.birthLimit = twice;
+    this.limitCount = maxParticles; // Measured: a ring buffer that waits lets everyone in, however few places there are.
+    this.birthLimit = ring === 'PauseUntilReplaced' && maxParticles ? 1e5 : twice;
     if (cap === this.capacity) return;
     this.count = Math.min(this.count, cap);
     const d = new Float32Array(cap * FIELDS), s = new Uint32Array(cap);
@@ -367,7 +389,8 @@ export class ParticleSim {
     this.ticks++;
     this.clock = this.emitTime + dt;
     this.emitter = { x: this.emitter.x + this.pace.x * dt, y: this.emitter.y + this.pace.y * dt, z: this.emitter.z + this.pace.z * dt };
-    if (this.cfg.noise.enabled) this.scroll += evalMinMax(this.cfg.noise.scrollSpeed, this.cycleTime(this.clock), 1) * dt;
+    // Measured: it waits for particles.
+    if (this.cfg.noise.enabled && this.count) this.scroll += evalMinMax(this.cfg.noise.scrollSpeed, this.cycleTime(this.clock), 1) * dt;
     this.now += dt;
     const d = this.data;
     for (let i = 0; i < this.count; i++) d[i * FIELDS + AGE] += share(dt, d[i * FIELDS + PART]);
@@ -377,20 +400,24 @@ export class ParticleSim {
       if (over >= 0 && !d[i * FIELDS + OUT]) d[o] = span > 0 ? min * 100 + over % span : max * 100;
     }
     this.held = 0;
+    this.leads.clear();
+    if (this.cfg.velocityOverLifetime.enabled && this.cfg.velocityOverLifetime.speedModifier.mode.startsWith('Two')) for (let i = 0; i < this.count; i++) this.leads.set(this.seeds[i], this.seeds[i & ~3]);
     // Unity works on four particles at a time, each four from the back; without sorting this order is the draw order.
-    for (let block = 0; block < this.count; block += 4) {
+    // Measured: who takes the place of a dead one is only looked at once the four are through.
+    for (let block = 0; block < this.count && !this.exact; block += 4) for (let again = true; again;) {
+      again = false;
       for (let i = Math.min(block + 3, this.count - 1); i >= block; i--) {
-        while (!this.exact && i < this.count && d[i * FIELDS + AGE] > 100 && (!ring || d[i * FIELDS + OUT])) {
-          if (d[i * FIELDS + DEAD]) {
-            if (this.lingers(i)) break;
-            // Measured: its place is not free before the next step.
-            this.held++; this.kill(i); continue;
-          }
-          if (this.lingers(i)) { this.lay(i, dt); break; }
+        if (i >= this.count || !(d[i * FIELDS + AGE] > 100) || (ring && !d[i * FIELDS + OUT])) continue;
+        if (d[i * FIELDS + DEAD]) {
+          if (this.lingers(i)) continue;
+          // Measured: its place is not free before the next step.
+          this.held++;
+        } else {
+          if (this.lingers(i)) { this.lay(i, dt); continue; }
           this.trails.delete(this.seeds[i]);
           if (this.wants('Death')) { this.integrate(i, dt); this.events.push({ type: 'Death', source: this.source(i) }); }
-          this.kill(i);
         }
+        this.kill(i); again = true;
       }
     }
     for (let i = 0; i < this.count; i++) this.integrate(i, dt);
@@ -464,7 +491,7 @@ export class ParticleSim {
     };
     if (m.mode === 'Ribbon') {
       // From the oldest to the youngest particle; with several ribbons they take turns.
-      const d = this.data, base = Math.imul(this.seed ^ 0x5bd1e995, 31) >>> 0, born = (i: number) => (this.seeds[i] - base) >>> 0, age = (i: number) => d[i * FIELDS + AGE] * d[i * FIELDS + LIFE];
+      const d = this.data, born = (i: number) => d[i * FIELDS + ORDER], age = (i: number) => d[i * FIELDS + AGE] * d[i * FIELDS + LIFE];
       const all = Array.from({ length: this.count }, (_, i) => i).filter(i => particleRandom(this.seeds[i], Salt.TrailRatio) < m.ratio).sort((a, b) => Math.abs(age(b) - age(a)) > 1e-3 ? age(b) - age(a) : born(a) - born(b));
       for (let k = 0; k < m.ribbonCount; k++) {
         const heads = all.filter(i => born(i) % m.ribbonCount === k).map(i => ({ ...this.head(i, lt), row: i })), pts = heads.flatMap(h => [h.x, h.y, h.z]);
@@ -529,9 +556,18 @@ export class ParticleSim {
     if ((now ? c.inside : c.outside) === 'Kill' || (now && !inside && c.enter === 'Kill') || (!now && inside && c.exit === 'Kill')) d[o + AGE] = 100;
   }
 
+  /** Measured: those that hit something in a step draw three numbers each, four at a time. */
+  private hit(born: boolean): number[] {
+    const h = this.hits, step = this.ticks * 2 + (born ? 1 : 0);
+    if (h.step !== step) { h.step = step; h.count = 0; }
+    const lane = h.count++ & 3;
+    if (!lane) h.drawn = [0, 1, 2].map(() => this.hitLanes.next());
+    return h.drawn.map(four => four[lane]);
+  }
+
   /** Bounces particle `i` off the planes, after it moved for `dt`. */
   private collide(i: number, a: Vec3, before: number) {
-    const c = this.cfg.collision, d = this.data, o = i * FIELDS, local = this.cfg.main.simulationSpace === 'Local', { inverse } = this.space, e = this.emitter, seed = this.seeds[i], mod = d[o + MOD];
+    const c = this.cfg.collision, d = this.data, o = i * FIELDS, local = this.cfg.main.simulationSpace === 'Local', { inverse } = this.space, e = this.emitter, mod = d[o + MOD];
     if (d[o + AGE] >= 100) return;
     // Measured: the size is that from before this step, and curves are read at their start.
     const radius = this.width(i, before) / 2 * c.radiusScale;
@@ -545,16 +581,16 @@ export class ParticleSim {
       let p: Vec3 = { x: d[o + PX], y: d[o + PY], z: d[o + PZ] }, v: Vec3 = { x: d[o + VX] + a.x, y: d[o + VY] + a.y, z: d[o + VZ] + a.z };
       const deep = (p.x - q.x) * n.x + (p.y - q.y) * n.y + (p.z - q.z) * n.z - radius, into = v.x * n.x + v.y * n.y + v.z * n.z;
       if (deep >= 0 || into >= 0 || mod <= 0) continue;
-      const speed = Math.hypot(v.x, v.y, v.z), at = (salt: Salt, m: MinMaxCurve) => evalMinMax(m, 0, particleRandom(seed, salt));
+      const speed = Math.hypot(v.x, v.y, v.z), [bounce, loss, dampen] = this.hit(before < 0);
       // Back to where they touched, then on from there with the new velocity.
-      const back = deep / into, k = -into * (1 + at(Salt.Bounce, c.bounce)), keep = 1 - Math.min(1, Math.max(0, at(Salt.Dampen, c.dampen)));
+      const back = deep / into, k = -into * (1 + evalMinMax(c.bounce, 0, bounce)), keep = 1 - Math.min(1, Math.max(0, evalMinMax(c.dampen, 0, dampen)));
       const w = { x: (v.x + n.x * k) * keep, y: (v.y + n.y * k) * keep, z: (v.z + n.z * k) * keep };
       p = { x: p.x + (w.x - v.x) * back, y: p.y + (w.y - v.y) * back, z: p.z + (w.z - v.z) * back };
       v = w;
       d[o + PX] = p.x; d[o + PY] = p.y; d[o + PZ] = p.z;
       d[o + VX] = v.x - a.x; d[o + VY] = v.y - a.y; d[o + VZ] = v.z - a.z;
       if (this.wants('Collision')) this.events.push({ type: 'Collision', source: this.source(i) });
-      d[o + AGE] = speed < c.minKillSpeed || speed > c.maxKillSpeed ? 100 : Math.min(100, d[o + AGE] + at(Salt.LifetimeLoss, c.lifetimeLoss) * 100);
+      d[o + AGE] = speed < c.minKillSpeed || speed > c.maxKillSpeed ? 100 : Math.min(100, d[o + AGE] + evalMinMax(c.lifetimeLoss, 0, loss) * 100);
     }
   }
 
@@ -592,7 +628,7 @@ export class ParticleSim {
       });
       d[o + VX] += f.x * dt; d[o + VY] += f.y * dt; d[o + VZ] += f.z * dt;
     }
-    const mod = c.velocityOverLifetime.enabled ? evalMinMax(c.velocityOverLifetime.speedModifier, at, rand(Salt.SpeedModifier)) : 1;
+    const mod = c.velocityOverLifetime.enabled ? evalMinMax(c.velocityOverLifetime.speedModifier, at, particleRandom(born ? this.lead : this.leads.get(seed) ?? seed, Salt.SpeedModifier)) : 1;
     const a = this.animated(i, at, dt * mod, born);
     let turn = NONE;
     if (c.noise.enabled) turn = this.noise(i, at, a, dt);
@@ -689,7 +725,7 @@ export class ParticleSim {
     const c = this.cfg, z = c.noise, d = this.data, o = i * FIELDS, seed = this.seeds[i], w = this.noiseAt, n = { x: 0, y: 0, z: 0 };
     let f = z.frequency, k = 1, sum = 0;
     for (let q = 0; q < z.octaveCount; q++) {
-      curl(z.quality, (d[o + PX] + w.x) * f, (d[o + PY] + w.y) * f, (d[o + PZ] + w.z) * f, this.scroll * f, n, k * f);
+      curl(z.quality, (d[o + PX] + w.x) * f, (d[o + PY] + w.y) * f, (d[o + PZ] + w.z) * f, this.scroll * f, n, k * f, f);
       sum += k; k *= z.octaveMultiplier; f *= z.octaveScale;
     }
     const by = 1 / sum / (z.damping ? z.frequency : 1), u = particleRandom(seed, Salt.Noise);
@@ -776,7 +812,8 @@ export class ParticleSim {
     // Everything born in this step: the latest of Rate over Time first, then the latest of Rate over Distance, then the bursts.
     const births: Birth[] = [], along: Birth[] = [];
     // Both rates share what is left over; distance comes first.
-    const distance = Math.hypot(this.pace.x, this.pace.y, this.pace.z) * dt, passed = distance > 0 ? Math.max(0, evalMinMax(e.rateOverDistance, end / duration, this.rng.next())) * distance : 0;
+    const apart = constantly(e.rateOverDistance) ? 0 : this.rng.next();
+    const distance = Math.hypot(this.pace.x, this.pace.y, this.pace.z) * dt, passed = distance > 0 ? Math.max(0, evalMinMax(e.rateOverDistance, end / duration, apart)) * distance : 0;
     if (passed > 0) {
       const all = f32(this.accumulator + f32(passed)), whole = Math.floor(all);
       for (let k = whole; k >= 1 && along.length < this.birthLimit; k--) {
@@ -806,12 +843,15 @@ export class ParticleSim {
 
     const n = births.length;
     // Measured: vertices go by the order of birth in the step, not by the place that a particle gets.
-    const places = this.places(n);
-    for (const j of places) {
+    const places = this.places(n), drawn = this.draw(births, places.length, end / duration, j => {
       // Along an arc, a burst is spaced like Rate over Time, as far as the step reaches back.
       const ago = Math.min(dt, rate > 0 ? (j + this.accumulator) / rate : j ? dt : 0);
+      return { index: j, of: n, arc: this.arc - this.arcSpeed * ago, radius: this.edge - this.edgeSpeed * ago };
+    });
+    for (const j of this.exact ? drawn.keys() : places) {
       const count = this.count;
-      this.spawn(births[j], end / duration, { index: j, of: n, arc: this.arc - this.arcSpeed * ago, radius: this.edge - this.edgeSpeed * ago });
+      this.lead = drawn[j & ~3]?.seed ?? 0;
+      this.spawn(births[j], end / duration, drawn[j]);
       if (this.count > count && (count >= this.limitCount || this.crowded)) this.replace();
     }
     this.vertex += places.length;
@@ -835,19 +875,19 @@ export class ParticleSim {
       if (at > to || at >= duration) break;
       // On a boundary, a first burst belongs to the step that starts there and a repeat to the one that ends there.
       // From a source, everything belongs to the step that ends there, but for the very start.
-      if (fed ? at < from || at === from && !(fed.fresh && at === fed.wait) : first ? at < from - (this.exact ? 1e-6 : 0) || at >= to - (this.exact ? 1e-6 : 0) : at <= from) continue;
+      if (fed ? at < from || at === from && !(fed.fresh && at === fed.wait) : first ? at < from - (this.exact && !this.opening ? 1e-6 : 0) || at >= to - (this.exact ? 1e-6 : 0) : at <= from) continue;
       // In a step that crosses the end of the cycle, Unity spreads what is left of the cycle over the whole step, but for its last 0.0001 s. Repeats get lost there.
       const share = (duration - at) / (duration - from), across = !fed && to >= duration && this.cfg.main.loop;
       if (across && !first) break;
       // Measured: a whole cycle in one step leaves out what is at its very start.
       if (across && (this.warming || this.exact) && from === 0 && at === 0) continue;
-      if (this.rng.next() >= b.probability) break;
-      const n = howMany(b.count, end / length % 1 || Math.min(1, end / length), this.rng.next());
+      if (b.probability < 1 && this.rng.next() >= b.probability) break;
+      const n = howMany(b.count, end / length % 1 || Math.min(1, end / length), this.rng);
       // Measured: one at the very start, after a delay, has the whole step.
       if (fed && fed.fresh && at === fed.wait && at > 0) tail = Math.max(tail, dt - to + at);
       // First bursts start at their exact moment, repeats and the start of a new loop with the step.
       const late = !first || this.exact || (at === 0 && again) ? dt : across ? dt * (1e-4 + share * (duration - from - 1e-4)) / (duration - from) : again && from === 0 && to > 0 && !fed ? dt * (to - at) / to : tail + to - at;
-      for (let i = 0; i < n && births.length < this.birthLimit; i++) births.push({ late, at: at / length });
+      for (let i = 0; i < n && births.length < this.birthLimit; i++) births.push({ late, at: at / length, burst: true });
       // Measured: one burst comes once in a step at most; repeats that are closer together get lost.
       break;
     }
@@ -885,10 +925,11 @@ export class ParticleSim {
       const up = { x: m[2] + (m[1] - m[2]) * s, y: m[5] + (m[4] - m[5]) * s, z: m[8] + (m[7] - m[8]) * s };
       const scale = matMul(turnScale(conj(this.home.rotation), { x: 1, y: 1, z: 1 }), m);
       this.origin = { source, pace: source.velocity, cfg, matrix: turnScale(mul(lookRotation(source.velocity, up), quatEuler(c.transform.rotation)), { x: scale[0], y: scale[4], z: scale[8] }) };
-      const places = this.places(births.length);
+      const places = this.places(births.length), drawn = this.draw(births, places.length, source.t, j => ({ index: j, of: births.length, arc: this.arc, radius: this.edge }));
       for (const j of places) {
         const count = this.count;
-        this.spawn(births[j], source.t, { index: j, of: births.length, arc: this.arc, radius: this.edge });
+        this.lead = drawn[j & ~3]?.seed ?? 0;
+        this.spawn(births[j], source.t, drawn[j]);
         if (this.count > count && (count >= this.limitCount || this.crowded)) this.replace();
       }
       this.vertex += places.length;
@@ -899,7 +940,7 @@ export class ParticleSim {
         if (type !== cfg.type || this.rng.next() >= cfg.probability) continue;
         const births: Birth[] = [];
         // Only what is due at once: there is no time for the rest.
-        for (const b of e.bursts) if (b.time === 0 && this.rng.next() < b.probability) for (let n = howMany(b.count, 0, this.rng.next()); n > 0 && births.length < this.birthLimit; n--) births.push({ late: 0, at: source.t });
+        for (const b of e.bursts) if (b.time === 0 && (b.probability >= 1 || this.rng.next() < b.probability)) for (let n = howMany(b.count, 0, this.rng); n > 0 && births.length < this.birthLimit; n--) births.push({ late: 0, at: source.t });
         add(source, births);
       }
       return;
@@ -954,28 +995,52 @@ export class ParticleSim {
     } else { d.copyWithin(o, from, from + FIELDS); this.seeds[i] = this.seeds[last]; this.count--; }
   }
 
-  private spawn({ late, at }: Birth, t: number, turn: Turn) {
-    const c = this.cfg, m = c.main, r = this.rng, d = this.data, from = this.origin;
-    const place = sampleShape(c.shape, r, { ...turn, vertex: this.vertex + turn.index }, this.surface);
-    if (!place) return;
+  /** Draws what the first `n` of a step's births start with, by fours and in the order that Unity does; null for those that are never born. */
+  private draw(births: Birth[], n: number, t: number, turn: (j: number) => Turn): (Drawn | null)[] {
+    const c = this.cfg, m = c.main, l = this.lanes, out: (Drawn | null)[] = [], none = [0, 0, 0, 0];
+    let born = 0;
+    for (let g = 0; g < n; g += 4) {
+      // Measured: prewarming draws the lifetimes first, and leaves out the four if none of them lives to see its end; those that only fill them up count as born with the burst, or else at the end of the step.
+      let seeds = this.exact ? none : l.bits();
+      const life = l.next();
+      if (this.exact) {
+        const last = births[births.length - 1];
+        for (let k = births.length; k < g + 4; k++) births.push({ ...last, late: last.burst ? last.late : 0 });
+        if (!this.told && life.every((u, k) => share(f32(births[g + k].late + this.ahead), reciprocal(f32(evalMinMax(m.startLifetime, t, u)))) > 100)) { for (let k = g; k < g + 4; k++) out.push(null); continue; }
+        seeds = l.bits();
+      }
+      const size = l.next(), sizeY = m.startSize3D ? l.next() : none, sizeZ = m.startSize3D ? l.next() : none, rot = l.next(), rotX = m.startRotation3D ? l.next() : none, rotY = m.startRotation3D ? l.next() : none, color = l.next();
+      // Measured: the ones left out make room for those that only fill up a later four.
+      for (let k = 0; k < 4 && born < n; k++, born++) {
+        const at = turn(g + k), place = sampleShape(c.shape, this.shapeLanes.each[k], { ...at, vertex: this.vertex + at.index }, this.surface);
+        out.push(place && { seed: seeds[k], life: life[k], size: [size[k], sizeY[k], sizeZ[k]], rot: [rotX[k], rotY[k], rot[k]], color: color[k], place });
+      }
+      this.shapeLanes.level();
+    }
+    if (this.exact) this.lost += n - born;
+    return out;
+  }
+
+  private spawn({ late, at }: Birth, t: number, drawn: Drawn | null) {
+    if (!drawn) return;
+    const c = this.cfg, m = c.main, d = this.data, from = this.origin, { seed, place } = drawn;
     const { pos, color: painted } = place;
     let { dir } = place;
     // Measured: the scale of a MeshRenderer turns the directions as well.
     if (this.outlet?.stretched) { const k = this.space.shape; dir = normalize({ x: dir.x * k.x, y: dir.y * k.y, z: dir.z * k.z }); }
-    let life = evalMinMax(m.startLifetime, t, r.next());
+    let life = evalMinMax(m.startLifetime, t, drawn.life);
     const by = c.lifetimeByEmitterSpeed, pace = from ? from.pace : this.pace;
-    if (by.enabled) life *= evalMinMax(by.curve, within(by.range, Math.hypot(pace.x, pace.y, pace.z)), r.next());
-    const speed = evalMinMax(m.startSpeed, at, r.next());
-    let size = evalMinMax(m.startSize, t, r.next());
-    let rot = evalMinMax(m.startRotation, t, r.next()) * Math.PI / 180;
+    if (by.enabled) life *= evalMinMax(by.curve, within(by.range, Math.hypot(pace.x, pace.y, pace.z)), particleRandom(seed, Salt.LifeSpeed));
+    const speed = evalMinMax(m.startSpeed, at, particleRandom(seed, Salt.Speed));
+    let size = evalMinMax(m.startSize, t, drawn.size[0]);
+    let rot = evalMinMax(m.startRotation, t, drawn.rot[2]) * Math.PI / 180;
     // Each axis has a random of its own at birth.
-    let height = m.startSize3D ? evalMinMax(m.startSizeY, t, r.next()) : size, depth = m.startSize3D ? evalMinMax(m.startSizeZ, t, r.next()) : size;
+    let height = m.startSize3D ? evalMinMax(m.startSizeY, t, drawn.size[1]) : size, depth = m.startSize3D ? evalMinMax(m.startSizeZ, t, drawn.size[2]) : size;
     let rx = 0, ry = 0;
-    if (m.startRotation3D) { rx = evalMinMax(m.startRotationX, t, r.next()) * Math.PI / 180; ry = evalMinMax(m.startRotationY, t, r.next()) * Math.PI / 180; }
-    evalMinMaxGradient(m.startColor, t, r.next(), this.col);
+    if (m.startRotation3D) { rx = evalMinMax(m.startRotationX, t, drawn.rot[0]) * Math.PI / 180; ry = evalMinMax(m.startRotationY, t, drawn.rot[1]) * Math.PI / 180; }
+    evalMinMaxGradient(m.startColor, t, drawn.color, this.col);
     if (painted) { const q = this.col; q.r *= painted[0]; q.g *= painted[1]; q.b *= painted[2]; q.a *= painted[3]; }
-    const flip = r.next() < m.flipRotation ? -1 : 1;
-    const order = this.spawned++;
+    const flip = particleRandom(seed, Salt.Flip) < m.flipRotation ? -1 : 1;
     if (from) {
       const { source: s, cfg: take } = from, q = this.col;
       if (take.inheritColor) { q.r *= s.color.r; q.g *= s.color.g; q.b *= s.color.b; q.a *= s.color.a; }
@@ -993,8 +1058,6 @@ export class ParticleSim {
     const since = this.exact ? f32(late + this.ahead) : late;
     const over = this.exact && share(since, part) > 100;
     if (!this.exact && life <= late) return;
-    // It leaves out only four at a time, of which three may be mere draws of a random lifetime.
-    if (over && !this.told && [1, 2, 3].every(k => evalMinMax(m.startLifetime, t, particleRandom(this.seed + order, Salt.Lane + k)) < since)) { this.lost++; return; }
 
     const { inverse, shape: k } = this.space, matrix = from ? from.matrix : this.space.matrix, e = from ? from.source.position : this.emitter;
     let p: Vec3 = { x: pos.x * k.x, y: pos.y * k.y, z: pos.z * k.z }, v: Vec3 = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };
@@ -1006,7 +1069,7 @@ export class ParticleSim {
       // It leaves from where the emitter was at that moment.
       p = { x: p.x + e.x - pace.x * late, y: p.y + e.y - pace.y * late, z: p.z + e.z - pace.z * late };
       const h = c.inheritVelocity;
-      if (h.enabled && h.mode === 'Initial' && constantMode(h.curve)) { const k = evalMinMax(h.curve, 0, r.next()); v = { x: v.x + pace.x * k, y: v.y + pace.y * k, z: v.z + pace.z * k }; }
+      if (h.enabled && h.mode === 'Initial' && constantMode(h.curve)) { const k = evalMinMax(h.curve, 0, particleRandom(seed, Salt.Inherit)); v = { x: v.x + pace.x * k, y: v.y + pace.y * k, z: v.z + pace.z * k }; }
     } else if (from) {
       const o = this.emitter;
       p = apply(matrix, p);
@@ -1021,7 +1084,7 @@ export class ParticleSim {
       ax = -Math.asin(Math.max(-1, Math.min(1, to.y))); ay = Math.PI - Math.atan2(to.x, to.z);
     }
     const i = this.count++, o = i * FIELDS;
-    this.seeds[i] = (Math.imul(this.seed ^ 0x5bd1e995, 31) + order) >>> 0;
+    this.seeds[i] = seed;
     d[o + PX] = p.x; d[o + PY] = p.y; d[o + PZ] = p.z;
     d[o + VX] = v.x; d[o + VY] = v.y; d[o + VZ] = v.z;
     d[o + AGE] = share(late, part); d[o + LIFE] = life;
@@ -1029,7 +1092,7 @@ export class ParticleSim {
     d[o + SIZE] = size; d[o + ROT] = rot * flip;
     d[o + CR] = this.col.r; d[o + CG] = this.col.g; d[o + CB] = this.col.b; d[o + CA] = this.col.a;
     d[o + SPIN] = flip * Math.PI / 180;
-    d.fill(0, o + PUSH, o + FIELDS); d[o + PART] = part;
+    d.fill(0, o + PUSH, o + FIELDS); d[o + PART] = part; d[o + ORDER] = this.spawned++;
     d[o + SIZEY] = height; d[o + ROTX] = rx * flip + ax; d[o + ROTY] = ry * flip + ay;
     d[o + SIZEZ] = depth; d[o + GROWX] = d[o + GROWY] = 1;
     d[o + OUT] = d[o + WITHIN] = 0;

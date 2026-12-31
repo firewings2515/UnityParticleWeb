@@ -16,7 +16,7 @@ const TABLE = [
 ];
 const PERM = Uint8Array.from({ length: 512 }, (_, i) => TABLE[i & 255]);
 const D = Math.SQRT2;
-const G2 = [[1, 1], [-1, 1], [1, -1], [-1, -1], [D, 0], [-D, 0], [0, D], [0, -D]];
+const G2 = [[D, 0], [-D, 0], [0, D], [0, -D], [1, 1], [-1, 1], [1, -1], [-1, -1]];
 const G3 = [[1, 1, 0], [-1, 1, 0], [1, -1, 0], [-1, -1, 0], [1, 0, 1], [-1, 0, 1], [1, 0, -1], [-1, 0, -1], [0, 1, 1], [0, -1, 1], [0, 1, -1], [0, -1, -1], [1, 1, 0], [-1, 1, 0], [0, -1, 1], [0, -1, -1]];
 const fade = (f: number) => f * f * f * (f * (f * 6 - 15) + 10), slope = (f: number) => 30 * f * f * (f - 1) * (f - 1);
 
@@ -46,23 +46,23 @@ export function noiseSlope(dims: 1 | 2 | 3, x: number, y: number, z: number): nu
 }
 
 const DIMS = { Low: 1, Medium: 2, High: 3 } as const;
-/** Far enough apart for the three fields to have nothing to do with each other. */
-const APART = 85;
+/** Measured: keeps the fields apart, wherever they go by x; but not the one of High that moves along it. */
+const APART = 100;
 
 /** One octave at a place in the noise. `scroll` moves each field along an axis of its own. */
-export function curl(quality: NoiseQuality, x: number, y: number, z: number, scroll: number, to: Vec3, scale: number) {
-  const d = DIMS[quality];
+export function curl(quality: NoiseQuality, x: number, y: number, z: number, scroll: number, to: Vec3, scale: number, f = 1) {
+  const d = DIMS[quality], far = x + APART * f;
   if (d === 1) {
     to.x += noiseSlope(1, y + scroll, 0, 0)[0] * scale;
-    to.y += noiseSlope(1, z + scroll + APART, 0, 0)[0] * scale;
-    to.z += noiseSlope(1, x + scroll + 2 * APART, 0, 0)[0] * scale;
+    to.y += noiseSlope(1, z + scroll, 0, 0)[0] * scale;
+    to.z += noiseSlope(1, far + scroll, 0, 0)[0] * scale;
     return;
   }
-  // Fields across x, y and z; at medium quality each is flat along its own axis.
-  let g = d === 3 ? noiseSlope(3, y, z, x + scroll) : noiseSlope(2, z + scroll, y, 0);
-  if (d === 3) { to.y += g[1] * scale; to.z -= g[0] * scale; } else { to.y += g[0] * scale; to.z -= g[1] * scale; }
-  g = d === 3 ? noiseSlope(3, z + APART, x, y + scroll) : noiseSlope(2, x + scroll + APART, z, 0);
-  if (d === 3) { to.z += g[1] * scale; to.x -= g[0] * scale; } else { to.z += g[0] * scale; to.x -= g[1] * scale; }
-  g = d === 3 ? noiseSlope(3, x + 2 * APART, y, z + scroll) : noiseSlope(2, y + scroll + 2 * APART, x, 0);
-  if (d === 3) { to.x += g[1] * scale; to.y -= g[0] * scale; } else { to.x += g[0] * scale; to.y -= g[1] * scale; }
+  // Fields along x, y and z.
+  let g = d === 3 ? noiseSlope(3, z, y, x + scroll) : noiseSlope(2, z, y + scroll, 0);
+  to.y += g[0] * scale; to.z -= g[1] * scale;
+  g = d === 3 ? noiseSlope(3, far, z, y + scroll) : noiseSlope(2, far, z + scroll, 0);
+  to.z += g[0] * scale; to.x -= g[1] * scale;
+  g = d === 3 ? noiseSlope(3, y, far, z + scroll) : noiseSlope(2, y, far + scroll, 0);
+  to.x += g[0] * scale; to.y -= g[1] * scale;
 }

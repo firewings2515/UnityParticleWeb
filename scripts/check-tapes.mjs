@@ -33,13 +33,13 @@ try {
         if (v) console.log(`    ${c.systems[first].name}：原始 ${v.raw.wrong} 步不同，套用壽命後 ${v.fitted?.wrong}，最早第 ${v.fitted?.first} 步（Web ${v.fitted?.at[0]}、Unity ${v.fitted?.at[1]}），最大差 ${v.fitted?.most}，未配對 Web ${v.unpaired?.web}、Unity ${v.unpaired?.unity}，壽命超出 ${v.outside}`);
       }
     } else {
-      const every = checkSteps(c.systems, tape, match, c.systems.map(() => 1)), judged = every.map((_, i) => mode === 'play' || !c.systems[i].main.prewarm), list = every.filter((_, i) => judged[i]), at = match.filter((_, i) => judged[i]);
+      const every = checkSteps(c.systems, tape, match, c.systems.map((_, i) => notes.layers[match[i]]?.seed ?? 1)), judged = every.map((_, i) => mode === 'play' || !c.systems[i].main.prewarm), list = every.filter((_, i) => judged[i]), at = match.filter((_, i) => judged[i]);
       aside += every.length - list.length;
       if (!list.length) { console.log(`－ ${c.id} ${mode} ${c.title}：不在 Play 模式的 Prewarm，不判定`); continue; }
       const wrong = list.filter((r, i) => at[i] < 0 || r.count >= 0 || r.place >= 0);
       all += list.length; bad += wrong.length;
       console.log(`${wrong.length ? '✗' : '✓'} ${c.id} ${mode} ${c.title}：${list.length - wrong.length} / ${list.length} 層，${tape.steps} 步全部相同`);
-      for (const r of wrong.slice(0, 12)) console.log(`    ${r.name}：${r.count >= 0 ? `粒子數在第 ${r.count} 步不同（Web ${r.at[0]}、Unity ${r.at[1]}），共 ${r.wrong} 步` : `第 ${r.place} 步的 ${r.column} 差 ${r.off.toPrecision(3)}`}`);
+      for (const r of wrong.slice(0, 40)) console.log(`    ${r.name}：${r.count >= 0 ? `粒子數在第 ${r.count} 步不同（Web ${r.at[0]}、Unity ${r.at[1]}），共 ${r.wrong} 步` : `第 ${r.place} 步的 ${r.column} 差 ${r.off.toPrecision(3)}`}`);
     }
   }
 } finally { await vite.close(); }

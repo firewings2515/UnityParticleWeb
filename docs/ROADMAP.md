@@ -87,5 +87,5 @@
 | Collision 的 World 模式 | 需要 Unity 場景裡的物件 |
 | Animator 的參數條件、Layer、Avatar Mask、2D Blend Tree | 目前每個狀態只有一個由 Exit Time 觸發的轉換 |
 | Sub Emitters 的 Trigger 與 Manual | Manual 由遊戲程式觸發；Trigger 尚未測量 |
-| 重現 Unity 的亂數序列 | 演算法沒有公開。先用回放和統計比對代替，優先順序較低 |
+| 重現 Unity 的亂數序列 | 已完成，例外見 [BENCH.md](BENCH.md) 的「仍有的差異」 |
 | 力場的 Rotation Randomness 與 Vector Field | 前者尚未測量，後者需要 3D 貼圖 |

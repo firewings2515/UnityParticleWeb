@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**2515 個案例中 2504 個一致**，其餘 11 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過（網格頂點資料與邊緣光的八百多個案例另用 `UNITY_ARGS=-force-d3d11` 比對過 D3D11），2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2027-01-01，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**2515 個案例中 2503 個一致**，其餘 12 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過（網格頂點資料與邊緣光的八百多個案例另用 `UNITY_ARGS=-force-d3d11` 比對過 D3D11），2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -37,7 +37,7 @@ npm run bench:trip
 ### 逐步比對粒子數
 
 ```powershell
-$env:BENCH_TAPE = 3; npm run bench:unity -- --record '^(fix|odds)-'
+$env:BENCH_TAPE = 3; npm run bench:unity -- --record '^(fix|odds|seed)-'
 npm run bench:tapes
 ```
 
@@ -48,14 +48,16 @@ npm run bench:tapes
 | `fix-*`：沒有亂數，948 層（Rate、Burst、Start Delay、Prewarm、Simulation Speed、Max Particles、Ring Buffer、Trigger、拖尾、運動） | 181 步的粒子數**全部相同**；位置差 ≤ 0.002、年齡差 ≤ 0.001 | 929 層通過。其餘 19 層見「仍有的差異」 |
 | `odds-*`：有亂數，每組 150 個樣本以上 | 平均粒子數差 ≤ 5%，而且在統計誤差（3 個標準誤，最少 0.5%）以內；第 20、65、110、179 步的粒子數、位置、速度、大小、旋轉、顏色、年齡與壽命分布相同（Kolmogorov–Smirnov，千分之一） | 全部通過，平均差最大 1.6% |
 | `odds-life*`、`odds-few-*`、`odds-start-curves`：只有壽命的亂數會影響粒子數 | 讓網頁的粒子改用 Unity 錄到的壽命後，181 步的粒子數**全部相同** | 除了 Prewarm 加拖尾那一組（150 層裡 79 層），全部通過 |
+| `seed-*`：同一個 Seed，每個有亂數的設定各一個系統，形狀、起始值、模組、發射、貼圖動畫、拖尾、碰撞與 Sub Emitter 共 241 層 | 181 步的粒子數與**每一顆粒子的位置、速度、大小、旋轉、顏色、壽命全部相同**（位置 ≤ 0.002） | 234 層通過。其餘 7 層見「仍有的差異」 |
+| `odds-*` 改用 Unity 的 Seed（`node scripts/check-seeds.mjs`） | 同上，44 組共 14,700 個隨機系統 | 14,628 個通過。其餘是 Prewarm 加拖尾的 71 個（拖尾消失的那一步）與 Noise 的 1 個（最後一位的進位） |
 
 同一個系統裡的粒子在 Noise 中互相影響，不能當成獨立樣本，所以判斷分布時會依系統內的相關程度折算樣本數。全部案例的設定放進同一個檔案會太大，所以錄製時請分批，例如 `^fix-`、`^odds-life-prewarm`、`^odds-life(?!-prewarm)`、`^odds-burst`、`^odds-(?!life|burst)`；`bench:tapes` 可以一次全部比。
 
-沒有亂數的粒子數也存在 `tests/fixtures/unityCounts.json`，單元測試每次都會比，不需要 Unity。
+沒有亂數的粒子數也存在 `tests/fixtures/unityCounts.json`，單元測試每次都會比，不需要 Unity。`seed-*` 的 Seed、粒子數與部分粒子在 `tests/fixtures/unitySeeds.json`。
 
-「改用 Unity 的壽命」依出生時刻配對，誤差在 1/240 秒內才算同一顆，作法見 `src/compare/births.ts`。這證明發射時機、Prewarm 與死亡時機都和 Unity 相同，剩下的差別只有亂數序列。比對頁使用同一套方法，每層列出：60 Hz 模擬步中原本不同幾步、套用 Unity 的壽命後還不同幾步、最早不同的步、最大差、哪一邊有幾次出生配不到對、幾個壽命超出設定範圍。畫面影格是另一欄：影格只是抽樣，兩格之間的差異不會顯示在那裡。
+「改用 Unity 的壽命」依出生時刻配對，誤差在 1/240 秒內才算同一顆，作法見 `src/compare/births.ts`。這證明發射時機、Prewarm 與死亡時機都和 Unity 相同，剩下的差別只有亂數。比對頁使用同一套方法，每層列出：60 Hz 模擬步中原本不同幾步、套用 Unity 的壽命後還不同幾步、最早不同的步、最大差、哪一邊有幾次出生配不到對、幾個壽命超出設定範圍。畫面影格是另一欄：影格只是抽樣，兩格之間的差異不會顯示在那裡。
 
-比對頁的「粒子數值」另外判斷位置、速度、大小、旋轉、顏色：網頁換 16 個 Seed 重跑，換了也不變、卻和 Unity 不同的，就是模擬的誤差；會變的，看 Unity 的值是否落在範圍內。`node scripts/check-numbers.mjs <案例>` 用答案已知的錄製檔檢查這個判斷，約 52,000 項裡誤報 1 項。
+比對頁的「粒子數值」另外判斷位置、速度、大小、旋轉、顏色：網頁換 16 個 Seed 重跑，換了也不變、卻和 Unity 不同的，就是模擬的誤差；會變的，看 Unity 的值是否落在範圍內。`node scripts/check-numbers.mjs <案例>` 用答案已知的錄製檔檢查這個判斷，而且故意不用 Unity 的 Seed：約 79,000 項裡，把亂數誤報成「超出範圍」的有 29 項，多半是 Noise，因為整個系統只有一個隨機起點。使用錄製檔的 Seed 時（比對頁的做法），抽驗約 7,700 項沒有誤報。
 
 ### 比較速度
 
@@ -68,7 +70,7 @@ npm run bench:speed -- d5207f9
 ## 判定標準
 
 - **固定案例**：粒子數相同；位置、速度、大小差 ≤ 0.002，旋轉 ≤ 0.05°，顏色 ≤ 0.006；畫面上差超過 8/255 的像素 ≤ 2%。
-- **亂數案例**（發射形狀、範例）：亂數序列不同，不可能逐點相同，只比各數值的分布（Kolmogorov–Smirnov），不比畫面。Noise 屬於這一類。要看 Noise 與亂數的 Vertex Streams 時，改比畫面上各顏色通道的分布。
+- **亂數案例**（發射形狀、範例）：只用各數值的分布判定（Kolmogorov–Smirnov），不比畫面。Noise 屬於這一類。兩邊的 Seed 相同，163 個案例裡有 140 個其實逐顆相同，其餘 23 個見「仍有的差異」；是否逐顆相同由 `seed-*` 驗證。要看 Noise 與亂數的 Vertex Streams 時，改比畫面上各顏色通道的分布。
 - **放寬的案例**：包圍盒中心一般差 ≤ 0.01，有拖尾時 ≤ 0.05，有 Sub Emitters 時 ≤ 0.1；使用內建球體或 Capsule 斜放的案例，像素標準放寬為 6%（`src-see-mesh` 為 3%），因為頂點與 Unity 不完全相同。煙火範例由少數幾顆火箭決定所有火花的位置，統計沒有意義，所以不列入，改由 `sub-*` 案例驗證。
 - 「一致」是指通過以上標準，不是每個像素都相同。
 
@@ -112,7 +114,7 @@ npm run bench:speed -- d5207f9
 | Horizontal／Vertical 的 3D 大小 | 先旋轉再乘大小，旋轉後會變形 |
 | 靜止的 Stretched Billboard | 完全不顯示 |
 | Align To Direction | 出生時加上朝向飛行方向的角度，並把 Render Alignment 換成 Local；原本是 World 時維持 World |
-| Arc／Edge 的 Loop、Ping-Pong | 位置由播放時間決定，跨週期與 Start Delay 都不歸零。Speed 是每秒幾圈，與 Arc 大小無關，隨機值固定用上限。Spread 對累計圈數取整 |
+| Arc／Edge 的 Loop、Ping-Pong | 位置由播放時間決定，跨週期與 Start Delay 都不歸零，不用亂數。Speed 是每秒幾圈，與 Arc 大小無關，隨機值固定用上限。Spread 對累計圈數取整 |
 | Arc 與 Burst | 同一步出生的 Rate 與 Burst 粒子算同一批；Burst Spread 平均分配整批。Loop 模式的 Burst 落在該步開頭的位置，只有一顆在結尾 |
 | Donut | 管內半徑均勻分布，不是體積均勻 |
 | 背面剔除 | 負的縮放會讓粒子翻面，Render Face 為 Front 時就看不到；從下方看 Horizontal Billboard 也是 |
@@ -120,13 +122,28 @@ npm run bench:speed -- d5207f9
 | Texture Sheet 的 Cycles | 每個 Cycle 重新播放整條曲線 |
 | Premultiply | shader 不會把顏色再乘 alpha |
 | Color Mode 的 Color | 色相與飽和度取自粒子，明度取自貼圖 |
-| Randomize Direction | Cone 在自己的角度內隨機，其他形狀在整個球面 |
-| Randomize Position | 各軸獨立，範圍是方塊不是球 |
+| Randomize Direction | 從 Cone 的 Base 發射時在自己的角度內隨機，其他形狀（包括 Cone 的 Volume）在整個球面 |
+| Spherize Direction | 在 Randomize Direction 之後混合，依據還沒被 Randomize Position 移動的位置 |
+| Randomize Position | 往任意方向移動，距離剛好等於設定值，所以是球殼，不是方塊也不是實心球 |
 | Cone Volume | 長度沿發射方向計算 |
 | Apply Active Color Space | 開啟（預設）時，粒子顏色先從 sRGB 轉成 Linear 再交給 shader；關閉時原樣交給 shader，所以較亮。粒子、Mesh 與拖尾都受影響，Custom Data 的 Color 不受影響 |
 | 貼圖 | 匯入預設值是 Repeat、Bilinear（mipmap 之間不內插）。Wrap U／V、Filter、Mipmap、Aniso Level 可以改，寫在貼圖的 `data:` 網址裡，例如 `data:image/png;wrapu=clamp;filter=point;mips=0;base64,…` |
 | 各向異性過濾 | 專案畫質（Quality > Anisotropic Textures）設為 Forced On 時，每張貼圖至少是 9，更高的保留；Point 不受影響（`shader-aniso-*`）。這是新專案最高畫質等級的預設，匯出工具寫出實際生效的等級，例如 `;aniso=9` |
 | 縮小版（Mipmap） | 壓縮貼圖的每一層各自壓縮，和拿最大的一層再縮小不同。匯出工具把每一層都帶過來，放在 PNG 檔頭後的 `miPs` 區塊，其他程式會略過。沒有壓縮、而且用預設方式產生的貼圖不帶（`shader-packing-*`） |
+
+### 亂數
+
+以下都是從錄製檔的數值推得，再用上面的案例驗證，沒有讀 Unity 的程式。實作在 `src/core/rng.ts` 與 `simulation.ts` 的 `draw`。
+
+| 項目 | Unity 的行為 |
+|---|---|
+| 演算法 | George Marsaglia 的 xorshift128。四個狀態由 Seed 依序乘 1812433253 加 1 得到；0～1 的值取低 23 位元除以 8388607 |
+| 新粒子 | 四顆一組，四顆各用一個序列，Seed 相差 367；不滿四顆也抽滿一組。順序是粒子自己的 Seed、壽命、大小（分軸時 x、y、z）、旋轉（z、x、y）、顏色 |
+| 形狀 | 另外四個從同樣 Seed 開始的序列，順序是形狀本身、Randomize Direction、Randomize Position |
+| Prewarm | 先抽壽命，四顆都活不到結尾就省略整組，其他的數不抽；省下的名額會補滿後面不足四顆的那組 |
+| 發射 | 又一個從系統 Seed 開始的序列：Rate over Time 每一步抽一次，Burst 機率小於 1 時抽一次，數量是兩個常數時抽一次、取餘數。Start Delay 是這個 Seed 的第一個數 |
+| 各模組 | 由粒子自己的 Seed 加上每個模組固定的數字，另起一個序列，所以整段壽命都不變。數字見 `OFFSETS` |
+| 碰撞 | 每一步碰到東西的粒子依序四顆一組，各抽 Bounce、Lifetime Loss、Dampen |
 
 ### 運動模組
 
@@ -141,7 +158,9 @@ npm run bench:speed -- d5207f9
 | By Speed 模組 | 用總速度（含曲線速度）取值，不含 Speed Modifier |
 | Rate over Distance | 與 Rate over Time 共用同一個累計器；同一步的出生順序是時間、距離、Burst |
 | Inherit Velocity | 只在 World 空間有作用 |
-| Noise | 三個 Perlin 場的旋度。偏移是隨機的，所以只有統計相近，不會逐顆相同 |
+| Noise | 三個 Perlin 場的旋度。起點是系統 Seed 的前三個亂數 × 100，X 再加 100（High 品質裡沿 X 捲動的那個場不加），連同位置一起乘頻率。沒有粒子時不捲動 |
+| Speed Modifier 的隨機值 | 名單上每四顆共用第一顆的值，所以前面的粒子死亡時，速度會跟著變 |
+| 粒子死亡後的補位 | 名單每四顆一組，由後往前各補一次，補進來的也已經死亡就再來一輪。不排序時這就是繪製順序 |
 | Ring Buffer | Pause Until Replaced 停在壽命終點，依序取代；Loop Until Replaced 會循環播放，被取代的粒子移到名單後面，播完剩下的壽命才離開，所以總數最多到 Max Particles 的 2 倍；到了就不再出生。一批新粒子放不下時，整批都輪流換位，不只放不下的那幾顆 |
 | Texture Sheet 的 Speed 模式 | 只看速度落在範圍的比例，忽略 Frame over Time |
 
@@ -353,13 +372,17 @@ Trails 的 Die with Particles 關閉時：
 - **拖尾消失的那一步**：Trails 關閉 Die with Particles 時，最後一個點剛好在步的邊界到期，會早一步或晚一步離開名單，下一步恢復。`fix-*` 有 8 層，181 步裡差 1～7 步；`odds-life-prewarm-trails` 的 150 層裡有 65 層差 1 步，另外 6 層差 12 步，是下面「拖尾的點距」那一項造成的。試過的浮點算法都不能全部對上，現在用最接近的一種。單元測試逐層寫明差幾步，多一步或少一步都會失敗。
 - **不在 Play 模式錄的 Prewarm**：Unity 的 `Simulate()` 預熱時切步和 `Play()` 不同，整體時間差最多 0.02 秒，所以粒子數偶爾差一顆，之後也不會追上。沒有 Prewarm 時兩種模式逐步相同。要逐格比對有 Prewarm 的特效，請在 Play 模式錄；網頁以 Play 模式為準。
 - **Mirror Once**：WebGL 沒有這種 Wrap，用 Clamp 代替，UV 介於 -1 與 0 時不同（`shader-look-once`、`shader-look-once-small` 未通過）。匯出工具會提醒。
-- **Prewarm 第 0 格的過期粒子**：它們看不見，但會計入粒子數。Unity 每四顆一組，整組都過期才省略；網頁用機率近似，所以有亂數壽命時，第 0 格的平均數量差 1～6%，第 1 格起不受影響。
+- **Prewarm 第 0 格的過期粒子**：它們看不見，但會計入粒子數。Unity 每四顆一組，整組都過期才省略，網頁也一樣，Seed 相同時數量相同。
 - **自訂 shader 不能用的**（材質顯示洋紅色，寫出原因，並分成「Unity 的 URP 也不能用」「缺少檔案」「網頁還不支援」）：Tessellation、Geometry、Built-in 管線的 Pass 與 Surface Shader、Shader Graph、3D 貼圖與貼圖陣列、用陣列當頂點或像素函式的輸入輸出，以及不認得的函式。
 - **自訂 shader 沒有作用的**：Stencil、UsePass、GrabPass、SV_Depth（會在材質欄位提示）；霧、陰影、附加光源與 Clear Coat 當成沒有。
 - **網頁比 Unity 寬鬆**：少引用檔案的 shader，Unity 可能編譯失敗，網頁仍然能畫。
 - **內建 Sphere、Capsule、Cylinder 的第二組 UV**：網頁用第一組代替，只影響讀取 UV2 的 shader。
 - **厚度是 0 的網格**：任一軸的大小是 0 或負數（Unity 都當成 0）時，外形相同，但法線與切線只剩數值誤差，明暗不同。`shader-inside-*` 有 7 個因此未通過，都是 X 為負，或 Z 是 0 且關閉 GPU Instancing。
-- **自訂 shader 讀到的 VaryingRandom、StableRandom**：亂數序列不同，只能比分布。
+- **還不知道亂數序列的設定**，只保證分布相同：Force over Lifetime 的 Randomize、Inherit Velocity 的兩個常數或曲線、Color over Trail 的兩個顏色或漸層、Renderer 的 Flip Z，以及 shader 讀到的 VaryingRandom（每一步都換）。
+- **Seed 相同仍不同的進位情況**（`seed-*` 有 6 層，另 1 層是上面的 Force Randomize）：Arc 的 Ping-Pong 剛好到達端點的那一步，Unity 給另一端（3 層）；Prewarm 加 Simulation Speed，Burst 剛好在步界（1 層）；Ring Buffer 滿了之後同一批的先後（1 層）；Birth 子發射器的 Rate 剛好在步界（1 層，181 步裡差 8 步）。
+- **Noise 的捨入**：Unity 用單精度計算，位置乘上頻率後差約 0.0003，頻率很高（例如 28）或強度很大時會逐步放大，最後軌跡不同，分布仍相同。一般設定的 `seed-noise` 逐顆相同；刻意用極端值的 15 個畫面案例不是。試過四種單精度算法，都不能完全對上。
+- **從內建 Cylinder 或 Sphere 發射**：三角形的排列順序和 Unity 不同，所以分布相同，但不是同一顆（Cylinder 4 個、Sphere 3 個案例；內建 Cube 與自訂網格逐顆相同，其他內建網格沒有量過）。`shape-mesh-cylinder-edge` 因此未通過：分布距離 0.049，上限 0.044。改用其他 60 個 Seed 都在上限內，標準沒有放寬。
+- **Unity 版本**：亂數序列在 6000.3.31f1 上量得，其他版本沒有量過。
 - **Animator 的範圍**：每個狀態只有一個轉換，由 Exit Time 觸發。沒有參數條件、多個 Layer、Avatar Mask、2D Blend Tree 與中斷過渡。
 - **比一格還短的狀態或過渡**：Unity 每格最多轉換一次，結果隨幀率改變，網頁不模擬。
 - **FBX 的 Blend Shape**：不讀檔案裡的初始權重（Unity 會讀，要在 Inspector 手動設定），也不支援一個 Blend Shape 有多個中間形狀。

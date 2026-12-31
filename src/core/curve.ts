@@ -93,12 +93,13 @@ export function evalMinMaxGradient(g: MinMaxGradient, t: number, rand: number, o
   switch (g.mode) {
     case 'Color': return Object.assign(out, g.colorMax);
     case 'Gradient': return evalGradient(g.gradientMax, t, out, undefined, bytes);
-    case 'RandomColor': return evalGradient(g.gradientMax, rand, out, true);
+    case 'RandomColor': return evalGradient(g.gradientMax, rand, out);
     case 'TwoColors': return mix(g.colorMin, g.colorMax, rand, out);
     case 'TwoGradients':
       evalGradient(g.gradientMin, t, tmp, undefined, bytes);
       evalGradient(g.gradientMax, t, out, undefined, bytes);
-      return mix(tmp, out, rand, out);
+      // Measured: how much of each comes in steps, too.
+      return mix(tmp, out, Math.floor(rand * 255) / 256, out);
   }
 }
 

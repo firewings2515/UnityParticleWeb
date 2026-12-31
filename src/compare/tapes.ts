@@ -1,6 +1,6 @@
 import { placeAll } from '../core/hierarchy';
 import { makeBuffers, ParticleSim, type InstanceBuffers } from '../core/simulation';
-import type { ParticleSystemConfig } from '../core/types';
+import type { MinMaxCurve, ParticleSystemConfig } from '../core/types';
 import { ReplaySim, type Tape } from './replay';
 
 // Simulated particles against those of Unity, by numbers rather than by pictures. The criteria are in docs/BENCH.md.
@@ -23,6 +23,7 @@ export function particles(sim: ParticleSim): Float64Array[] {
 export interface LayerReport { name: string; /** First step where the numbers of particles differ, -1 if none does. */ count: number; at: [web: number, unity: number]; wrong: number; /** First step where a particle is elsewhere, and in what. */ place: number; column: string; off: number }
 
 /** Runs `systems` beside a tape. `match` says which of its layers each one is, see matchLayers. */
+const still = (c: MinMaxCurve) => c.mode === 'Constant' && c.constantMax === 0;
 export function checkSteps(systems: ParticleSystemConfig[], tape: Tape, match: readonly number[], seeds: readonly number[]): LayerReport[] {
   const places = placeAll(systems), sims = systems.map((s, i) => new ParticleSim(s, seeds[i], places[i])), theirs = systems.map((s, i) => match[i] < 0 ? null : new ReplaySim(s, tape, match[i], places[i]));
   ParticleSim.link(systems, sims);
@@ -35,8 +36,12 @@ export function checkSteps(systems: ParticleSystemConfig[], tape: Tape, match: r
       const r = out[i], n = sims[i].place.active ? sims[i].count : 0;
       if (n !== t.count) { r.wrong++; if (r.count < 0) { r.count = step; r.at = [n, t.count]; } return; }
       if (r.place >= 0) return;
+      // Scripts are not told what noise does to the size, nor which modifier a random one is.
+      const s = systems[i], hidden = [s.noise.enabled && !still(s.noise.sizeAmount) && 'size', s.velocityOverLifetime.enabled && s.velocityOverLifetime.speedModifier.mode.startsWith('Two') && 'speed'];
       const a = particles(sims[i]), b = particles(t);
       for (let k = 0; k < n; k++) for (let c = 0; c < COLUMNS.length; c++) {
+        // Those that prewarming leaves dead are never drawn.
+        if (hidden.includes(COLUMNS[c]) || (step === 0 && b[k][10] >= 1)) continue;
         const off = Math.abs(a[k][c] - b[k][c]);
         if (off > NEAR[COLUMNS[c]] * Math.max(1, Math.abs(b[k][c])) && r.place < 0) { r.place = step; r.column = COLUMNS[c]; r.off = off; }
       }

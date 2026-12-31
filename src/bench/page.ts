@@ -57,7 +57,7 @@ const canvas = (data: Uint8ClampedArray<ArrayBuffer>, label: string) => {
   return h('figure', {}, el, h('figcaption', {}, label));
 };
 function detail(r: Row) {
-  return [h('h2', {}, r.c.title), r.c.random ? h('p', { className: 'hint' }, '亂數序列和 Unity 不同，畫面不會逐點相同；這裡比的是統計分布。') : '',
+  return [h('h2', {}, r.c.title), r.c.random ? h('p', { className: 'hint' }, '有亂數的案例只用統計分布判定。多數和 Unity 逐顆相同，例外見 docs/BENCH.md。') : '',
     r.notes.length ? h('ul', {}, ...r.notes.map(n => h('li', {}, n))) : h('p', {}, '一致'),
     ...r.shots.map(s => {
       const diff = new Uint8ClampedArray(s.web.pixels.length);

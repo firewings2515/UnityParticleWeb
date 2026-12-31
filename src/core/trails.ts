@@ -51,7 +51,7 @@ export function addLine(out: Lines, c: ParticleSystemConfig, points: number[], w
   if (!(all > 0)) return;
   for (let i = 0; i < n; i++) {
     const h = who(i), u = dist[i] / all, r = particleRandom(h.seed, Salt.TrailWidth);
-    evalMinMaxGradient(m.colorOverLifetime, h.t, r, tint);
+    evalMinMaxGradient(m.colorOverLifetime, h.t, particleRandom(h.seed, Salt.Color), tint);
     evalMinMaxGradient(m.colorOverTrail, u, r, along);
     const base = m.inheritParticleColor ? h.color : null;
     const width = evalMinMax(m.widthOverTrail, u, r) * (m.sizeAffectsWidth ? h.size : 1) * scale;
