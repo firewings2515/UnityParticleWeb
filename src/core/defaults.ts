@@ -295,9 +295,14 @@ export function parseEffect(json: string): EffectFile {
   for (const { name, renderer: r } of systems) for (const m of [r.material, r.trailMaterial]) if (!names.has(m.shader)) { problem(`${name}：檔案裡沒有 shader「${m.shader}」，改用 ${SHADERS[0]}`); m.shader = SHADERS[0]; }
   return { format: 'unity-particle-web', version: FILE_VERSION, name: typeof raw.name === 'string' ? raw.name : 'Effect', sortingLayers: layersFrom(raw.sortingLayers), systems, shaders };
 }
+/** Shaders and what they include. */
+export const MAX_SHADERS = 1024;
 function shadersFrom(v: unknown): ShaderFile[] {
-  const all = Array.isArray(v) ? v.filter(isObj).filter(s => typeof s.name === 'string' && s.name.trim() !== '' && s.name.length <= 200 && typeof s.source === 'string' && s.source.length <= 4e6).slice(0, 64) : [];
-  return [...new Map(all.map(s => [s.name as string, { name: s.name as string, source: s.source as string }])).values()].filter(s => !(SHADERS as readonly string[]).includes(s.name));
+  const all = Array.isArray(v) ? v.filter(isObj).filter(s => typeof s.name === 'string' && s.name.trim() !== '' && s.name.length <= 200 && typeof s.source === 'string' && s.source.length <= 4e6) : [];
+  if (Array.isArray(v) && v.length > all.length) problem(`有 ${v.length - all.length} 個 shader 檔讀不進來（沒有名稱，或超過 4 MB）`);
+  if (all.length > MAX_SHADERS) problem(`有 ${all.length} 個 shader 檔，最多 ${MAX_SHADERS} 個，後面的沒有讀入`);
+  const lost = (l: unknown) => Array.isArray(l) ? { lost: l.filter(isObj).filter(x => typeof x.path === 'string').slice(0, 1000).map(x => ({ path: (x.path as string).slice(0, 300), why: x.why === 'unity' || x.why === 'unreadable' ? x.why : 'missing' as const })) } : {};
+  return [...new Map(all.slice(0, MAX_SHADERS).map(s => [s.name as string, { name: s.name as string, source: s.source as string, ...(s.kind === 'graph' || s.kind === 'none' ? { kind: s.kind } : {}), ...lost(s.lost) } as ShaderFile])).values()].filter(s => !(SHADERS as readonly string[]).includes(s.name));
 }
 /** Everything that reads an effect goes by the shaders of the last one given here. */
 export const useEffect = (e: EffectFile) => setShaders(e.shaders);

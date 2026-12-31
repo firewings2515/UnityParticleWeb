@@ -1,10 +1,11 @@
+import type { ShaderFile } from '../core/types';
 import { glslType, HELPERS, mangle, Module, Writer, zero, type Field, type Type } from './hlsl';
 import { DEFINES, LATE, INSTANCED, LIBRARY } from './library';
 import { Preprocessor } from './preprocess';
 import { BUILTIN_FILES } from './builtin';
 import { drawnPasses, legacyPass, ShaderError, stripComments, type ShaderPass, type ShaderSource } from './shaderlab';
 
-export interface Uniform { name: string; /** As the GLSL calls it. */ glsl: string; kind: 'float' | 'int' | 'bool' | 'vector' | 'matrix' | 'texture'; n: number }
+export interface Uniform { name: string; /** As the GLSL calls it. */ glsl: string; kind: 'float' | 'int' | 'bool' | 'vector' | 'matrix' | 'texture' | 'cube'; n: number }
 /** All that is drawn of a shader, in order. */
 export interface Translation { passes: Translated[]; /** Coordinates that any of them reads. */ coordinates: number; notes: string[] }
 export interface Translated {
@@ -57,30 +58,46 @@ export function variant(code: string, wanted: readonly string[]): string[] {
 const key = (s: string) => { const k = s.toUpperCase(); return /^(?:TEXCOORD|COLOR|SV_TARGET)$/.test(k) ? `${k}0` : k; };
 interface Slot { semantic: string; type: Type; path: string; flat: boolean }
 
-export function translate(shader: ShaderSource, keywords: readonly string[], files = new Map<string, string>()): Translation {
+export function translate(shader: ShaderSource, keywords: readonly string[], files = new Map<string, string>(), lost: Lost = new Map()): Translation {
   const old = legacyPass(shader), notes: string[] = [];
-  if (old) throw new ShaderError(`LightMode「${old.lightMode}」是 Built-in 管線的 Pass，URP 不支援（Unity 編輯器裡也是洋紅色）`);
-  const passes = drawnPasses(shader).map((p, i) => { try { return onePass(p, keywords, files); } catch (e) { throw e instanceof ShaderError && i ? new ShaderError(`Pass「${p.name || i + 1}」：${e.message}`) : e; } });
+  if (old) throw new ShaderError(`LightMode「${old.lightMode}」是 Built-in 管線的 Pass，URP 不支援（Unity 編輯器裡也是洋紅色）`, 'unity');
+  const passes = drawnPasses(shader).map((p, i) => { try { return onePass(p, keywords, files, lost, shader.name); } catch (e) { throw e instanceof ShaderError && i ? new ShaderError(`Pass「${p.name || i + 1}」：${e.message}`, e.blame) : e; } });
   if (!passes.length) notes.push(shader.passes.some(p => p.grab) ? '有 GrabPass，URP 不支援：這個 shader 在 Unity 裡不會畫出來，還會讓後面的畫面變黑' : `沒有 URP 會畫出來的 Pass（LightMode：${[...new Set(shader.passes.map(p => p.lightMode || '未指定'))].join('、')}），在 Unity 裡也看不到，除非專案另外加了 Renderer Feature`);
   for (const p of shader.passes) if (p.from) notes.push(`UsePass「${p.from}」沒有畫：它在另一個 shader 裡`);
   if (passes.some(p => p.pass.state.stencil)) notes.push('Stencil 設定沒有作用');
   return { passes, notes: [...new Set([...notes, ...passes.flatMap(p => p.notes)])], coordinates: Math.max(0, ...passes.map(p => p.coordinates)) };
 }
 
+/** Which side is seen. For Cull Front three.js turns the winding order over, and defines FLIP_SIDED in that variant of the program: what it then calls the front is the back. */
+const FRONT = `#ifdef FLIP_SIDED
+#define hz_front (!gl_FrontFacing)
+#else
+#define hz_front gl_FrontFacing
+#endif`;
 const SURFACE = '這是 Built-in 管線的 Surface Shader，URP 不支援（Unity 裡也是洋紅色）';
 
-function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<string, string>): Translated {
+/** What the exporter noted of each file, by its name; nothing for files that came another way. */
+export type Lost = ReadonlyMap<string, ShaderFile['lost']>;
+const last = (path: string) => path.split(/[\\/]/).at(-1)!;
+/** Says what is missing, how deep it was asked for, and where on its way it was lost. Only names: folders are nobody's business. */
+function absent(path: string, chain: readonly string[], noted: ShaderFile['lost']): string {
+  const why = noted?.find(l => l.path === path)?.why, where = `缺少引用的檔案 ${last(path)}（第 ${chain.length + 1} 層：${['shader', ...chain, last(path)].join(' → ')}）`;
+  return `${where}：${why === 'unity' || /^Packages\/com\.unity\./i.test(path) ? '這是 Unity 自己的檔案，網頁還沒有收錄' : why === 'missing' ? 'Unity 專案裡就找不到這個檔案' : why === 'unreadable' ? '匯出時檔案打不開'
+    : noted ? '匯出時漏掉了，請用新版工具重新匯出' : '特效檔裡沒有它。請把它一起上傳，或用新版匯出工具重新匯出'}`;
+}
+
+function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<string, string>, lost: Lost, shaderName: string): Translated {
   const notes: string[] = [];
   const instanced = INSTANCING.test(pass.code), { module: lib, defines } = base(instanced), pre = new Preprocessor(new Map([...BUILTIN_FILES, ...files]), path => KNOWN.test(path));
   for (const [k, v] of defines.macros) pre.macros.set(k, v);
   for (const k of variant(pass.code, keywords)) pre.define(`${k} 1`);
   // Before what it includes: some of that may be missing, or stop with an #error of its own.
-  if (/^[ \t]*#[ \t]*pragma[ \t]+surface\b/m.test(stripComments(pass.code))) throw new ShaderError(SURFACE);
+  if (/^[ \t]*#[ \t]*pragma[ \t]+surface\b/m.test(stripComments(pass.code))) throw new ShaderError(SURFACE, 'unity');
   const text = pre.run(pass.code);
   // Before anything is read closely: such code uses what is not there, and would fail for a reason that says little.
-  if (pre.pragmas.some(p => /^surface\b/.test(p))) throw new ShaderError(SURFACE);
+  if (pre.pragmas.some(p => /^surface\b/.test(p))) throw new ShaderError(SURFACE, 'unity');
   if (pre.pragmas.some(p => /^(?:geometry|hull|domain)\b/.test(p))) throw new ShaderError('不支援 Geometry Shader 與 Tessellation');
-  if (pre.missing.size) throw new ShaderError(`缺少引用的檔案：${[...pre.missing].join('、')}`);
+  if (pre.missing.size) throw new ShaderError([...pre.missing].map(([path, chain]) => absent(path, chain, lost.get(chain.at(-1) ?? shaderName))).join('；'), 'file');
   const module = new Module();
   for (const [k, v] of lib.structs) module.structs.set(k, v);
   for (const [k, v] of lib.types) module.types.set(k, v);
@@ -92,7 +109,7 @@ function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<strin
     const name = pre.pragmas.map(p => /^(\w+)\s+(\w+)/.exec(p)).find(m => m?.[1] === kind)?.[2];
     if (!name) throw new ShaderError(`沒有 #pragma ${kind}`);
     const fn = module.functions.get(name)?.[0];
-    if (!fn) { const from = pre.skipped.filter(p => !/\/ShaderLibrary\//.test(p)); throw new ShaderError(`找不到函式 ${name}${from.length ? `。它可能在 Unity 自己的檔案裡（${from.map(p => p.split('/').at(-1)).join('、')}），網頁沒有收錄；URP 內建粒子 shader 請直接選用` : ''}`); }
+    if (!fn) { const from = pre.skipped.filter(p => !/\/ShaderLibrary\//.test(p)); throw new ShaderError(`找不到${kind === 'vertex' ? '頂點' : '像素'}函式 ${name}${from.length ? `。它可能在 Unity 自己的檔案裡（${from.map(p => p.split('/').at(-1)).join('、')}），網頁沒有收錄；URP 內建粒子 shader 請直接選用` : ''}`); }
     return fn;
   };
 
@@ -150,8 +167,8 @@ function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<strin
     for (const s of all) {
       let from: { s: string; t: Type } | null = null;
       if (s.semantic === 'SV_POSITION' || s.semantic === 'VPOS') from = { s: 'vec4(gl_FragCoord.xy, 1.0 - gl_FragCoord.z, 1.0 / gl_FragCoord.w)', t: { k: 'num', base: 'float', n: 4 } };
-      else if (s.semantic === 'SV_ISFRONTFACE' || s.semantic === 'FRONT_FACE_SEMANTIC') from = { s: 'gl_FrontFacing', t: { k: 'num', base: 'bool', n: 1 } };
-      else if (s.semantic === 'VFACE') from = { s: '(gl_FrontFacing ? 1.0 : -1.0)', t: { k: 'num', base: 'float', n: 1 } };
+      else if (s.semantic === 'SV_ISFRONTFACE' || s.semantic === 'FRONT_FACE_SEMANTIC') from = { s: 'hz_front', t: { k: 'num', base: 'bool', n: 1 } };
+      else if (s.semantic === 'VFACE') from = { s: '(hz_front ? 1.0 : -1.0)', t: { k: 'num', base: 'float', n: 1 } };
       else {
         const v = passed.get(s.semantic);
         if (!v) { if (s.semantic) notes.push(`像素函式讀的 ${s.semantic} 頂點函式沒有輸出，當成 0`); continue; }
@@ -187,7 +204,7 @@ function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<strin
   for (const [glsl, { name, type }] of places) {
     if (instanced && OBJECT.includes(name) && glsl === mangle(name)) continue;
     if (glsl !== mangle(name) && (BUILTINS.has(name) || type.k === 'tex')) throw new ShaderError(`不支援改寫 ${name}`);
-    if (type.k === 'tex') uniforms.push({ name, glsl, kind: 'texture', n: 0 });
+    if (type.k === 'tex') uniforms.push({ name, glsl, kind: type.cube ? 'cube' : 'texture', n: 0 });
     else if (type.k === 'num') uniforms.push({ name, glsl, kind: type.rows ? 'matrix' : type.n > 1 ? 'vector' : type.base === 'float' ? 'float' : type.base === 'bool' ? 'bool' : 'int', n: type.n });
     else throw new ShaderError(`不支援的全域變數 ${name}`);
   }
@@ -195,6 +212,6 @@ function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<strin
   return {
     pass, uniforms, coordinates, instanced, notes: [...new Set(notes)], needsScene: all.has('_CameraDepthTexture') || all.has('_CameraOpaqueTexture'),
     vertex: `${HELPERS(false)}\nvec4 hz_position, hz_tangent, hz_color, hz_uv[8], hz_clip4;\nvec3 hz_normal;\nmat4 hz_object, hz_unobject;\n${varyings('out')}\n${vertexCode}\nvoid hz_run() {\n${lines.join('\n')}\n}\n`,
-    fragment: `${HELPERS(true)}\nout vec4 hz_out;\n${varyings('in')}\n${fragmentCode}\nvoid main() {\n${body.join('\n')}\n}\n`,
+    fragment: `${HELPERS(true)}\n${FRONT}\nout vec4 hz_out;\n${varyings('in')}\n${fragmentCode}\nvoid main() {\n${body.join('\n')}\n}\n`,
   };
 }

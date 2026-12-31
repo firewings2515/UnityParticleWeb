@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { constant, curve, defaultSystem, linearKeys, makeEffect, materialMaps, parseEffect, useEffect } from '../src/core/defaults';
+import { constant, curve, defaultSystem, linearKeys, loadProblems, makeEffect, materialMaps, parseEffect, useEffect } from '../src/core/defaults';
+import { IMAGE_REF, lookOf, withLook } from '../src/core/textureRef';
 import { makeBuffers, ParticleSim } from '../src/core/simulation';
 import type { EffectFile, VertexStream } from '../src/core/types';
 import { layout } from '../src/render/customMaterial';
-import { keywords, propertiesOf, propertyOf, refuse, renderQueue, setShaders, shaderResult } from '../src/shader/registry';
+import { keywords, propertiesOf, propertyOf, reason, refuse, renderQueue, setShaders, shaderResult } from '../src/shader/registry';
 import { choices, drawnPasses, keywordsOf, parseShader, renderState, switches } from '../src/shader/shaderlab';
 import { translate } from '../src/shader/translate';
 import { packShaders } from '../src/unity/exportUnity';
@@ -65,8 +66,7 @@ describe('What cannot be translated says why', () => {
   it('names Surface Shaders also when what they include is missing', () => {
     expect(() => run(shader('return 1;', { extra: '#pragma surface surf Standard\n#include "Not/There.cginc"' }))).toThrow('Surface Shader');
   });
-  it('names cube maps, and functions that are in files of URP', () => {
-    expect(() => run(shader('return texCUBE(_Cube, i.uv.xyz);', { extra: 'samplerCUBE _Cube;' }))).toThrow('Cubemap');
+  it('names functions that are in files of URP', () => {
     const lit = shader('return 1;').replace('vertex vert', 'vertex LitPassVertexSimple').replace('ShaderLibrary/Core.hlsl"', 'ShaderLibrary/Core.hlsl"\n#include "Packages/com.unity.render-pipelines.universal/Shaders/SimpleLitForwardPass.hlsl"');
     expect(() => run(lit)).toThrow('SimpleLitForwardPass.hlsl');
   });
@@ -284,5 +284,60 @@ describe('Shaders of an effect', () => {
     expect(p.systems[0].renderer.material.properties.map(x => x.name)).toEqual(['_Map', '_Bump']);
     e.systems[0].renderer.material.shader = 'Universal Render Pipeline/Particles/Unlit';
     expect(packShaders(e).shaders).toEqual([]);
+  });
+});
+
+describe('What shaders include', () => {
+  const HEAD = '#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"', use = (path: string) => shader('return one();', { extra: `#include "${path}"` });
+  const effect = (shaders: EffectFile['shaders']) => { const s = defaultSystem('A'); s.renderer.material.shader = 'Test/One'; return parseEffect(JSON.stringify({ ...makeEffect('E', [s]), shaders })); };
+  const said = (shaders: EffectFile['shaders']) => { const e = effect(shaders); useEffect(e); const r = shaderResult(e.systems[0].renderer.material); return r.error === undefined ? '' : reason(r); };
+  it('goes along them, however the path is written', () => {
+    const files = new Map([['A.hlsl', '#pragma once\n#include "..\\\\Deep\\\\B.cginc"\nfloat4 one() { return two(); }'], ['B.cginc', '#include "./A.hlsl"\nfloat4 two() { return 1; }']]);
+    expect(run(use('Sub/A.hlsl'), [], files).fragment).toContain('hone');
+    expect(HEAD).toContain('Core.hlsl');
+  });
+  it('tells a circle without a guard, and which way it goes', () => {
+    const files = new Map([['A.hlsl', '#include "B.hlsl"'], ['B.hlsl', '#include "A.hlsl"']]);
+    expect(() => run(use('A.hlsl'), [], files)).toThrow(/循環引用：(A\.hlsl → B\.hlsl → A\.hlsl|B\.hlsl → A\.hlsl → B\.hlsl)/);
+  });
+  it('tells what is missing, how deep, and where it was lost, without folders or sources', () => {
+    const top = { name: 'Test/One', source: use('Some/Where/A.hlsl') }, a = (lost?: { path: string; why: 'missing' | 'unity' | 'unreadable' }[]) => ({ name: 'A.hlsl', source: 'float4 secret() { return 1; }\n#include "Private/Place/B.hlsl"', ...(lost ? { lost } : {}) });
+    const all = [said([top, a([{ path: 'Private/Place/B.hlsl', why: 'missing' }])]), said([top, a([])]), said([top, a()]), said([top, a([{ path: 'Private/Place/B.hlsl', why: 'unity' }])]), said([top, a([{ path: 'Private/Place/B.hlsl', why: 'unreadable' }])])];
+    ['Unity 專案裡就找不到', '匯出時漏掉了', '特效檔裡沒有它', 'Unity 自己的檔案', '打不開'].forEach((text, i) => { expect(all[i]).toContain(text); expect(all[i]).toContain('第 2 層：shader → A.hlsl → B.hlsl'); expect(all[i]).not.toMatch(/Private|Where|secret/); expect(all[i]).toContain('缺少檔案'); });
+    expect(said([top])).toContain('第 1 層：shader → A.hlsl');
+    expect(said([{ name: 'Test/One', source: use('Packages/com.unity.visualeffectgraph/X.hlsl') }])).toContain('Unity 自己的檔案');
+  });
+  it('takes many files, and says so where it stops', () => {
+    const many = (n: number) => effect([{ name: 'Test/One', source: use('A.hlsl') }, ...Array.from({ length: n }, (_, i) => ({ name: `F${i}.hlsl`, source: '' }))]).shaders.length;
+    expect(many(200)).toBe(201); expect(loadProblems()).toEqual([]);
+    expect(many(1100)).toBe(1024); expect(loadProblems()[0]).toContain('1101');
+  });
+  it('tells whose limit it is', () => {
+    expect(said([{ name: 'Test/One', source: '', kind: 'graph' }])).toMatch(/網頁還不支援.*Shader Graph/); expect(said([{ name: 'Test/One', source: '', kind: 'none' }])).toMatch(/網頁還不支援.*拿不到原始碼/);
+    expect(said([{ name: 'Test/One', source: shader('return 1;').replace('Pass {', 'Pass { Tags { "LightMode"="ForwardBase" }') }])).toMatch(/URP 也不能用.*ForwardBase/);
+    expect(said([{ name: 'Test/One', source: shader('return 1;').replace('vertex vert', 'vertex NotThere') }])).toMatch(/網頁還不支援.*找不到頂點函式 NotThere/);
+  });
+});
+
+describe('Which side is seen', () => {
+  const ask = (face: string, body = 'return face ? 1 : 0;') => run(shader('return 1;').replace('half4 frag(V i) : SV_Target { return 1; }', `half4 frag(V i, ${face}) : SV_Target { ${body} }`)).fragment;
+  it('comes from one place for every way to ask, turned over with the winding order', () => {
+    for (const f of ['bool face : SV_IsFrontFace', 'FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC']) expect(ask(f)).toMatch(/= hz_front;/);
+    expect(ask('half face : VFACE', 'return face;')).toContain('hz_front ? 1.0 : -1.0');
+    expect(ask('half face : VFACE', 'return IS_FRONT_VFACE(face > 0, 1, 0);')).toMatch(/#ifdef FLIP_SIDED\n#define hz_front \(!gl_FrontFacing\)\n#else\n#define hz_front gl_FrontFacing/);
+  });
+});
+
+describe('Cube maps', () => {
+  it('are read by a direction', () => {
+    const t = run(shader('return _Sky.Sample(sampler_Sky, i.uv.xyz) + SAMPLE_TEXTURECUBE_LOD(_Sky, sampler_Sky, i.uv.xyz, 2) * _Sky_HDR.x;', { props: '_Sky ("Sky", Cube) = "white" {}', extra: 'TEXTURECUBE(_Sky); SAMPLER(sampler_Sky); float4 _Sky_HDR;' }));
+    expect(t.fragment).toContain('uniform samplerCube h_Sky'); expect(t.fragment).toMatch(/texture\(h_Sky, \(?hi\.huv\)?\.xyz\)/); expect(t.fragment).toContain('textureLod(h_Sky'); expect(t.uniforms.find(u => u.name === '_Sky')?.kind).toBe('cube');
+    const old = run(shader('return texCUBE(_Sky, i.uv.xyz) + texCUBElod(_Sky, i.uv);', { extra: 'samplerCUBE _Sky;' })).fragment;
+    expect(old).toContain('samplerCube'); expect(old).toMatch(/textureLod\(h_Sky, .*\.xyz, .*\.w\)/);
+  });
+  it('are not taken for flat ones', () => { expect(() => run(shader('return tex2D(_Map, i.uv.xy) + f(_Map);', { extra: 'sampler2D _Map; float4 f(samplerCUBE s) { return texCUBE(s, 1); }' }))).toThrow('參數對不上'); });
+  it('are six pictures in a row, by their reference', () => {
+    const ref = 'data:image/png;filter=point;cube=1;base64,AAAA';
+    expect(lookOf(ref)).toMatchObject({ cube: true, filter: 'Point' }); expect(withLook('data:image/png;base64,AAAA', { cube: true, filter: 'Point' })).toBe(ref); expect(IMAGE_REF.test(ref)).toBe(true);
   });
 });

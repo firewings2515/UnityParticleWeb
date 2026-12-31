@@ -1,5 +1,6 @@
 // The same effects, camera and moments for Unity and for this project. scripts/export-bench.mjs hands them to Unity.
 import { between, constant, curve, defaultBurst, defaultSystem, emptyNode, gradient, key, linearKeys, over, rgba, smoothKeys, solid, growing, spinning } from '../core/defaults';
+import { withLook } from '../core/textureRef';
 import { motionCases } from './motion';
 import { sourceCases } from './sources';
 import { shaderCases } from './shaderCases';
@@ -85,6 +86,9 @@ const OBJ = `data:model/obj;name=Pyramid;base64,${btoa('v -0.7 -0.5 -0.5\nv 0.5 
 /** Round bumps, as a normal map; metallic in red and smoothness in alpha in a chequered map. */
 const BUMPS = png(64, 64, (x, y) => { const u = ((x & 31) - 15.5) / 15, v = (15.5 - (y & 31)) / 15, l = u * u + v * v, k = l < 1 ? 0.8 : 0; return [Math.round(127.5 + 127.5 * u * k), Math.round(127.5 + 127.5 * v * k), Math.round(127.5 + 127.5 * Math.sqrt(1 - Math.min(1, l) * k * k)), 255]; });
 const GLOSS = png(64, 64, (x, y) => [(x >> 5) * 255, 160, 90, (y >> 5) * 150 + 50]);
+/** The sides of a cube: each of a colour of its own, with a mark in its top left corner and a shade down to its right. */
+const SIDE_COLOURS = [[230, 60, 50], [60, 200, 210], [90, 210, 70], [200, 70, 200], [70, 90, 230], [230, 200, 60]];
+const SIX = withLook(png(192, 32, (x, y) => { const u = x & 31, k = u < 10 && y < 6 || u < 5 && y < 14 ? 0.1 : 1 - (u + y) / 120; return [...SIDE_COLOURS[x >> 5].map(v => Math.round(v * k)), 255]; }), { cube: true });
 /** Colour and alpha ramps, for blending. */
 const RAMP = png(64, 64, (x, y) => [60 + x * 3, 220 - x * 2, 120, Math.min(255, y * 4)]);
 
@@ -448,7 +452,7 @@ export function buildCases(): BenchCase[] {
   {
     const lattice = Array.from({ length: 81 }, (_, i) => ((i * 7919 + 13) * 104729 % 1009) / 1009), smooth = (t: number) => t * t * (3 - 2 * t), at = (x: number, y: number) => lattice[(y & 7) * 8 + (x & 7)];
     const NOISE = png(64, 64, (x, y) => { const X = x >> 3, Y = y >> 3, u = smooth((x & 7) / 8), v = smooth((y & 7) / 8), n = Math.round(255 * ((at(X, Y) * (1 - u) + at(X + 1, Y) * u) * (1 - v) + (at(X, Y + 1) * (1 - u) + at(X + 1, Y + 1) * u) * v)); return [n, n, n, 255]; });
-    const own = shaderCases(add, one, () => one(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube' }); axes3(s, 20, 35, 10); s.main.startSize = constant(1.6); Object.assign(s.renderer.material, { surfaceType: 'Opaque', baseMap: LETTER }); }), { LETTER, RAMP, BUMPS, NOISE }, oblique, views.roll);
+    const own = shaderCases(add, one, () => one(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube' }); axes3(s, 20, 35, 10); s.main.startSize = constant(1.6); Object.assign(s.renderer.material, { surfaceType: 'Opaque', baseMap: LETTER }); }), { LETTER, RAMP, BUMPS, NOISE, SIX }, oblique, views.roll);
     spriteCases(add, one, png, { LETTER, RAMP, RING, TILES, BUMPS, OBJ }, oblique, own);
     viewCases(add, one, { LETTER, RAMP, BUMPS, OBJ }, own);
   }

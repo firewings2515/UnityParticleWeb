@@ -86,6 +86,8 @@ namespace ParticleWeb
         readonly List<Transform> nodes = new List<Transform>(); readonly Dictionary<Transform, string> names = new Dictionary<Transform, string>();
         readonly Dictionary<string, string> pictures = new Dictionary<string, string>(); readonly Dictionary<Mesh, string> meshes = new Dictionary<Mesh, string>();
         readonly Dictionary<string, ShaderFile> shaders = new Dictionary<string, ShaderFile>();
+        /// <summary>What an included file is called on the web, by where it is on the disk.</summary>
+        readonly Dictionary<string, string> files = new Dictionary<string, string>();
         Exporter(GameObject effect) { top = effect; }
         string about = "";
         void Note(string text) { notes.Add((about == "" ? "" : about + "：") + text); }
@@ -524,26 +526,50 @@ namespace ParticleWeb
             string path = AssetDatabase.GetAssetPath(shader);
             if (!path.EndsWith(".shader", StringComparison.OrdinalIgnoreCase) || !File.Exists(Path.GetFullPath(path)))
             {
-                Note("shader「" + shader.name + "」" + (path.EndsWith("graph", StringComparison.OrdinalIgnoreCase) ? "是 Shader Graph，網頁不支援" : "沒有原始碼可以匯出") + "，網頁會改用 URP Particles/Unlit。");
+                bool graph = path.EndsWith("graph", StringComparison.OrdinalIgnoreCase);
+                Note("shader「" + shader.name + "」" + (graph ? "是 Shader Graph，網頁還不支援" : "是 Unity 內建或已編譯的，沒有原始碼可以匯出") + "，網頁會以洋紅色顯示。");
+                shaders[shader.name] = new ShaderFile { name = shader.name, source = "", kind = graph ? "graph" : "none", lost = new Lost[0] };
                 return;
             }
             var text = File.ReadAllText(Path.GetFullPath(path));
-            shaders[shader.name] = new ShaderFile { name = shader.name, source = text };
-            Includes(text, path);
+            var file = shaders[shader.name] = new ShaderFile { name = shader.name };
+            file.source = Includes(text, new[] { Folder(path) }, file);
         }
-        void Includes(string text, string from)
+        static string Folder(string path) { return Path.GetDirectoryName(path).Replace('\\', '/'); }
+        /// <summary>Where a path of the project is on the disk; null if there is no such file.</summary>
+        static string Disk(string path) { try { var full = Path.GetFullPath(path); return File.Exists(full) ? full : null; } catch (Exception) { return null; } }
+        static readonly Regex IncludeName = new Regex(@"\.(hlsl|cginc|glslinc|cg|hlslinc|inc)$", RegexOptions.IgnoreCase);
+        /// <summary>
+        /// Takes along what a file includes, and that in turn. Gives back the text of the file: the web version keeps all of them in one place, so files of the same name
+        /// get names of their own there. `folders`: those of the files that led here, the innermost last. Measured: Unity looks into each of them, then from the top of the project.
+        /// </summary>
+        string Includes(string text, string[] folders, ShaderFile into)
         {
-            foreach (Match m in Regex.Matches(text, Importer.IncludePath))
+            var lost = new List<Lost>();
+            var done = Regex.Replace(text, Importer.IncludePath, m =>
             {
-                string to = m.Groups[2].Value, name = to.Split('/').Last();
-                var file = new[] { Path.GetDirectoryName(from).Replace('\\', '/') + "/" + to, to }.FirstOrDefault(p => File.Exists(Path.GetFullPath(p)));
-                // Unity's built-in ones have no file in the project; the web version knows the usual ones.
-                if (file == null || Path.GetFullPath(file).Replace('\\', '/').Contains("/com.unity.")) continue;
-                var source = File.ReadAllText(Path.GetFullPath(file));
-                if (shaders.TryGetValue(name, out var there)) { if (there.source != source) Note("有兩個不同的引用檔都叫 " + name + "，網頁只用第一個。"); continue; }
-                shaders[name] = new ShaderFile { name = name, source = source };
-                Includes(source, file);
-            }
+                string to = m.Groups[2].Value.Trim().Replace('\\', '/'), last = to.Split('/').Last(), full = null, at = null;
+                foreach (var p in folders.Reverse().Select(d => d + "/" + to).Append(to.TrimStart('/'))) if ((full = Disk(p)) != null) { at = p; break; }
+                string Leave(string why) { lost.Add(new Lost { path = m.Groups[2].Value, why = why }); return m.Value; }
+                if (full == null) return Leave(new[] { "/Resources/CGIncludes/", "/CGIncludes/" }.Any(d => File.Exists(EditorApplication.applicationContentsPath + d + to)) ? "unity" : "missing");
+                full = full.Replace('\\', '/');
+                // The web version knows the usual ones.
+                if (full.Contains("/com.unity.")) return Leave("unity");
+                if (!files.TryGetValue(full.ToLowerInvariant(), out var name))
+                {
+                    string source;
+                    try { source = File.ReadAllText(full); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return Leave("unreadable"); }
+                    string ending = IncludeName.IsMatch(last) ? Path.GetExtension(last) : ".hlsl", stem = IncludeName.IsMatch(last) ? Path.GetFileNameWithoutExtension(last) : last;
+                    name = stem + ending;
+                    for (int i = 2; shaders.Keys.Contains(name, StringComparer.OrdinalIgnoreCase); i++) name = stem + "~" + i + ending;
+                    files[full.ToLowerInvariant()] = name;
+                    var file = shaders[name] = new ShaderFile { name = name };
+                    file.source = Includes(source, folders.Append(Folder(at)).ToArray(), file);
+                }
+                return name == last && !m.Groups[2].Value.Contains('\\') ? m.Value : m.Groups[1].Value + "\"" + name + "\"";
+            });
+            into.lost = lost.ToArray();
+            return done;
         }
 
         // ---- objects without a particle system
@@ -609,7 +635,8 @@ namespace ParticleWeb
         string Picture(Texture t, string kind, RectInt? part = null)
         {
             if (!t) return "";
-            if (!(t is Texture2D flat)) { Note("貼圖「" + t.name + "」是 " + t.GetType().Name + "，網頁只支援一般的 2D 貼圖。"); return ""; }
+            if (t is Cubemap cube) return Sides(cube, kind);
+            if (!(t is Texture2D flat)) { Note("貼圖「" + t.name + "」是 " + t.GetType().Name + "，網頁只支援 2D 貼圖與 Cubemap。"); return ""; }
             string key = t.GetInstanceID() + kind + part;
             if (pictures.TryGetValue(key, out var known)) return known;
             if (GraphicsFormatUtility.IsHDRFormat(t.graphicsFormat)) Note("貼圖「" + t.name + "」是 HDR，超過 1 的亮度會被截掉。");
@@ -644,6 +671,35 @@ namespace ParticleWeb
                 return pictures[key] = look + ";base64," + Convert.ToBase64String(copy.EncodeToPNG());
             }
             finally { GL.sRGBWrite = write; RenderTexture.active = active; RenderTexture.ReleaseTemporary(rt); UnityEngine.Object.DestroyImmediate(copy); }
+        }
+
+        /// <summary>The sides of a cube in a row, +X, -X, +Y, -Y, +Z, -Z, as the importer of textures takes them too.</summary>
+        string Sides(Cubemap t, string kind)
+        {
+            string key = t.GetInstanceID() + kind;
+            if (pictures.TryGetValue(key, out var known)) return known;
+            if (GraphicsFormatUtility.IsHDRFormat(t.graphicsFormat)) Note("Cubemap「" + t.name + "」是 HDR，超過 1 的亮度會被截掉。");
+            int n = t.width; bool colours = kind == "";
+            var side = new Texture2D(n, n, t.format, t.mipmapCount, !GraphicsFormatUtility.IsSRGBFormat(t.graphicsFormat));
+            var rt = RenderTexture.GetTemporary(n, n, 0, RenderTextureFormat.ARGB32, colours ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
+            var row = new Texture2D(n * 6, n, TextureFormat.RGBA32, false, !colours);
+            var active = RenderTexture.active; bool write = GL.sRGBWrite;
+            try
+            {
+                GL.sRGBWrite = colours && QualitySettings.activeColorSpace == ColorSpace.Linear;
+                side.filterMode = FilterMode.Point;
+                for (int i = 0; i < 6; i++)
+                {
+                    for (int k = 0; k < t.mipmapCount; k++) Graphics.CopyTexture(t, i, k, side, 0, k);
+                    // A side begins at its top, a flat texture at its bottom.
+                    Graphics.Blit(side, rt, new Vector2(1, -1), new Vector2(0, 1));
+                    RenderTexture.active = rt;
+                    row.ReadPixels(new Rect(0, 0, n, n), n * i, 0);
+                }
+                var look = "data:image/png" + (t.filterMode == FilterMode.Bilinear ? "" : ";filter=" + t.filterMode.ToString().ToLowerInvariant()) + (t.mipmapCount <= 1 ? ";mips=0" : "") + ";cube=1";
+                return pictures[key] = look + ";base64," + Convert.ToBase64String(row.EncodeToPNG());
+            }
+            finally { GL.sRGBWrite = write; RenderTexture.active = active; RenderTexture.ReleaseTemporary(rt); UnityEngine.Object.DestroyImmediate(side); UnityEngine.Object.DestroyImmediate(row); }
         }
 
         static readonly string[] Builtin = { "Cube", "Sphere", "Capsule", "Cylinder", "Quad", "Plane" };

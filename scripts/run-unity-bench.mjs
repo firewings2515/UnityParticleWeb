@@ -14,7 +14,8 @@ const newest = existsSync(hub) ? readdirSync(hub).filter(v => v.startsWith('6000
 const exe = process.env.UNITY_EXE ?? (newest && `${hub}${newest}/Editor/Unity.exe`);
 if (!exe || !existsSync(exe)) { console.error('找不到 Unity 6，請用 UNITY_EXE 指定 Unity.exe'); process.exit(1); }
 const run = (cmd, args, env = {}) => spawnSync(cmd, args, { stdio: 'inherit', env: { ...process.env, ...env } }).status ?? 1;
-if (run(process.execPath, [fileURLToPath(new URL('export-bench.mjs', import.meta.url))])) process.exit(1);
+const own = { '--record': 'Record', '--trip': 'Trip' }[process.argv[2]], only = process.argv[own ? 3 : 2] ?? '';
+if (run(process.execPath, [fileURLToPath(new URL('export-bench.mjs', import.meta.url))], { BENCH_ONLY: only })) process.exit(1);
 const unity = (method, env) => {
   const log = `${project}/Logs/${method}.log`, code = run(exe, ['-batchmode', ...(method === 'Setup' ? ['-quit'] : []), '-projectPath', project, '-executeMethod', `Bench.${method}`, '-logFile', log], env);
   const lines = readFileSync(log, 'utf8').split('\n').filter(l => /error CS|^BENCH/.test(l));
@@ -22,7 +23,6 @@ const unity = (method, env) => {
   if (code) { console.error(`失敗，記錄檔在 ${log}`); process.exit(code); }
 };
 if (!existsSync(`${project}/Assets/Settings/URP.asset`)) unity('Setup');
-const other = { '--record': 'Record', '--trip': 'Trip' }[process.argv[2]];
-unity(other ?? 'Run', { BENCH_ONLY: process.argv[other ? 3 : 2] ?? '' });
-if (other) process.exit(0);
+unity(own ?? 'Run', { BENCH_ONLY: only });
+if (own) process.exit(0);
 console.log('完成。開發伺服器啟動後開 /bench.html 看結果');

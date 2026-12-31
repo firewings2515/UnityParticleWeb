@@ -13,7 +13,8 @@ import { DEFAULT_LIGHT, setLighting } from '../render/scenePass';
 import { Viewport } from '../render/viewport';
 import { cameraPanel } from '../ui/cameraPanel';
 import { h, popup } from '../ui/dom';
-import { judge, VERDICTS, type Verdict } from './births';
+import { reason, shaderResult } from '../shader/registry';
+import { judge, VERDICTS, type Judgement, type Off } from './births';
 import { parseCapture, Playback, Reference, tally, type Tally } from './playback';
 import { ReplaySim } from './replay';
 import { boundsView, heatMap, LIMIT, matchLayers } from './tools';
@@ -103,7 +104,7 @@ function build(effect: EffectFile) {
     /** Goes on counting, for a few milliseconds. */
     work() {
       for (const until = performance.now() + 6; count && performance.now() < until;) { const r = count.next(); if (r.done) { count = null; cells.whole(r.value); } }
-      for (const until = performance.now() + 6; !count && why && performance.now() < until;) { const r = why.next(); if (r.done) { why = null; cells.why(r.value); } }
+      for (const until = performance.now() + 6; !count && why && performance.now() < until;) { const r = why.next(); if (r.done) { why = null; cells.why(r.value, reference!.clip.tape!.steps); } }
     },
     dispose() { for (const r of running) { r.view.dispose(); r.box?.dispose(); viewport.scene.remove(r.view.object); if (r.box) viewport.scene.remove(r.box.view.object); } },
     draw(image?: ImageBitmap) {
@@ -153,17 +154,19 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
   const layers = reference?.clip.notes?.layers, size = (v: { x: number; y: number; z: number }) => [v.x, v.y, v.z].map(n => +n.toFixed(3)).join(' × ');
   const rows = effect.systems.flatMap((s, i) => {
     if (!s.particles) return [];
-    const on = h('input', { type: 'checkbox', checked: !excluded.has(i), ariaLabel: '顯示 ' + s.name }), web = h('td'), unity = h('td'), off = h('td'), first = h('td', {}, layers ? '計算中' : '—'), cause = h('td', {}, reference?.clip.tape ? '計算中' : '—'), mean = h('td', {}, '—');
+    const on = h('input', { type: 'checkbox', checked: !excluded.has(i), ariaLabel: '顯示 ' + s.name }), web = h('td'), unity = h('td'), off = h('td'), first = h('td', {}, layers ? '計算中' : '—'), frames = h('td', {}, '—'), detail = ['', '', '', '', '', ''].map(() => h('td', {}, '—')), cause = h('td', {}, reference?.clip.tape ? '計算中' : '—'), mean = h('td', {}, '—');
     on.onchange = () => { if (on.checked) excluded.delete(i); else excluded.add(i); dirty = true; differs(); };
     const m = s.renderer.renderMode === 'Mesh' ? meshSize(getMesh(s.renderer.mesh)).half : null, other = layers?.[match[i]];
-    const line = h('tr', {}, h('td', {}, on), h('th', { scope: 'row' }, s.name), web, unity, off, first, mean, cause, h('td', {}, String(seeds[i])), h('td', {}, m ? size({ x: m.x * 2, y: m.y * 2, z: m.z * 2 }) : '—'), h('td', {}, other?.mesh ? size(other.meshSize) : '—'));
-    return [{ i, web, unity, off, first, mean, cause, line }];
+    const line = h('tr', {}, h('td', {}, on), h('th', { scope: 'row' }, s.name), web, unity, off, first, frames, mean, ...detail, cause, h('td', {}, String(seeds[i])), h('td', {}, m ? size({ x: m.x * 2, y: m.y * 2, z: m.z * 2 }) : '—'), h('td', {}, other?.mesh ? size(other.meshSize) : '—'));
+    return [{ i, web, unity, off, first, frames, mean, detail, cause, line }];
   });
-  table.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ...['顯示', '圖層', 'Web 粒子數', 'Unity 粒子數', '差', '首次不同', '平均差', '原因', 'Seed', 'Web 網格大小', 'Unity 網格大小'].map(t => h('th', { scope: 'col' }, t)))), h('tbody', {}, ...rows.map(r => r.line))));
+  table.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ...['顯示', '圖層', 'Web 粒子數', 'Unity 粒子數', '差', '首次不同', '畫面影格不同', '平均差', '60 Hz 步數不同', '套用 Unity 壽命後', '最早不同的步', '最大差', '未配對的出生', '壽命超出範圍', '原因', 'Seed', 'Web 網格大小', 'Unity 網格大小'].map(t => h('th', { scope: 'col' }, t)))), h('tbody', {}, ...rows.map(r => r.line))));
   const extra = layers?.filter((l, k) => l.shown && !match.includes(k)).map(l => l.name) ?? [];
   const without = layers ? effect.systems.filter((s, i) => s.particles && match[i] < 0).map(s => s.name) : [], tape = reference?.clip.tape;
   const asks = (s: ParticleSystemConfig) => s.customData.enabled || s.textureSheetAnimation.enabled || s.renderer.customStreams, poor = tape ? effect.systems.filter((s, i) => match[i] >= 0 && asks(s) && tape.lacks(match[i])).map(s => s.name) : [];
   if (extra.length) table.append(h('p', {}, '錄製檔裡有、特效裡沒有的圖層：' + extra.join('、')));
+  const magenta = effect.systems.flatMap(s => s.particles ? [s.renderer.material, ...(s.trails.enabled ? [s.renderer.trailMaterial] : [])].flatMap(m => { const r = isCustom(m) ? shaderResult(m) : null; return r?.error !== undefined ? [`${s.name}：${reason(r)}`] : []; }) : []);
+  if (magenta.length) table.append(h('p', {}, '以下圖層的 shader 不能用，網頁畫成洋紅色；它們的顏色差異不是模擬誤差，粒子數仍可比較：'), ...[...new Set(magenta)].map(t => h('p', {}, t)));
   if (without.length) table.append(h('p', {}, '特效裡有、錄製檔裡沒有的圖層（回放時仍由網頁模擬）：' + without.join('、')));
   if (poor.length) table.append(h('p', {}, 'Unity 沒有給出 Custom Data 等頂點資料的圖層（回放時由網頁計算）：' + poor.join('、')));
   const note = h('p');
@@ -180,12 +183,20 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
         const t = list[r.i];
         if (!t) { r.first.textContent = '—'; continue; }
         r.first.textContent = t.first < 0 ? '全部相同' : `第 ${t.first} 格（Web ${t.at[0]}、Unity ${t.at[1]}）`;
+        r.frames.textContent = `${t.wrong} / ${t.frames} 格`;
         r.mean.textContent = t.unity ? ((t.web / t.unity - 1) * 100).toFixed(1) + '%' : t.web ? '—' : '0.0%';
         r.mean.className = t.unity ? Math.abs(t.web / t.unity - 1) > 0.05 ? 'off' : '' : t.web ? 'off' : '';
       }
     },
-    why(list: (Verdict | null)[]) {
-      for (const r of rows) { const v = list[r.i]; r.cause.textContent = v ? VERDICTS[v] : '—'; r.cause.className = v === 'wrong' ? 'off' : ''; }
+    /** By the particles themselves, at every step of the simulation: a picture is only taken every so often, and what differs between two of them does not show there. */
+    why(list: (Judgement | null)[], steps: number) {
+      const at = (o: Off) => o.first < 0 ? '—' : `第 ${o.first} 步（Web ${o.at[0]}、Unity ${o.at[1]}）`, sign = (n: number) => (n > 0 ? '+' : '') + n;
+      for (const r of rows) {
+        const v = list[r.i];
+        r.cause.textContent = v ? VERDICTS[v.verdict] : '—'; r.cause.className = v?.verdict === 'wrong' ? 'off' : '';
+        const o = v && (v.fitted?.wrong ? v.fitted : v.raw);
+        (v && o ? [`${v.raw.wrong} / ${steps} 步`, v.fitted ? `${v.fitted.wrong} / ${steps} 步` : '壽命固定', at(o), sign(o.most), v.unpaired ? `Web ${v.unpaired.web}、Unity ${v.unpaired.unity}` : '由其他粒子發射', String(v.outside)] : r.detail.map(() => '—')).forEach((text, k) => { r.detail[k].textContent = text; });
+      }
     },
     now(counts: (number | null)[]) {
       for (const r of rows) {

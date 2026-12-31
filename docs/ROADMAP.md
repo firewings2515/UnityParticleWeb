@@ -81,7 +81,7 @@
 
 | 項目 | 原因 |
 |---|---|
-| 自訂 shader 的 Stencil、GrabPass、UsePass、Cube／3D 貼圖、附加光源與環境反射 | 遇到時會寫出來，不會默默畫錯 |
+| 自訂 shader 的 Stencil、GrabPass、UsePass、3D 貼圖、附加光源與環境反射 | 遇到時會寫出來，不會默默畫錯 |
 | Shader Graph | 檔案裡沒有 HLSL，要另外解析節點 |
 | Lights | 每顆粒子帶一盞燈，要有場景物件才看得出效果 |
 | Collision 的 World 模式 | 需要 Unity 場景裡的物件 |

@@ -30,6 +30,9 @@ try {
   if (tune) shaders.length = 0;
   const cases = tune ? portal.ROUNDS.map((_, i) => portal.portalCase(i + 1)) : process.env.BENCH_TAPE ? (await vite.ssrLoadModule('/src/bench/tapeCases.ts')).tapeCases() : buildCases();
   if (!tune && !process.env.BENCH_TAPE) for (const id of PIXELFX_CASES) { const { fx, layout } = await lib.loadEffect(id); cases.push(...pixelfxCases(id, () => lib.effectSystem(fx, layout))); }
+  // Only what this run asks for: all of them at once may be longer than a string can be.
+  const only = new RegExp(process.env.BENCH_ONLY || '.');
+  if (!tune) cases.splice(0, cases.length, ...cases.filter(c => only.test(c.id)));
   const files = new Map();
   for (const c of cases) for (const s of c.systems) for (const ref of [s.renderer.material, s.renderer.trailMaterial].flatMap(m => [m.baseMap, m.emissionMap, m.normalMap, m.specularMap, ...m.properties.map(p => p.texture)]).concat(s.shape.texture, s.shape.sprite, s.textureSheetAnimation.spriteSheet, s.source.kind === 'None' ? [] : [s.source.baseMap, s.source.sprite])) {
     if (!ref) continue;

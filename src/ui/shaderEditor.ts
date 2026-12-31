@@ -1,9 +1,10 @@
 // The Inspector's part for shaders of the effect's own: choosing them, their properties, what the particles hand them.
 import { DEFAULT_STREAMS, SHADERS, TRAIL_STREAMS, VERTEX_STREAMS } from '../core/types';
 import type { CustomDataStream, EffectFile, MaterialConfig, MaterialProperty, ParticleSystemConfig, VertexStream } from '../core/types';
-import { useEffect } from '../core/defaults';
+import { MAX_SHADERS, useEffect } from '../core/defaults';
+import { withLook } from '../core/textureRef';
 import { layout } from '../render/customMaterial';
-import { isInclude, isTexture, loaded, propertyDefault, propertyOf, renderQueue, shaderResult } from '../shader/registry';
+import { isInclude, isTexture, loaded, propertyDefault, propertyOf, reason, renderQueue, shaderResult } from '../shader/registry';
 import { choices, parseShader, switches, type ShaderProp, type ShaderSource } from '../shader/shaderlab';
 import { h } from './dom';
 import { check, minMax, minMaxGradient, num, numberInput, row, select, slider, toHex, type Ctx } from './fields';
@@ -30,7 +31,7 @@ export async function addShaders(files: Iterable<File>, effect: EffectFile): Pro
     fresh.push({ name, source }); last = name;
   }
   const next = [...effect.shaders.filter(s => !fresh.some(x => x.name === s.name)), ...fresh];
-  if (next.length > 64) throw new Error('最多 64 個 shader 檔');
+  if (next.length > MAX_SHADERS) throw new Error(`最多 ${MAX_SHADERS} 個 shader 檔`);
   effect.shaders = next;
   useEffect(effect);
   return last;
@@ -39,7 +40,7 @@ export async function addShaders(files: Iterable<File>, effect: EffectFile): Pro
 export function shaderPicker(host: Host, m: MaterialConfig): HTMLElement {
   const { ctx, effect, notify } = host, own = effect().shaders.filter(s => !isInclude(s)).map(s => s.name);
   const pick = h('select', { ariaLabel: 'Shader' }, ...SHADERS.map(n => h('option', { value: n }, short(n))), ...own.map(n => h('option', { value: n }, n)), h('option', { value: '\n' }, '上傳 .shader…'));
-  const file = h('input', { type: 'file', accept: '.shader,.hlsl,.cginc,.glslinc,.cg', multiple: true, hidden: true });
+  const file = h('input', { type: 'file', accept: '.shader,.hlsl,.cginc,.glslinc,.cg,.hlslinc,.inc', multiple: true, hidden: true });
   const set = (name: string) => { m.shader = name; ctx.change(); ctx.rebuild(); };
   pick.value = m.shader;
   pick.onchange = () => { if (pick.value !== '\n') return set(pick.value); pick.value = m.shader; file.click(); };
@@ -52,7 +53,7 @@ export function shaderPicker(host: Host, m: MaterialConfig): HTMLElement {
       if (name) m.shader = name;
       ctx.change(); ctx.rebuild();
       const r = shaderResult(m);
-      if (name) notify(r.error !== undefined ? `已加入 ${name}，但無法使用：${r.error}` : `已加入 ${name}`);
+      if (name) notify(r.error !== undefined ? `已加入 ${name}，但無法使用：${reason(r)}` : `已加入 ${name}`);
     } catch (e) { notify((e as Error).message); }
   };
   const drop = own.includes(m.shader) && h('button', { className: 'narrow', title: '從特效移除這個 shader，用到它的材質改回 Unlit', ariaLabel: '移除 shader', onclick: () => {
@@ -92,10 +93,10 @@ function property(host: Host, m: MaterialConfig, p: ShaderProp): Rows {
   if (p.kind === 'Other') return [head, row(label, h('span', { className: 'value' }, '不支援這種貼圖'), p.name)];
   if (isTexture(p)) {
     const first = typeof p.value === 'string' && p.value ? p.value : 'gray', forced = propertyDefault(p).linear;
-    const holder = { get texture() { return at().texture; }, set texture(v: string) { own().texture = v; } } as MaterialProperty;
+    const holder = { get texture() { return at().texture; }, set texture(v: string) { own().texture = p.kind === 'Cube' ? withLook(v, { cube: true }) : v; } } as MaterialProperty;
     const pair = (name: string, i: number) => row(name, h('div', { className: 'split' }, ...[0, 1].map(k => numberInput(() => at().value[i + k] ?? (i ? 0 : 1), v => { const now = [1, 1, 0, 0].map((d, j) => at().value[j] ?? d); now[i + k] = v; set(now); }, { step: 0.05, label: `${label} ${name.trim()} ${'XY'[k]}` }))));
     const srgb = { get v() { return !at().linear; }, set v(on: boolean) { own().linear = !on; } };
-    return [head, host.texture(label, holder, `None（${first}）`), ...(is('NoScaleOffset') ? [] : [pair('　Tiling', 0), pair('　Offset', 2)]),
+    return [head, host.texture(label, holder, `None（${first}）`), p.kind === 'Cube' ? hint('Cubemap：一張圖橫排六個面，順序是 +X、-X、+Y、-Y、+Z、-Z') : null, ...(p.kind === 'Cube' || is('NoScaleOffset') ? [] : [pair('　Tiling', 0), pair('　Offset', 2)]),
       !forced && at().texture ? check(ctx, '　sRGB', srgb, 'v', '貼圖裡存的是顏色；遮罩、扭曲這類存數值的貼圖要關閉，和 Unity 的 sRGB (Color Texture) 相同') : null];
   }
   if (p.kind === 'Color') return [head, ...colour(label, p, () => at().value, set)];
@@ -131,7 +132,7 @@ function keywordRows(ctx: Ctx, m: MaterialConfig, s: ShaderSource): Rows {
 export function shaderRows(host: Host, m: MaterialConfig): Rows {
   const l = loaded(m.shader), r = shaderResult(m);
   return [
-    r.error !== undefined ? hint(`無法使用這個 shader，畫面以洋紅色代替：${r.error}`, true) : null,
+    r.error !== undefined ? hint(`無法使用這個 shader，畫面以洋紅色代替：${reason(r)}`, true) : null,
     ...(r.ok?.notes.map(n => hint(n)) ?? []),
     ...(l?.shader?.props.filter(p => !p.attributes.includes('HideInInspector')).flatMap(p => property(host, m, p)) ?? []),
     ...(l?.shader ? keywordRows(host.ctx, m, l.shader) : []),

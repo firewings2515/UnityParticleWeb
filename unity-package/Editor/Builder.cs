@@ -323,7 +323,7 @@ namespace ParticleWeb
             if (i >= 0 && shader.GetPropertyType(i) == ShaderPropertyType.Texture && (shader.GetPropertyTextureDefaultName(i) == "bump" || (shader.GetPropertyFlags(i) & ShaderPropertyFlags.Normal) != 0)) return Normal;
             return p.linear ? Data : "";
         }
-        static Material OwnMaterial(Mat m, Shader shader, Func<string, Texture2D> tex)
+        static Material OwnMaterial(Mat m, Shader shader, Func<string, Texture> tex)
         {
             var mat = new Material(shader);
             foreach (var p in m.properties ?? new Prop[0])
@@ -366,7 +366,7 @@ namespace ParticleWeb
             d.enabled = c.enabled;
         }
 
-        public static Material Material(Mat m, Func<string, Texture2D> tex, Func<string, Shader> shaders = null)
+        public static Material Material(Mat m, Func<string, Texture> tex, Func<string, Shader> shaders = null)
         {
             if (Own(m)) return OwnMaterial(m, shaders(m.shader), tex);
             var mat = new Material(Shader.Find(m.shader));

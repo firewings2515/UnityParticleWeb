@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1456 個案例中 1452 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1479 個案例中 1475 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -30,7 +30,7 @@ npm run bench:unity -- --trip .
 npm run bench:trip
 ```
 
-第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 1282 個案例有 1279 個一致；另外 3 個是 `src-mr-center` 與 Mirror Once 的兩個，直接用原設定畫也不一致。
+第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 1373 個案例有 1370 個一致；另外 3 個是 `src-mr-center` 與 Mirror Once 的兩個，直接用原設定畫也不一致。
 
 ### 逐步比對粒子數
 
@@ -43,13 +43,15 @@ npm run bench:tapes
 
 | 案例 | 標準 | 結果 |
 |---|---|---|
-| `fix-*`：沒有亂數，295 層（Rate、Burst、Start Delay、Prewarm、Simulation Speed、Max Particles、運動） | 181 步的粒子數**全部相同**；位置差 ≤ 0.002、年齡差 ≤ 0.001 | 294 層通過。其餘 1 層有 1 步差 1 顆，見「仍有的差異」 |
-| `odds-*`：有亂數，18 組，每組 150 或 900 個樣本 | 平均粒子數差 ≤ 5%，而且在統計誤差（3 個標準誤，最少 0.5%）以內；第 20、65、110、179 步的粒子數、位置、速度、大小、旋轉、顏色、年齡與壽命分布相同（Kolmogorov–Smirnov，千分之一） | 全部通過，平均差最大 1.6% |
-| `odds-life*`、`odds-few-*`、`odds-start-curves`：只有壽命的亂數會影響粒子數 | 讓網頁的粒子改用 Unity 錄到的壽命後，181 步的粒子數**全部相同** | 全部通過，含 Prewarm |
+| `fix-*`：沒有亂數，847 層（Rate、Burst、Start Delay、Prewarm、Simulation Speed、Max Particles、Ring Buffer、Trigger、拖尾、運動） | 181 步的粒子數**全部相同**；位置差 ≤ 0.002、年齡差 ≤ 0.001 | 824 層通過。其餘 23 層有 1～7 步差 1 顆，見「仍有的差異」 |
+| `odds-*`：有亂數，每組 150 個樣本以上 | 平均粒子數差 ≤ 5%，而且在統計誤差（3 個標準誤，最少 0.5%）以內；第 20、65、110、179 步的粒子數、位置、速度、大小、旋轉、顏色、年齡與壽命分布相同（Kolmogorov–Smirnov，千分之一） | 全部通過，平均差最大 1.6% |
+| `odds-life*`、`odds-few-*`、`odds-start-curves`：只有壽命的亂數會影響粒子數 | 讓網頁的粒子改用 Unity 錄到的壽命後，181 步的粒子數**全部相同** | 除了 Prewarm 加拖尾那一組（150 層裡 79 層），全部通過 |
 
-同一個系統裡的粒子在 Noise 中互相影響，不能當成獨立樣本，所以判斷分布時會依系統內的相關程度折算樣本數。沒有亂數的粒子數也存在 `tests/fixtures/unityCounts.json`，單元測試每次都會比，不需要 Unity。
+同一個系統裡的粒子在 Noise 中互相影響，不能當成獨立樣本，所以判斷分布時會依系統內的相關程度折算樣本數。全部案例的設定放進同一個檔案會太大，所以錄製時請分批，例如 `^fix-`、`^odds-life-prewarm`、`^odds-life(?!-prewarm)`、`^odds-burst`、`^odds-(?!life|burst)`；`bench:tapes` 可以一次全部比。
 
-「改用 Unity 的壽命」依出生時刻配對，誤差在 1/240 秒內才算同一顆，作法見 `src/compare/births.ts`。這證明發射時機、Prewarm 與死亡時機都和 Unity 相同，剩下的差別只有亂數序列。比對頁的「原因」欄使用同一套方法。
+沒有亂數的粒子數也存在 `tests/fixtures/unityCounts.json`，單元測試每次都會比，不需要 Unity。
+
+「改用 Unity 的壽命」依出生時刻配對，誤差在 1/240 秒內才算同一顆，作法見 `src/compare/births.ts`。這證明發射時機、Prewarm 與死亡時機都和 Unity 相同，剩下的差別只有亂數序列。比對頁使用同一套方法，每層列出：60 Hz 模擬步中原本不同幾步、套用 Unity 的壽命後還不同幾步、最早不同的步、最大差、哪一邊有幾次出生配不到對、幾個壽命超出設定範圍。畫面影格是另一欄：影格只是抽樣，兩格之間的差異不會顯示在那裡。
 
 ### 比較速度
 
@@ -78,11 +80,12 @@ npm run bench:speed -- d5207f9
 | Rate over Time | 每步累加 `rate × 時間`，整數部分是這步的數量。第 j 新的粒子在該步結束前 `(餘數 + j) ÷ 數量 × 步長` 秒出生。跨循環時，兩段各用自己結尾時的 Rate。不循環時，最後一步不再依 Rate 發射 |
 | 跨循環的那一步 | 第一次 Burst 的出生時間會被拉長：循環剩下的時間攤到整步。重複的 Burst 若落在這一步，會消失 |
 | 間隔比一步短的 Burst | 每步最多發射一次，其餘消失 |
+| Burst 的數量 | 一律捨去小數：2.67 是 2，0.9 是 0；曲線與兩條曲線也是算完再捨去。Random Between Two Constants 先把兩端各自捨去，再平均抽一個整數，兩端都包含。Sub Emitters 的 Birth、Death、Collision 相同 |
 | Burst | 第一次 Burst 從精確時間開始；重複的 Burst 和新循環第 0 秒的 Burst 從該步開頭開始。剛好落在步邊界時，第一次算在下一步，重複的算在前一步 |
 | 隨時間變化的 Start 屬性 | Start Speed 用粒子的出生時刻取值；Lifetime、Size、Rotation、Color 與 Rate 用該步結束的時刻 |
 | Rotation over Lifetime | 曲線用該步開始時的年齡取值 |
 | Simulation Speed | 每步超過 0.03 秒時平均切成小步 |
-| Prewarm | 只往回模擬「最長的 Start Lifetime」，不是一個週期。Local 空間每步 0.02 秒並用精確軌跡，不足一步的時間在第一格之後才補上（小於百萬分之一秒則捨去），已經過期的粒子會以看不見的狀態留在第 0 格；World 空間或重力是曲線時用一般切步。沒有循環時不作用 |
+| Prewarm | 只往回模擬「最長的 Start Lifetime」，不是一個週期。Local 空間每步 0.02 秒並用精確軌跡，不足一步的時間在第一格之後才補上（小於百萬分之一秒則捨去），已經過期的粒子會以看不見的狀態留在第 0 格，預熱期間也照樣占用 Max Particles 的名額；World 空間或重力是曲線時用一般切步。沒有循環時不作用 |
 | Max Particles | 名額不足時，留下該步中最晚出生的粒子；沒發射的不會補發 |
 | Sort Mode None 的順序 | 每 4 顆一組：出生時由後往前填，死亡時由最後一顆補位 |
 | Oldest／Youngest in Front | 比較剩餘壽命，不是出生先後 |
@@ -128,7 +131,7 @@ npm run bench:speed -- d5207f9
 | Rate over Distance | 與 Rate over Time 共用同一個累計器；同一步的出生順序是時間、距離、Burst |
 | Inherit Velocity | 只在 World 空間有作用 |
 | Noise | 三個 Perlin 場的旋度。偏移是隨機的，所以只有統計相近，不會逐顆相同 |
-| Ring Buffer | Pause Until Replaced 停在壽命終點，依序取代；Loop Until Replaced 超過上限就往回跳，被取代的粒子會播完剩下的壽命 |
+| Ring Buffer | Pause Until Replaced 停在壽命終點，依序取代；Loop Until Replaced 會循環播放，被取代的粒子移到名單後面，播完剩下的壽命才離開，所以總數最多到 Max Particles 的 2 倍；到了就不再出生。一批新粒子放不下時，整批都輪流換位，不只放不下的那幾顆 |
 | Texture Sheet 的 Speed 模式 | 只看速度落在範圍的比例，忽略 Frame over Time |
 
 ### 形狀、網格與會產生其他東西的模組
@@ -141,7 +144,7 @@ npm run bench:speed -- d5207f9
 | Mesh 渲染 | Min／Max Particle Size 沒有作用。沒有 3D 旋轉時，繞著發射方向決定的軸旋轉 |
 | Trails | 第一個點是出生那一步結束時的發射器位置；移動超過 Minimum Vertex Distance 才加點，寬度受縮放的立方根影響 |
 | Collision | 退回碰到的時刻再彈開，`v' = (v − v⊥(1 + bounce)) × (1 − dampen)`；Min Kill Speed 比較碰撞前的速度 |
-| Triggers | 粒子的球在該步路徑上任何一處碰到碰撞體就算進入 |
+| Triggers | 粒子的球在該步路徑上任何一處碰到碰撞體就算進入。飛行中被 Kill 的粒子下一步才離開名單；出生那一步就被 Kill 的，同一步就消失 |
 | External Forces | 依序為方向力、重力、旋轉、阻力。多個力場的先後順序在 Unity 每次執行都可能不同 |
 | Sub Emitters | 子系統只由父粒子觸發。Birth 的每顆父粒子有自己的時鐘；Death 與 Collision 只發射時間為 0 的 Burst。繼承的 Lifetime 是父粒子剩下的秒數 |
 
@@ -304,21 +307,26 @@ Trails 的 Die with Particles 關閉時：
 | `_GlossyEnvironmentColor` | 環境光 × Lighting 視窗的 Intensity Multiplier（反射）；網頁當成 1。shader 開啟 `_ENVIRONMENTREFLECTIONS_OFF` 時，PBR 會用它當成環境反光 |
 | Built-in 的光源變數 | `_LightColor0`、`_WorldSpaceLightPos0`、`UNITY_LIGHTMODEL_AMBIENT` 都是 0；`ShadeSH9` 是環境光 |
 
+| 正反面 | `VFACE`、`SV_IsFrontFace`、`FRONT_FACE_SEMANTIC` 都以網格的繞序為準，Cull Front 時看到的是背面。負縮放、鏡像父物件、Flip 與 Billboard 都和 Unity 比對過（`shader-face-*`） |
+| Cubemap | 六個面依 +X、-X、+Y、-Y、+Z、-Z 橫排成一張圖，方向、接縫、Mipmap、sRGB 與反射向量都和 Unity 相同（`shader-cube-*`）；沒有指定時一律是灰色，不管 shader 寫的預設是什麼。HDR 會截到 1 |
+| `#include` 的路徑 | Unity 從目前檔案的資料夾找起，再往外找每一層引用者的資料夾，最後是專案根目錄；反斜線與開頭的 `/` 也接受 |
+
 測試用的 shader：
 
 - `src/bench/shaders/` 是自己寫的，在版控裡。
 - `shader-lty-*` 與 `shader-sinc-*` 使用兩個實際的 ASE 特效 shader，找不到作者的授權說明，所以只在本機使用，放在 `external/shaders/`（`LTY.shader`、`SinC.shader`），不進版控。沒有檔案時這些案例會自動略過。
 - `shader-ess-*`、`shader-nova-*`、`shader-inno-*`、`sample-*` 使用公開專案的 shader，只在本機使用：把各專案放進同一個資料夾，執行 `node scripts/pack-samples.mjs <資料夾>`，會打包成不進版控的 `external/samples.json`。設定環境變數 `BENCH_SAMPLES=1` 再執行 `npm run bench:unity` 才會加入。來源是 NOVA Shader、VFX Essential、InnoGames（都是 MIT）與 Soung 的收集（授權不一）。`sample-*` 是每個檔案都用預設值畫一次，不算在上面的 961 個裡；沒有這些檔案時，案例數會少 51 個。
-- 218 個樣本有 208 個一致：136 個真的有畫面，19 個兩邊都是洋紅色，53 個用預設值時兩邊都看不到。其餘 10 個：4 個使用 GrabPass（Unity 會把背景變黑）、`soung-91` 也是同樣的現象，2 個讀 Cube 貼圖、1 個是 NOVA 的扭曲後製（網頁都明確拒絕），2 個在 Unity 編譯失敗、網頁仍能畫。
+- 218 個樣本有 210 個一致，其中有些用預設值時兩邊都看不到，或兩邊都是洋紅色。其餘 8 個：4 個使用 GrabPass（Unity 會把背景變黑）、`soung-91` 也是同樣的現象，1 個是 NOVA 的扭曲後製（網頁都明確拒絕），2 個在 Unity 編譯失敗、網頁仍能畫。
 - 時間相關的案例，Unity 端把 `_Time` 換成測試指定的時間，才能在同一刻截圖。
 
 ## 仍有的差異
 
-- **Prewarm 之後的捨入**：年齡或 Burst 剛好落在步的邊界，而且 Prewarm 有不足一步的時間時，那一步可能差一次，下一步就恢復。`fix-*` 的 289 層裡有 1 層。
+- **Prewarm 之後的捨入**：年齡或 Burst 剛好落在步的邊界，而且 Prewarm 有不足一步的時間時，那一步可能差一次，下一步就恢復。`fix-*` 的 847 層裡有 15 層，都只差 1 步；其中 11 層是同一組設定換不同模組。
+- **拖尾消失的那一步**：Trails 關閉 Die with Particles 時，最後一個點剛好在步的邊界到期，會早一步或晚一步離開名單，下一步恢復。`fix-*` 有 8 層，181 步裡差 1～7 步；`odds-life-prewarm-trails` 的 150 層裡有 65 層差 1 步，另外 6 層差 12 步，是下面「拖尾的點距」那一項造成的。試過的浮點算法都不能全部對上，現在用最接近的一種。單元測試逐層寫明差幾步，多一步或少一步都會失敗。
 - **不在 Play 模式錄的 Prewarm**：Unity 的 `Simulate()` 預熱時切步和 `Play()` 不同，整體時間差最多 0.02 秒，所以粒子數偶爾差一顆，之後也不會追上。沒有 Prewarm 時兩種模式逐步相同。要逐格比對有 Prewarm 的特效，請在 Play 模式錄；網頁以 Play 模式為準。
 - **Mirror Once**：WebGL 沒有這種 Wrap，用 Clamp 代替，UV 介於 -1 與 0 時不同（`shader-look-once`、`shader-look-once-small` 未通過）。匯出工具會提醒。
 - **Prewarm 第 0 格的過期粒子**：它們看不見，但會計入粒子數。Unity 每四顆一組，整組都過期才省略；網頁用機率近似，所以有亂數壽命時，第 0 格的平均數量差 1～6%，第 1 格起不受影響。
-- **自訂 shader 不能用的**（材質顯示洋紅色並寫出原因）：Tessellation、Geometry、Surface Shader、Shader Graph、2D 以外的貼圖、用陣列當頂點或像素函式的輸入輸出，以及不認得的函式。
+- **自訂 shader 不能用的**（材質顯示洋紅色，寫出原因，並分成「Unity 的 URP 也不能用」「缺少檔案」「網頁還不支援」）：Tessellation、Geometry、Built-in 管線的 Pass 與 Surface Shader、Shader Graph、3D 貼圖與貼圖陣列、用陣列當頂點或像素函式的輸入輸出，以及不認得的函式。
 - **自訂 shader 沒有作用的**：Stencil、UsePass、GrabPass、SV_Depth（會在材質欄位提示）；霧、陰影、附加光源、環境反射與 Clear Coat 當成沒有。
 - **網頁比 Unity 寬鬆**：少引用檔案的 shader，Unity 可能編譯失敗，網頁仍然能畫。
 - **內建 Sphere、Capsule、Cylinder 的第二組 UV**：網頁用第一組代替，只影響讀取 UV2 的 shader。
@@ -332,7 +340,7 @@ Trails 的 Die with Particles 關閉時：
 - **各向異性過濾**：測試固定用貼圖自己的設定。專案畫質若強制開啟，極斜的角度會比網頁清楚。
 - **Prewarm 加 Start Delay**：用腳本同時設定時，Unity 6 在實測的 300 格內完全不發射。網頁忽略 Start Delay 並正常預熱，匯入工具也把它設成 0，所以結果一致。
 - **錄製「粒子資料」會改變 Unity 的一個值**：錄製要用 `GetParticles`，Unity 之後會把非 Mesh 粒子的 MeshAxisOfRotation 從 (0,0,1) 改成 (0,1,0)。只影響讀取這個值的 shader；回放使用錄下的值，畫面仍然一致，但模擬模式會不同（`stream-axis` 差 13%）。要比對這種 shader 的模擬模式，錄製時請取消「粒子資料」。
-- **拖尾的點距剛好等於 Min Vertex Distance**：受浮點捨入影響，偶爾會早一步或晚一步加點（`sub-trails`）。
+- **拖尾的點距剛好等於 Min Vertex Distance**：受浮點捨入影響，偶爾會早一步或晚一步加點（`sub-trails`）。粒子死亡時若剛好少加或多加最後一點，拖尾會早或晚一個點距的時間消失；例如速度 1、點距 0.2 時是 12 步，這段時間粒子數差 1。
 - **系統的 Order 與距離都完全相同**：網頁讓清單下方的在上面；由匯入工具產生、同材質的 prefab 在 Unity 執行時也是如此。但這不是 Unity 保證的規則：不同材質時由材質決定，手動重新啟用某個物件也會改變先後。要固定先後請設 Order in Layer。
 - **沒有測的排序**：排序值完全相同的粒子。
 - **Lit 的環境反射**：網頁沒有，只有一盞方向光與單色環境光；測試時 Unity 端的反射貼圖是空的。實際場景的 Reflection Probe、天空盒、陰影和其他光源會讓 Lit 粒子看起來不同。

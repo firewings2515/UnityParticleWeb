@@ -6,7 +6,10 @@ namespace ParticleWeb
     // The file format: the field names of src/core/types.ts.
     [Serializable] public class EffectData { public string format; public int version; public string name; public string[] sortingLayers; public Sys[] systems; public Tex[] textures; public MeshData[] meshes; public ModelData[] models; public OutlineData[] outlines; public ShaderFile[] shaders; /* what is not the same on the web */ public string[] notes; }
     /// <summary>A .shader file by the name it gives itself, or a file it includes.</summary>
-    [Serializable] public class ShaderFile { public string name, source; }
+    /// <summary>`kind`: why there is no source, "graph" or "none". `lost`: files that it includes and that do not come along.</summary>
+    [Serializable] public class ShaderFile { public string name, source, kind; public Lost[] lost; }
+    /// <summary>`why`: "missing" in the project, "unity" for one of its own, or "unreadable".</summary>
+    [Serializable] public class Lost { public string path, why; }
     /// <summary>One value of a material whose shader comes with the effect: one number, four, or tiling and offset of a texture.</summary>
     [Serializable] public class Prop { public string name, texture; public float[] value; public bool linear; }
     [Serializable] public class CustomStream { public string customMode = "Disabled"; public int components = 4; public Curve x, y, z, w; public MGrad color; }

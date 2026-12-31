@@ -1,10 +1,13 @@
 // Reads the parts of a Unity .shader file: its properties, and the passes with their render state and HLSL.
 
-export class ShaderError extends Error {}
+/** Where the trouble is: Unity's URP cannot draw it either, a file is not there, or it is only this web version that cannot. */
+export type Blame = 'unity' | 'file' | 'web';
+export const BLAMES: Record<Blame, string> = { unity: 'Unity 的 URP 也不能用', file: '缺少檔案', web: '網頁還不支援' };
+export class ShaderError extends Error { constructor(message: string, readonly blame: Blame = 'web') { super(message); } }
 
 export interface ShaderProp {
   name: string; label: string;
-  kind: 'Float' | 'Range' | 'Int' | 'Color' | 'Vector' | '2D' | 'Other';
+  kind: 'Float' | 'Range' | 'Int' | 'Color' | 'Vector' | '2D' | 'Cube' | 'Other';
   min: number; max: number;
   /** A number, four numbers, or for a texture the name of the plain one it starts with. */
   value: number | number[] | string;
@@ -78,6 +81,7 @@ function properties(r: Reader): ShaderProp[] {
     if (type === 'range') { p.kind = 'Range'; r.want('('); p.min = +r.next(); r.want(','); p.max = +r.next(); r.want(')'); }
     else if (type === '2') { const t = r.next(); p.kind = t.toLowerCase() === 'd' ? '2D' : 'Other'; }
     else if (type === 'float' || type === 'int' || type === 'integer') p.kind = type === 'float' ? 'Float' : 'Int';
+    else if (type === 'cube') p.kind = 'Cube';
     else if (type === 'color') p.kind = 'Color';
     else if (type === 'vector') p.kind = 'Vector';
     while (r.peek() !== ')') r.next();
@@ -89,7 +93,7 @@ function properties(r: Reader): ShaderProp[] {
       r.want(')');
       while (v.length < 4) v.push(p.kind === 'Color' ? 1 : 0);
       p.value = v.map(x => (Number.isFinite(x) ? x : 0)).slice(0, 4);
-    } else if (p.kind === '2D' || p.kind === 'Other') {
+    } else if (p.kind === '2D' || p.kind === 'Cube' || p.kind === 'Other') {
       if (r.peek()[0] === '"') { p.value = r.text(); if (r.peek() === '{') { r.next(); r.skip(); } }
       else r.next();
     } else p.value = +r.next() || 0;

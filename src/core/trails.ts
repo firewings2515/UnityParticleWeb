@@ -26,10 +26,12 @@ export function extend(trail: Trail, p: Vec3, time: number, apart: number) {
 /** Forgets points that are too old, except the one that the tail lies on the way to. False when nothing is left. */
 export function shorten(trail: Trail, time: number, lifetime: number): boolean {
   const a = trail.pts;
+  // As Unity does it, as near as could be measured: with 32-bit numbers and one over the lifetime.
+  const f = Math.fround, part = f(1 / f(lifetime)), old = (at: number) => f(f(f(time) - f(a[at + 3])) * part) >= 1;
   let gone = 0;
-  while (a.length - gone > STEP && time - a[gone + STEP + 3] >= lifetime) gone += STEP;
+  while (a.length - gone > STEP && old(gone + STEP)) gone += STEP;
   if (gone) a.splice(0, gone);
-  return !trail.over || time - a[a.length - STEP + 3] < lifetime;
+  return !trail.over || !old(a.length - STEP);
 }
 
 export function trailLifetime(c: ParticleSystemConfig, h: Head): number {

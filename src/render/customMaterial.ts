@@ -6,6 +6,7 @@ import type { Translated } from '../shader/translate';
 import { createParticleMaterial, trailShader, vertexShader } from './particleMaterial';
 import { sceneUniforms, type AnyCamera } from './scenePass';
 import { getTexture } from './textures';
+import { lookOf } from '../core/textureRef';
 
 /** What each stream puts into the vertices, number by number (measured, docs/BENCH.md). */
 const PARTS: Record<VertexStream, string[]> = {
@@ -108,7 +109,14 @@ function plainTexture(name: string): THREE.Texture {
   if (!t) { t = new THREE.DataTexture(new Uint8Array(known[key]), 1, 1); t.colorSpace = key === 'bump' || key.startsWith('linear') ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.needsUpdate = true; plain.set(key, t); }
   return t;
 }
+
 EMPTY.needsUpdate = true;
+let grey: THREE.CubeTexture | null = null;
+/** For a cube that is not given. Measured: always grey, whatever the shader asks for. */
+function plainCube(): THREE.CubeTexture {
+  if (!grey) { const side = plainTexture('gray'); grey = new THREE.CubeTexture(Array(6).fill(side)); grey.colorSpace = side.colorSpace; grey.generateMipmaps = false; grey.minFilter = THREE.LinearFilter; grey.needsUpdate = true; }
+  return grey;
+}
 
 /** A colour of the material as the shader gets it. Above 1 Unity goes by a plain power (measured, docs/BENCH.md). */
 export const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : v < 1 ? ((v + 0.055) / 1.055) ** 2.4 : v ** 2.2);
@@ -135,7 +143,7 @@ export function customMaterial(now: THREE.ShaderMaterial, m: MaterialConfig, cfg
     mat.vertexShader = vertexOf(t, list, trail, instanced && t.instanced);
     mat.fragmentShader = t.fragment;
     mat.uniforms.uRecords = { value: null };
-    for (const u of t.uniforms) mat.uniforms[u.glsl] = { value: u.kind === 'texture' ? EMPTY : u.kind === 'matrix' ? new Array(16).fill(0) : u.kind === 'vector' ? new Array(u.n).fill(0) : 0 };
+    for (const u of t.uniforms) mat.uniforms[u.glsl] = { value: u.kind === 'texture' ? EMPTY : u.kind === 'cube' ? plainCube() : u.kind === 'matrix' ? new Array(16).fill(0) : u.kind === 'vector' ? new Array(u.n).fill(0) : 0 };
   }
   mat.name = m.shader;
   mat.userData.made = { result, pass, streams } satisfies Made;
@@ -162,10 +170,11 @@ export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: n
   };
   for (const { name, glsl, kind } of t.uniforms) {
     const p = props.get(name);
+    if (kind === 'cube') { const at = p && textureOf(p); u[glsl].value = at?.texture && lookOf(at.texture).cube ? getTexture(at.texture, at.linear) : plainCube(); continue; }
     if (kind === 'texture') {
       if (name === '_CameraDepthTexture') u[glsl].value = sceneUniforms.uSceneDepth.value;
       else if (name === '_CameraOpaqueTexture') u[glsl].value = sceneUniforms.uSceneColor.value;
-      else { const at = p && textureOf(p); u[glsl].value = at?.texture ? getTexture(at.texture, at.linear) : plainTexture(typeof p?.value === 'string' ? p.value : ''); }
+      else { const at = p && textureOf(p); u[glsl].value = at?.texture && !lookOf(at.texture).cube ? getTexture(at.texture, at.linear) : plainTexture(typeof p?.value === 'string' ? p.value : ''); }
       continue;
     }
     if (p) {
@@ -173,10 +182,12 @@ export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: n
       set(glsl, kind, p.kind === 'Color' ? [...value, 1, 1, 1].slice(0, 4).map((v, i) => (i < 3 && !p.attributes.includes('HDR') ? linear(v) : v)) : gamma ? value.map(linear) : value);
       continue;
     }
-    const part = /^(\w+)_(ST|TexelSize)$/.exec(name), tex = part && props.get(part[1]);
+    const part = /^(\w+)_(ST|TexelSize|HDR)$/.exec(name), tex = part && props.get(part[1]);
     if (tex && part[2] === 'ST') set(glsl, kind, propertyOf(m, tex).value);
+    // How bright ones are packed: these never are.
+    else if (tex && part[2] === 'HDR') set(glsl, kind, [1, 1, 0, 0]);
     else if (tex) {
-      const at = textureOf(tex), i = at.texture ? getTexture(at.texture, at.linear).image as { width?: number; height?: number } | undefined : undefined, w = i?.width || 1, h = i?.height || 1;
+      const at = textureOf(tex), all = at.texture ? getTexture(at.texture, at.linear).image as { width?: number; height?: number } | { width?: number; height?: number }[] | undefined : undefined, i = Array.isArray(all) ? all[0] : all, w = i?.width || 1, h = i?.height || 1;
       set(glsl, kind, [1 / w, 1 / h, w, h]);
     }
   }

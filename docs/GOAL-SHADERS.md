@@ -21,7 +21,7 @@
 ## 結果
 
 - 213 個 shader 案例全部與 Unity 一致，標準與其他案例相同。其中 23 個使用兩個實際的 ASE 特效 shader，51 個使用手寫的公開 shader：NOVA Unlit／Lit 32 個、VFX Essential 14 個、InnoGames 5 個。
-- 另外拿 218 個公開的 shader 檔各畫一次，208 個一致；其中真的有畫面的是 136 個，細節見 [BENCH.md](BENCH.md)。
+- 另外拿 218 個公開的 shader 檔各畫一次，210 個一致，細節見 [BENCH.md](BENCH.md)。
 - 全部 961 個案例有 957 個一致，沒過的 4 個與之前相同。
 - Unity 6000.3 與 2022.3 都能匯入含 shader 的特效，shader 編譯沒有錯誤；2022.3 沒有比對畫面。
 
