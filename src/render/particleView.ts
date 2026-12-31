@@ -142,6 +142,8 @@ export class ParticleView {
     this.source.update(place * 2 + 10, inside);
     if (!cfg.particles && any === false) this.source.object.visible = false;
     this.draw(camera, forward, up, lead, place);
+    // Materials handed to a view may do without.
+    for (const m of [this.mesh, this.trail, ...this.more.flat()]) if (m?.material.uniforms.uRaw) m.material.uniforms.uRaw.value = !this.cfg.renderer.applyActiveColorSpace;
     if (!cfg.particles) return;
     for (const m of [this.mesh, this.trail, ...this.more.flat()]) if (m) {
       // Measured: what is opaque is drawn before there are any masks.

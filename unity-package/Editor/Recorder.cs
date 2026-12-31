@@ -30,7 +30,7 @@ namespace ParticleWeb
             /// <summary>Layers that are simulated and counted, but not drawn.</summary>
             public List<string> exclude = new List<string>();
         }
-        [Serializable] class Layer { public string name; public uint seed; public bool shown; public string mesh; public Vector3 meshCenter, meshSize; }
+        [Serializable] class Layer { public string name, path; public uint seed; public bool shown; public string mesh; public Vector3 meshCenter, meshSize; }
         [Serializable] class View { public Vector3 position, rotation; public float size, fov; }
         /// <summary>What Lit materials of the web version know of: one directional light and a flat ambient colour.</summary>
         [Serializable] class Sun { public Vector3 rotation; public string color, ambient; public float intensity; public bool simple; }
@@ -42,7 +42,7 @@ namespace ParticleWeb
         }
 
         const int Step = 60;
-        readonly Options o; readonly ParticleSystem[] systems; readonly Camera cam; readonly int frames;
+        readonly Options o; readonly Transform top; readonly ParticleSystem[] systems; readonly Camera cam; readonly int frames;
         readonly List<Action> undo = new List<Action>();
         readonly List<View> cameras = new List<View>(); readonly List<int> counts = new List<int>();
         readonly RenderTexture target, shown; readonly Texture2D image; readonly FileStream stream; readonly string part; readonly ParticleTape tape;
@@ -85,6 +85,7 @@ namespace ParticleWeb
                     if (!playing) foreach (var t in made.GetComponentsInChildren<Transform>(true)) t.gameObject.hideFlags = HideFlags.DontSave;
                     go = made;
                 }
+                top = go.transform;
                 systems = go.GetComponentsInChildren<ParticleSystem>(true);
                 if (systems.Length == 0) throw new Exception("「" + go.name + "」裡沒有粒子系統。");
 
@@ -175,7 +176,7 @@ namespace ParticleWeb
             var layers = systems.Select(p =>
             {
                 var r = p.GetComponent<ParticleSystemRenderer>(); var mesh = r.renderMode == ParticleSystemRenderMode.Mesh ? r.mesh : null;
-                return new Layer { name = p.name, seed = p.randomSeed, shown = r.enabled && p.gameObject.activeInHierarchy, mesh = mesh ? mesh.name : "", meshCenter = mesh ? mesh.bounds.center : Vector3.zero, meshSize = mesh ? mesh.bounds.size : Vector3.zero };
+                return new Layer { name = p.name, path = Exporter.Where(top, p.transform), seed = p.randomSeed, shown = r.enabled && p.gameObject.activeInHierarchy, mesh = mesh ? mesh.name : "", meshCenter = mesh ? mesh.bounds.center : Vector3.zero, meshSize = mesh ? mesh.bounds.size : Vector3.zero };
             }).ToArray();
             var json = Encoding.UTF8.GetBytes(JsonUtility.ToJson(new Notes
             {

@@ -83,6 +83,11 @@ describe('recordings that tell about themselves', () => {
   });
   it('finds the layer of the same name, each one once', () => {
     const s = (name: string, particles = true) => ({ name, particles });
+    // By where they are in Unity, although the exporter numbers those of one name.
+    const at = (name: string, path: string) => ({ name, path, particles: true });
+    expect(matchLayers([at('A', '/P#0/A#0'), at('A 2', '/Q#0/A#0'), at('B', '/B#0')], [at('A', '/Q#0/A#0'), at('A', '/P#0/A#0'), at('B', '/Z#0')])).toEqual([1, 0, 2]);
+    expect(matchLayers([at('A', '/P#0/A#0'), at('A 2', '/Q#0/A#0')], [{ name: 'A' }, { name: 'A' }])).toEqual([0, 1]);
+    expect(matchLayers([at('A', '/P#0/A#0')], [at('A', '/Q#0/A#0')])).toEqual([0]);
     expect(matchLayers([s('A', false), s('B'), s('A'), s('A'), s('C')], [{ name: 'Root' }, { name: 'A' }, { name: 'B' }, { name: 'A' }])).toEqual([-1, 2, 1, 3, -1]);
   });
   it('maps differences and counts those that show', () => {

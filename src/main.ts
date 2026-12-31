@@ -1,5 +1,5 @@
 import { DEFAULT_LIGHT, setLighting } from './render/scenePass';
-import { defaultSystem, emptyNode, loadProblems, materialMaps, parseEffect, shapeMap, useEffect } from './core/defaults';
+import { defaultSystem, emptyNode, loadProblems, materialMaps, MAX_NODES, parseEffect, shapeMap, useEffect } from './core/defaults';
 import { refuse } from './shader/registry';
 import { moveNode, parentOf, placeAll, subtreeEnd } from './core/hierarchy';
 import { maxOf } from './core/curve';
@@ -95,6 +95,7 @@ document.querySelector('#app')!.append(
       button('＋空', '新增空物件，用來把其他物件分組', () => insert([emptyNode()])),
       button('⧉', '複製選取的物件和它的子物件', () => {
         const copy = structuredClone(effect.systems.slice(selected, subtreeEnd(effect.systems, selected)));
+        for (const n of copy) n.path = '';
         copy[0].name += ' (1)';
         insert(copy);
       }),
@@ -170,7 +171,7 @@ const showShape = () => viewport.showShape(showGizmo ? effect.systems[selected] 
 // ---- Effect lifecycle ----------------------------------------------------------
 /** Adds nodes behind the selected one and its children, on the same level. */
 function insert(nodes: ParticleSystemConfig[]) {
-  if (effect.systems.length + nodes.length > 32) return notify('最多 32 個物件');
+  if (effect.systems.length + nodes.length > MAX_NODES) return notify(`最多 ${MAX_NODES} 個物件`);
   const at = subtreeEnd(effect.systems, selected), shift = effect.systems[selected].depth - nodes[0].depth;
   for (const n of nodes) n.depth += shift;
   effect.systems.splice(at, 0, ...nodes);
@@ -270,7 +271,7 @@ async function usePixelfx(entry: Entry, how: 'add' | 'apply') {
   try {
     const { fx, layout } = await loadEffect(entry.id), n = fx.frames.length, tiles = layout.frames.length;
     if (how === 'add') {
-      if (effect.systems.length >= 32) return notify('最多 32 個物件');
+      if (effect.systems.length >= MAX_NODES) return notify(`最多 ${MAX_NODES} 個物件`);
       effect.systems.push(effectSystem(fx, layout));
       selected = effect.systems.length - 1;
       time = 0;

@@ -8,15 +8,25 @@ import { ParticleView } from '../render/particleView';
 /** A pixel counts as different from here on, as in docs/BENCH.md. */
 export const LIMIT = 8;
 
-/** Which layer of a recording each system is: the next one of the same name, or -1. */
-export function matchLayers(systems: readonly { name: string; particles: boolean }[], layers: readonly { name: string }[]): number[] {
-  const free = new Set(layers.keys());
-  return systems.map(s => {
-    const at = s.particles ? [...free].find(i => layers[i].name === s.name) ?? -1 : -1;
-    free.delete(at);
-    return at;
+/** Which layer of a recording each system is, or -1: the one at the same place in Unity, or else the next one of the same name. */
+export function matchLayers(systems: readonly { name: string; path?: string; particles: boolean }[], layers: readonly { name: string; path?: string }[]): number[] {
+  const free = new Set(layers.keys()), out = systems.map(() => -1);
+  const look = (same: (s: (typeof systems)[number], l: (typeof layers)[number]) => boolean) => systems.forEach((s, i) => {
+    if (!s.particles || out[i] >= 0) return;
+    out[i] = [...free].find(k => same(s, layers[k])) ?? -1;
+    free.delete(out[i]);
   });
+  look((s, l) => !!s.path && s.path === l.path);
+  // Those that both sides know the place of are different ones, whatever they are called.
+  const known = new Set(layers.map(l => l.path)), told = new Set(systems.map(s => s.path)), apart = (s: { path?: string }, l: { path?: string }) => !!s.path && !!l.path && (known.has(s.path) || told.has(l.path));
+  look((s, l) => s.name === l.name && !apart(s, l));
+  // The exporter numbers those that are called the same; an older recording only knows the name.
+  look((s, l) => !!s.path && !l.path && leaf(s.path) === l.name);
+  return out;
 }
+
+/** The name at the end of a path from Unity. */
+const leaf = (path: string) => path.replace(/^.*(?<!\\)\//, '').replace(/#\d+$/, '').replace(/\\(.)/g, '$1');
 
 export interface Heat { /** Share of all pixels that differ by more than LIMIT. */ over: number; mean: number;
   /** The same as a share of those that show anything on either side, without which a small effect always looks right. Null without a plain background. */ drawn: number | null;

@@ -218,6 +218,7 @@ export class ParticleSim {
   reset(seed = this.seed) {
     this.seed = seed;
     this.rng = new Rng(seed);
+    this.told = this.fate?.() ?? null;
     this.count = 0;
     this.noted = false;
     this.time = 0;
@@ -818,6 +819,14 @@ export class ParticleSim {
     }
   }
 
+  /** Whether other particles emit it. */
+  get fed(): boolean { return this.fedBy.length > 0; }
+  /** Seconds that have gone by in the simulation itself, prewarming included. */
+  get passed(): number { return this.now; }
+  /** Decides how long one born at a moment of `passed` lives, instead of the random number; null: it never comes to be. For comparisons, see src/compare/births.ts. */
+  fate: (() => (born: number, life: number) => number | null) | null = null;
+  private told: ReturnType<NonNullable<ParticleSim['fate']>> | null = null;
+
   private wants(type: SubEmitter['type']): boolean { return this.feeding.some(l => l.cfg.type === type); }
 
   /** Particle `i` as others see it that emit from it. */
@@ -940,11 +949,14 @@ export class ParticleSim {
       // Measured: by the seconds it has left, not by a share.
       if (take.inheritLifetime) life *= s.left;
     }
+    const told = this.told?.(this.now - late, life);
+    if (told === null) return;
+    life = told ?? life;
     // Measured: prewarming that way keeps what does not live to see the end, unseen, until the first step.
     const over = this.exact && share(late + this.ahead, life) > 100;
     if (!this.exact && life <= late) return;
     // It leaves out only four at a time, of which three may be mere draws of a random lifetime.
-    if (over && [1, 2, 3].every(k => evalMinMax(m.startLifetime, t, particleRandom(this.seed + order, Salt.Lane + k)) < late + this.ahead)) return;
+    if (over && !this.told && [1, 2, 3].every(k => evalMinMax(m.startLifetime, t, particleRandom(this.seed + order, Salt.Lane + k)) < late + this.ahead)) return;
 
     const { inverse, shape: k } = this.space, matrix = from ? from.matrix : this.space.matrix, e = from ? from.source.position : this.emitter;
     let p: Vec3 = { x: pos.x * k.x, y: pos.y * k.y, z: pos.z * k.z }, v: Vec3 = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };

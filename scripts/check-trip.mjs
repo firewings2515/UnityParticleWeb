@@ -23,6 +23,7 @@ try {
     const diff = (a, b, path) => {
       const name = path.split('.').at(-1);
       if (/(?:^|\.)rotation\.[xyz]$/.test(path)) { if (Math.abs(((a - b) % 360 + 540) % 360 - 180) < 1e-3) return; }
+      if (/(?:^|\.)path$/.test(path)) return; // What Unity adds, so that recordings find it.
       if (/keywords$/.test(path)) return; // Those that properties switch come along too.
       if (/^(baseMap|emissionMap|normalMap|specularMap|texture|sprite|spriteSheet|mesh)$/.test(name) && typeof a === 'string') { if (!a !== !b) wrong.add(`${path}: ${a ? '有' : '無'} → ${b ? '有' : '無'}`); return; }
       if (typeof a === 'number' && typeof b === 'number') { if (Math.abs(a - b) > 1e-4 * Math.max(1, Math.abs(a))) wrong.add(`${path}: ${a} → ${b}`); return; }

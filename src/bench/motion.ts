@@ -93,6 +93,11 @@ export function motionCases(add: Add, one: Make, many: Make, TILES: string, obli
   for (const mode of ['Tile', 'DistributePerSegment', 'RepeatPerSegment', 'Static'] as const) add(`trail-${mode.toLowerCase()}`, T, `Texture Mode ${mode}`, [trail({ textureMode: mode, textureScale: { x: 0.7, y: 1 }, lifetime: constant(0.3) })], [60]);
   add('trail-color', T, '粒子顏色、Color over Lifetime、Size over Lifetime', [trail({ colorOverLifetime: paint, lifetime: constant(0.3) }, s => { Object.assign(s.colorOverLifetime, { enabled: true, color: ramp }); Object.assign(s.sizeOverLifetime, { enabled: true, size: lin(0.3, 1.5) }); })], [40, 80]);
   add('trail-life', T, 'Size affects Lifetime，不影響寬度', [trail({ sizeAffectsLifetime: true, sizeAffectsWidth: false, widthOverTrail: constant(0.1), minVertexDistance: 0.05, inheritParticleColor: false })], [60]);
+  const straight = (size: number, o: Partial<ParticleSystemConfig['trails']> = {}) => trail({ lifetime: constant(0.5), minVertexDistance: 0.1, ...o }, s => { Object.assign(s.main, { gravityModifier: constant(0), startSize: constant(size), startSpeed: constant(3) }); });
+  for (const [id, size] of [['wide', 0.4], ['thin', 0.06], ['hair', 0.02], ['speck', 0.006]] as const) {
+    add(`trail-line-${id}`, T, `等速直線，寬 ${size}`, [straight(size)], [23, 40, 80]);
+    add(`trail-line-${id}-taper`, T, `等速直線，寬 ${size}，漸窄、點距 0.03`, [straight(size, { widthOverTrail: lin(1, 0), minVertexDistance: 0.03 })], [23, 40, 80]);
+  }
   add('trail-scaled', T, '縮放過，World 模擬', [trail({ lifetime: constant(0.3) }, scaled, world)], [60]);
   add('trail-scaled-local', T, '縮放過，Local 模擬', [trail({ lifetime: constant(0.3) }, scaled)], [60]);
   add('trail-orbital', T, '繞圈的拖尾', [trail({ lifetime: constant(0.6), minVertexDistance: 0.05, widthOverTrail: lin(1, 0) }, s => { s.main.gravityModifier = constant(0); s.main.startSpeed = constant(0.5); s.main.startLifetime = constant(3); }, vol({ orbitalY: constant(4), orbitalZ: constant(2), orbitalOffsetX: constant(0.8), y: constant(0.4) }))], [60, 120], { camera: oblique });

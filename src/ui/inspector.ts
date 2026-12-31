@@ -1,5 +1,5 @@
 import { FILTER_MODES, lookOf, withLook, WRAP_MODES, type TextureLook } from '../core/textureRef';
-import { defaultBurst, emptyNode, defaultCollider, defaultField, defaultPlane, defaultState, defaultSubEmitter, defaultSystem } from '../core/defaults';
+import { MAX_NODES, defaultBurst, emptyNode, defaultCollider, defaultField, defaultPlane, defaultState, defaultSubEmitter, defaultSystem } from '../core/defaults';
 import { MASK_INTERACTIONS, ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
 import type { EffectFile, MaterialConfig, MinMaxCurve, ParticleSystemConfig, Range } from '../core/types';
 import { BUILTIN_MESHES, meshName, parseObj } from '../core/meshes';
@@ -127,7 +127,7 @@ export class Inspector {
         num(x, 'Simulation Speed', m, 'simulationSpeed', { min: 0 }),
         select(x, 'Delta Time', { get v() { return m.useUnscaledTime ? 'Unscaled' : 'Scaled'; }, set v(k) { m.useUnscaledTime = k === 'Unscaled'; } }, 'v', ['Scaled', 'Unscaled'], {}, false, 'Unscaled 不受 Unity 的 Time Scale 影響；網頁上沒有差別'),
         select(x, 'Scaling Mode', m, 'scalingMode', SCALING_MODES),
-        num(x, 'Max Particles', m, 'maxParticles', { min: 1, max: 50000, int: true, step: 5 }),
+        num(x, 'Max Particles', m, 'maxParticles', { min: 0, max: 50000, int: true, step: 5 }),
         check(x, 'Auto Random Seed', m, 'useAutoRandomSeed', '每次重播使用新的亂數種子', true),
         m.useAutoRandomSeed ? null : num(x, 'Random Seed', m, 'randomSeed', { min: 0, int: true }),
         select(x, 'Stop Action', m, 'stopAction', STOP_ACTIONS, {}, false, '播完之後 Unity 要做什麼；網頁只會匯出這個設定'),
@@ -288,6 +288,7 @@ export class Inspector {
         r.renderMode === 'Billboard' ? num(x, 'Max Particle Size', r, 'maxParticleSize', { min: 0, step: 0.01 }, '佔畫面高度的比例') : null,
         r.renderMode !== 'Mesh' && r.renderMode !== 'None' ? slider(x, 'Normal Direction', r, 'normalDirection', 0, 1, '受光材質用：1 當成平面，0 當成圓球') : null,
         r.renderMode === 'Mesh' ? check(x, 'Enable Mesh GPU Instancing', r, 'enableGPUInstancing', '只影響支援 GPU Instancing 的自訂 shader：開啟時，物件空間是每顆粒子自己的空間') : null,
+        r.renderMode !== 'None' || s.trails.enabled ? check(x, 'Apply Active Color Space', r, 'applyActiveColorSpace', '開啟時，粒子顏色先從 sRGB 轉成 Linear 再交給 shader；關閉時原樣交給 shader，顏色會變亮') : null,
         ...streamRows(x, r),
         ...(s.trails.enabled ? streamRows(x, r, true) : []),
       ], r),
@@ -423,7 +424,7 @@ export class Inspector {
     pick.value = sh.source;
     pick.onchange = () => {
       if (pick.value !== '\n') sh.source = pick.value;
-      else if (systems.length >= 32) this.notify('最多 32 個物件');
+      else if (systems.length >= MAX_NODES) this.notify(`最多 ${MAX_NODES} 個物件`);
       else {
         const base = { MeshRenderer: 'Mesh', SkinnedMeshRenderer: 'Character', SpriteRenderer: 'Sprite', SpriteMask: 'Mask', None: '' }[kind];
         let name = base;
@@ -487,7 +488,7 @@ export class Inspector {
     const x = this.ctx, list = s.subEmitters.items, { systems } = this.effect(), at = systems.indexOf(s), done = () => { this.changed(); this.render(); };
     const below = [...new Set(systems.slice(at + 1, subtreeEnd(systems, at)).filter((n) => n.particles).map((n) => n.name))];
     const create = (): string => {
-      if (systems.length >= 32) { this.notify('最多 32 個物件'); return ''; }
+      if (systems.length >= MAX_NODES) { this.notify(`最多 ${MAX_NODES} 個物件`); return ''; }
       let k = 0;
       while (below.includes(`SubEmitter${k}`)) k++;
       const n = defaultSystem(`SubEmitter${k}`);

@@ -81,8 +81,8 @@ namespace ParticleWeb
             var trail = new List<ParticleSystemVertexStream>(); if (p.trails.enabled) r.GetActiveTrailVertexStreams(trail);
             bool cares = p.textureSheetAnimation.enabled || p.customData.enabled || r.flip != Vector3.zero || had.Concat(trail).Any(s => s >= ParticleSystemVertexStream.StableRandomX || s == ParticleSystemVertexStream.RotationSpeed || s == ParticleSystemVertexStream.RotationSpeed3D);
             if (!cares) return null;
-            // With nothing to draw there would be no mesh to read from.
-            var sort = r.sortMode; var mode = r.renderMode; bool meshes = mode == ParticleSystemRenderMode.Mesh && r.mesh;
+            // With nothing to draw there would be no mesh to read from, and with several there is no telling which vertices belong to which particle.
+            var sort = r.sortMode; var mode = r.renderMode; bool meshes = mode == ParticleSystemRenderMode.Mesh && r.mesh && r.meshCount == 1;
             try
             {
                 r.sortMode = ParticleSystemSortMode.None; if (!meshes && (mode == ParticleSystemRenderMode.None || mode == ParticleSystemRenderMode.Mesh)) r.renderMode = ParticleSystemRenderMode.Billboard; r.SetActiveVertexStreams(Asked);
@@ -107,7 +107,7 @@ namespace ParticleWeb
                 float high = 0; for (int j = 0; j < each; j++) high += V(j) / each;
                 int turned = each != 4 ? 0 : (U(2) < U(0) ? 1 : 0) + (V(2) > V(0) ? 2 : 0);
                 all[i * 31 + 27] = Mathf.Clamp(Mathf.FloorToInt((1 - high) * rows), 0, rows - 1) + 1024 * turned;
-                for (int k = 0; k < 3; k++) all[i * 31 + 28 + k] = maps[7].Count > 0 ? maps[7][v][k + 1] : 0;
+                for (int k = 0; k < 3; k++) all[i * 31 + 28 + k] = mode == ParticleSystemRenderMode.Mesh && !meshes ? list[i].axisOfRotation[k] : maps[7].Count > 0 ? maps[7][v][k + 1] : 0;
             }
             return all;
         }
@@ -117,7 +117,7 @@ namespace ParticleWeb
         {
             var points = new List<float>();
             r.BakeTrailsMesh(mesh, cam, ParticleSystemBakeMeshOptions.BakePosition | ParticleSystemBakeMeshOptions.BakeRotationAndScale);
-            bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
+            bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear && Builder.ColorSpaceOf(r);
             var at = mesh.vertices; var uv = mesh.uv; var colors = mesh.colors; var tied = new bool[at.Length / 2 + 1];
             foreach (var tri in mesh.triangles.Select((v, i) => (v, i)).GroupBy(x => x.i / 3, x => x.v / 2)) tied[tri.Max()] = true;
             for (int i = 0; i + 1 < at.Length; i += 2)

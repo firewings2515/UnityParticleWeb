@@ -168,6 +168,8 @@ export interface CustomDataStream { customMode: (typeof CUSTOM_MODES)[number]; /
 
 export interface ParticleSystemConfig {
   name: string;
+  /** Where it was in Unity, by which recordings find it: every name from the top down and which it is of the siblings of that name. '' if it did not come from there. */
+  path: string;
   /** Levels below the top; see hierarchy.ts. */
   depth: number;
   particles: boolean;
@@ -349,6 +351,8 @@ export interface ParticleSystemConfig {
     /** Custom Vertex Streams: which ones, in this order. */
     /** "Enable Mesh GPU Instancing". Only shaders made for it notice. */
     enableGPUInstancing: boolean;
+    /** Turns the colours of the particles from sRGB to linear numbers before a shader gets them. */
+    applyActiveColorSpace: boolean;
     customStreams: boolean;
     vertexStreams: VertexStream[];
     /** The same for the trails. */

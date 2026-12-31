@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1434 個案例中 1430 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1456 個案例中 1452 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -43,10 +43,21 @@ npm run bench:tapes
 
 | 案例 | 標準 | 結果 |
 |---|---|---|
-| `fix-*`：沒有亂數，289 層（Rate、Burst、Start Delay、Prewarm、Simulation Speed、Max Particles、運動） | 181 步的粒子數**全部相同**；位置差 ≤ 0.002、年齡差 ≤ 0.001 | 288 層通過。其餘 1 層有 1 步差 1 顆，見「仍有的差異」 |
-| `odds-*`：有亂數，17 組，每組 150 或 900 個樣本 | 平均粒子數差 ≤ 5%，而且在統計誤差（3 個標準誤，最少 0.5%）以內；第 20、65、110、179 步的粒子數、位置、速度、大小、旋轉、顏色、年齡與壽命分布相同（Kolmogorov–Smirnov，千分之一） | 全部通過，平均差最大 1.6% |
+| `fix-*`：沒有亂數，295 層（Rate、Burst、Start Delay、Prewarm、Simulation Speed、Max Particles、運動） | 181 步的粒子數**全部相同**；位置差 ≤ 0.002、年齡差 ≤ 0.001 | 294 層通過。其餘 1 層有 1 步差 1 顆，見「仍有的差異」 |
+| `odds-*`：有亂數，18 組，每組 150 或 900 個樣本 | 平均粒子數差 ≤ 5%，而且在統計誤差（3 個標準誤，最少 0.5%）以內；第 20、65、110、179 步的粒子數、位置、速度、大小、旋轉、顏色、年齡與壽命分布相同（Kolmogorov–Smirnov，千分之一） | 全部通過，平均差最大 1.6% |
+| `odds-life*`、`odds-few-*`、`odds-start-curves`：只有壽命的亂數會影響粒子數 | 讓網頁的粒子改用 Unity 錄到的壽命後，181 步的粒子數**全部相同** | 全部通過，含 Prewarm |
 
 同一個系統裡的粒子在 Noise 中互相影響，不能當成獨立樣本，所以判斷分布時會依系統內的相關程度折算樣本數。沒有亂數的粒子數也存在 `tests/fixtures/unityCounts.json`，單元測試每次都會比，不需要 Unity。
+
+「改用 Unity 的壽命」依出生時刻配對，誤差在 1/240 秒內才算同一顆，作法見 `src/compare/births.ts`。這證明發射時機、Prewarm 與死亡時機都和 Unity 相同，剩下的差別只有亂數序列。比對頁的「原因」欄使用同一套方法。
+
+### 比較速度
+
+```powershell
+npm run bench:speed -- d5207f9
+```
+
+在同一台電腦上交替執行兩個版本的一萬顆粒子，比較中位時間。`tests/perf.test.ts` 的 16 ms 會隨電腦快慢而變，判斷有沒有變慢請用這個指令。
 
 ## 判定標準
 
@@ -100,6 +111,7 @@ npm run bench:tapes
 | Randomize Direction | Cone 在自己的角度內隨機，其他形狀在整個球面 |
 | Randomize Position | 各軸獨立，範圍是方塊不是球 |
 | Cone Volume | 長度沿發射方向計算 |
+| Apply Active Color Space | 開啟（預設）時，粒子顏色先從 sRGB 轉成 Linear 再交給 shader；關閉時原樣交給 shader，所以較亮。粒子、Mesh 與拖尾都受影響，Custom Data 的 Color 不受影響 |
 | 貼圖 | 匯入預設值是 Repeat、Bilinear（mipmap 之間不內插）。Wrap U／V、Filter、Mipmap 可以改，寫在貼圖的 `data:` 網址裡，例如 `data:image/png;wrapu=clamp;filter=point;mips=0;base64,…` |
 
 ### 運動模組

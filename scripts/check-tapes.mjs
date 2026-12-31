@@ -10,7 +10,7 @@ const vite = await createServer({ server: { middlewareMode: true, ws: false, hmr
 let bad = 0, all = 0, aside = 0;
 try {
   const { tapeCases } = await vite.ssrLoadModule('/src/bench/tapeCases.ts'), { parseCapture } = await vite.ssrLoadModule('/src/compare/playback.ts');
-  const { checkSteps, checkOdds } = await vite.ssrLoadModule('/src/compare/tapes.ts'), { matchLayers } = await vite.ssrLoadModule('/src/compare/tools.ts');
+  const { checkSteps, checkOdds } = await vite.ssrLoadModule('/src/compare/tapes.ts'), { chance, judge } = await vite.ssrLoadModule('/src/compare/births.ts'), { placeAll } = await vite.ssrLoadModule('/src/core/hierarchy.ts'), { matchLayers } = await vite.ssrLoadModule('/src/compare/tools.ts');
   for (const c of tapeCases().filter(c => only.test(c.id))) for (const mode of ['play', 'edit']) {
     const file = new URL(`${c.id}-${mode}.bin`, from);
     if (!existsSync(file)) { console.log(`？ ${c.id} 沒有 ${mode} 的錄製檔`); bad++; continue; }
@@ -20,6 +20,15 @@ try {
       const known = mode === 'edit' && c.systems[0].main.prewarm;
       if (known) aside++; else { all++; if (!ok) bad++; }
       console.log(`${known ? '－' : ok ? '✓' : '✗'} ${c.id} ${mode} ${c.title}：平均 Web ${r.web.toFixed(3)}、Unity ${r.unity.toFixed(3)}（${(off * 100).toFixed(1)}%，誤差範圍 ±${(r.chance / r.unity * 100).toFixed(1)}%）${r.counts.length ? ' 粒子數分布 ' + r.counts.join('、') : ''}${r.columns.length ? ' 分布 ' + r.columns.join('、') : ''}`);
+      // With the lifetimes that Unity had, there is nothing left to chance.
+      const { life, other } = chance(c.systems[0]);
+      if (life && !other && !known) {
+        const run = judge(c.systems, placeAll(c.systems), c.systems.map((_, i) => i + 1), tape, match);
+        let r; do r = run.next(); while (!r.done);
+        const wrong = r.value.filter(v => v !== 'life' && v !== 'same').length;
+        all += r.value.length; bad += wrong;
+        console.log(`${wrong ? '✗' : '✓'} ${c.id} ${mode} 套用 Unity 的壽命：${r.value.length - wrong} / ${r.value.length} 層，${tape.steps} 步的粒子數全部相同`);
+      }
     } else {
       const every = checkSteps(c.systems, tape, match, c.systems.map(() => 1)), judged = every.map((_, i) => mode === 'play' || !c.systems[i].main.prewarm), list = every.filter((_, i) => judged[i]), at = match.filter((_, i) => judged[i]);
       aside += every.length - list.length;
