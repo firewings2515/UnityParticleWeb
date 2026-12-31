@@ -9,14 +9,14 @@ import { clock as shaderClock } from '../render/customMaterial';
 import { fetchModels, readModels } from '../render/modelStore';
 import { ParticleView, tiedGroups, updateViews } from '../render/particleView';
 import { keepTextures, readPixels, texturesReady } from '../render/textures';
-import { DEFAULT_LIGHT, setLighting } from '../render/scenePass';
+import { DEFAULT_LIGHT, sceneMissing, setLighting, type Plain } from '../render/scenePass';
 import { Viewport } from '../render/viewport';
 import { cameraPanel } from '../ui/cameraPanel';
 import { h, popup } from '../ui/dom';
 import { reason, shaderResult } from '../shader/registry';
 import { setProcessor, type Processor } from '../core/reciprocal';
 import { judge, processorOf, VERDICTS, type Judgement, type Off } from './births';
-import { parseCapture, Playback, Reference, tally, type Tally } from './playback';
+import { parseCapture, plainOf, Playback, Reference, tally, type Tally } from './playback';
 import { ReplaySim } from './replay';
 import { boundsView, heatMap, LIMIT, matchLayers } from './tools';
 
@@ -36,6 +36,17 @@ const excluded = new Set<number>();
 let heat = false, boxes = false;
 /** Put in order by hand where nothing tells which layer is drawn first, by their place in the effect. */
 const byHand = new Map<number, number>();
+/** Whether particles can read the depth and the colours of what is behind them: by the recording, or as chosen here. */
+type Choice = '' | 'yes' | 'grey' | 'black';
+const readable: { depth: Choice; opaque: Choice } = { depth: '', opaque: '' };
+/** Which layers read them. */
+function readers(effect: EffectFile, what: 'depth' | 'opaque') {
+  return effect.systems.filter(s => s.particles && s.renderer.enabled && [s.renderer.material, ...(s.trails.enabled ? [s.renderer.trailMaterial] : [])].some(m => {
+    if (!isCustom(m)) return m.surfaceType === 'Transparent' && (what === 'depth' ? m.softParticles : m.distortion);
+    const name = what === 'depth' ? '_CameraDepthTexture' : '_CameraOpaqueTexture';
+    return !!shaderResult(m).ok?.passes.some(p => p.uniforms.some(u => u.name === name));
+  })).map(s => s.name);
+}
 /** Whether Unity's own particles are drawn instead of simulated ones; and how far off each way was, for one `view`. */
 let replay = false;
 const scores = { view: '', simulated: '', replayed: '' };
@@ -95,7 +106,7 @@ function build(effect: EffectFile) {
     const l = notes?.layers[match[i]];
     return { cfg, sim, view, box, rank: [l?.tie ?? -1, l?.trailTie ?? -1] as const, get by() { return byHand.get(i); } };
   });
-  const clock = new Playback(running.map(r => r.sim));
+  const clock = new Playback(running.map(r => r.sim)), lacks = (what: 'depth' | 'opaque'): Plain => { const by = readable[what]; return by === 'yes' ? '' : by || plainOf(notes?.maps, what); };
   if (!replay) ParticleSim.link(effect.systems, clock.sims);
   layer.value = '-1';
   const cells = layerTable(effect, running.map(r => r.sim), seeds, match);
@@ -117,6 +128,7 @@ function build(effect: EffectFile) {
     dispose() { for (const r of running) { r.view.dispose(); r.box?.dispose(); viewport.scene.remove(r.view.object); if (r.box) viewport.scene.remove(r.box.view.object); } },
     draw(image?: ImageBitmap) {
       clock.show(frame, fps);
+      sceneMissing.depth = lacks('depth'); sceneMissing.opaque = lacks('opaque');
       const at = notes && follow.checked ? notes.cameras[frame] : undefined;
       if (at) { viewport.orthographic = notes!.orthographic; viewport.size = at.size; viewport.fov = at.fov; viewport.cameraPose = at; }
       const eye = viewport.cameraPosition, forward = viewport.cameraForward, up = viewport.cameraUp;
@@ -149,7 +161,7 @@ function build(effect: EffectFile) {
       scratch.drawImage(image, 0, 0);
       const map = scratch.getImageData(0, 0, width, height), { over, mean, drawn, areaA, areaB } = heatMap(map.data, web, notes?.background);
       ctx.putImageData(map, 0, 0);
-      const seen = JSON.stringify([frame, solo, [...excluded], seed.value, eye, forward, viewport.size, viewport.fov, viewport.orthographic]);
+      const seen = JSON.stringify([frame, solo, [...excluded], [...byHand], sceneMissing, seed.value, eye, forward, viewport.size, viewport.fov, viewport.orthographic]);
       if (scores.view !== seen) { scores.view = seen; scores.simulated = scores.replayed = ''; }
       scores[replay ? 'replayed' : 'simulated'] = (over * 100).toFixed(1) + '%（' + (drawn === null ? '' : '占可見範圍 ' + (drawn * 100).toFixed(0) + '%，') + '平均差 ' + mean.toFixed(1) + '）'
         + (missing ? '，有圖層對不上，分數不完整' : '') + (areaA > 0 && !areaB ? '，網頁這一格是空白' : areaB > 0 && !areaA ? '，Unity 這一格是空白' : '');
@@ -180,6 +192,16 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
   if (without.length) table.append(h('p', {}, '特效裡有、錄製檔裡沒有的圖層（回放時仍由網頁模擬）：' + without.join('、')));
   if (poor.length) table.append(h('p', {}, 'Unity 沒有給出 Custom Data 等頂點資料的圖層（回放時由網頁計算）：' + poor.join('、')));
   const note = h('p'), ties = h('div');
+  for (const [what, name, setting] of [['depth', '場景深度', 'URP Asset 或相機的 Depth Texture，以及 Universal Renderer 的 Depth Texture Mode 是否為 After Opaques'], ['opaque', '場景顏色', 'URP Asset 或相機的 Opaque Texture']] as const) {
+    const who = readers(effect, what); if (!who.length) continue;
+    const maps = reference?.clip.notes?.maps, known = maps?.[what] ?? -1, plain = plainOf(maps, what) === 'black' ? '黑色' : '灰色';
+    const pick = h('select', { ariaLabel: `${name}當成讀得到或讀不到` }, ...[['', `自動（${known === 0 ? `讀不到，${plain}` : '讀得到'}）`], ['yes', '讀得到'], ['grey', '讀不到，灰色'], ['black', '讀不到，黑色']].map(([v, t]) => new Option(t, v, false, readable[what] === v)));
+    pick.onchange = () => { readable[what] = pick.value as Choice; dirty = true; };
+    const how = maps ? `（相機${maps.asked ? '有' : '沒有'}要求深度，${maps.copy || '複製時機不明'}，MSAA ${maps.msaa}×）` : '';
+    const said = !reference ? '' : known === 0 ? `錄製時 Unity 的透明粒子讀不到${name}${what === 'depth' ? how : ''}，shader 讀到的是一張純${plain}的貼圖，網頁也照著畫。如果遊戲裡讀得到，請檢查 ${setting}，再重新錄製。`
+      : known === 1 ? `錄製時讀得到。` : `錄製檔沒有記下當時讀不讀得到，先當成讀得到。如果畫面差很多，可以改成「讀不到」試試；確定的做法是檢查 ${setting}，再用新版工具重新錄製。`;
+    table.append(h('p', {}, `會讀${name}的圖層：${who.join('、')}。${said} `, pick));
+  }
   table.append(note, ties);
   let shownTies = '';
   function differs() {
@@ -285,6 +307,7 @@ function setReference(next?: Reference, name = '') {
   el('follows').hidden = !notes; el('heat').hidden = !next;
   el('replays').hidden = !next?.clip.tape;
   replay = el<HTMLInputElement>('replay').checked = false; scores.view = '';
+  readable.depth = readable.opaque = '';
   if (!next) press('heat', heat = false);
   rebuild();
   if (notes) {
@@ -293,7 +316,8 @@ function setReference(next?: Reference, name = '') {
     matchLayers(player.effect.systems, notes.layers).forEach((k, i) => { if (k >= 0 && !notes.layers[k].shown) excluded.add(i); });
     rebuild();
     const said = [notes.background === '' && '相機的背景不是單一顏色', notes.time < 0 && player.effect.systems.some(s => s.particles && isCustom(s.renderer.material)) && '不是在 Play 模式錄的，shader 的時間對不上',
-      !notes.light.simple && player.effect.systems.some(s => s.particles && /Lit$/.test(s.renderer.material.shader) && !s.renderer.material.shader.endsWith('Unlit')) && '場景有多盞燈或環境光不是單一顏色，Lit 材質會不同'].filter(Boolean);
+      !notes.light.simple && player.effect.systems.some(s => s.particles && /Lit$/.test(s.renderer.material.shader) && !s.renderer.material.shader.endsWith('Unlit')) && '場景有多盞燈或環境光不是單一顏色，Lit 材質會不同',
+      notes.maps?.depth === 0 && readers(player.effect, 'depth').length > 0 && '錄製時 Unity 的透明粒子讀不到場景深度，網頁也照著畫（見「圖層」）', notes.maps?.opaque === 0 && readers(player.effect, 'opaque').length > 0 && '錄製時 Unity 的透明粒子讀不到場景顏色，網頁也照著畫（見「圖層」）'].filter(Boolean);
     if (said.length) message.textContent = '注意：' + said.join('；');
   }
   timeline();
@@ -319,7 +343,7 @@ async function load(task: () => Promise<void>) {
 }
 function replace(effect: EffectFile) {
   player.dispose();
-  excluded.clear(); byHand.clear();
+  excluded.clear(); byHand.clear(); readable.depth = readable.opaque = '';
   player = build(effect);
   keepTextures(new Set(effect.systems.flatMap(s => materialMaps(s))));
   message.textContent = '';

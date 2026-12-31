@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1503 個案例中 1499 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1533 個案例中 1529 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -21,6 +21,8 @@ npm run bench:unity
 
 有 Prewarm 或 Simulation Speed 不是 1 的案例在 Unity 的 Play 模式裡執行，其他案例用 `ParticleSystem.Simulate()`。兩者的粒子數值比對過，只有 Prewarm 和高速（10 倍）時不同，以 Play 模式為準。
 
+`npm run check:package` 不啟動 Unity，用電腦上每個版本的編譯器編譯 `unity-package`，避免用到舊版沒有的 API。
+
 `npm run bench:unity -- --record <案例>` 改為測試 `unity-package` 的錄製工具，結果在 `unity-bench/Bench/record/`，用 `compare.html` 載入。實測時，沒有亂數的案例在 Play 模式無失真錄製下，熱圖是 0.0%，每層粒子數也相同。
 
 ### 從 Unity 匯出再讀回來
@@ -30,7 +32,7 @@ npm run bench:unity -- --trip .
 npm run bench:trip
 ```
 
-第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 1402 個案例有 1399 個一致；另外 3 個是 `src-mr-center` 與 Mirror Once 的兩個，直接用原設定畫也不一致。
+第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 1432 個案例有 1429 個一致；另外 3 個是 `src-mr-center` 與 Mirror Once 的兩個，直接用原設定畫也不一致。
 
 ### 逐步比對粒子數
 
@@ -300,7 +302,9 @@ Trails 的 Die with Particles 關閉時：
 
 | 項目 | Unity（URP）的行為 |
 |---|---|
-| 展開後的光照 shader | 沒有 `#pragma surface`，只是用到 `SurfaceOutput`、`UnityGI`、`LightingStandard` 等的 vertex／fragment shader 可以用。URP 不給它們燈光，只有寫了 `multi_compile_fwdbase` 時會有環境光；反射是 0（場景沒有天空盒時量的）。低於 target 3.0 的 Standard 高光用到一張沒收錄的貼圖，只在 shader 自己帶光時有差別 |
+| 展開後的光照 shader | 沒有 `#pragma surface`，只是用到 `SurfaceOutput`、`UnityGI`、`LightingStandard`、`UNITY_EXTRACT_TBN`、`DECLARE_LIGHT_COORDS` 等的 vertex／fragment shader 可以用。URP 不給它們燈光；寫了 `multi_compile_fwdbase` 或 `multi_compile_fwdbasealpha` 時會有環境光，`multi_compile_fwdadd` 則當成位在原點、沒有亮度的點光源；反射是 0（場景沒有天空盒時量的）。低於 target 3.0 的 Standard 高光用到一張沒收錄的貼圖，只在 shader 自己帶光時有差別。Pass 標了 `LightMode=ForwardBase` 的在 URP 是洋紅色 |
+| 改寫內建變數 | shader 可以改寫 `_Time` 等 Unity 設定的變數，只影響同一個階段；矩陣 `unity_ObjectToWorld`、`unity_WorldToObject` 不支援 |
+| 讀不到的場景深度與顏色 | URP 沒被要求產生深度，或複製時機是 After Transparents 時，透明粒子讀到的是一張純色貼圖；Opaque Texture 沒開時，`_CameraOpaqueTexture` 也一樣。灰色取樣得到約 0.2158（128/255 轉 Linear），`_TexelSize` 是 4 × 4，用像素座標 `Load` 時超出 16 × 16 的部分是 0。**顏色與先前的使用有關**：Unity 這次執行時曾經產生過 Opaque Texture，之後再關掉，讀到的就變成黑色。所以錄製工具會實際量，不用設定推測。深度在正交、透視、MSAA 1 或 4 倍時都一樣；讀得到時，沒有東西的地方是 0（反向 Z 的遠端） |
 | 畫哪些 Pass | 每個物件最多畫三個，順序固定，與檔案裡的先後無關：沒有 LightMode 或 `SRPDefaultUnlit`、`UniversalForward`、`UniversalForwardOnly`，各取檔案裡的第一個 |
 | 不畫的 Pass | `LightweightForward`、`ForwardAdd`、`Universal2D`、`UniversalGBuffer` 與自訂名稱 |
 | 變成洋紅色 | 有 `Always`、`ForwardBase`、`Vertex`、`PrepassBase`、`VertexLMRGBM`、`VertexLM` 的 Pass 時，即使另有正常的 Pass 也一樣（前三個實測，後三個依原始碼）；Surface Shader 也是 |

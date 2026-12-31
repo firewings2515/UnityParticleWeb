@@ -6,7 +6,8 @@ import { makeBuffers, ParticleSim } from '../core/simulation';
 import { keepTextures, readPixels, texturesReady } from '../render/textures';
 import { ParticleView, updateViews } from '../render/particleView';
 import { outputMaterial } from '../render/viewport';
-import { ScenePass, setLighting } from '../render/scenePass';
+import { sceneMissing, ScenePass, setLighting } from '../render/scenePass';
+import { plainOf, type SceneMaps } from '../compare/playback';
 import { placeAll } from '../core/hierarchy';
 import { FOV, LIGHT, SEED, SIZE, SORTING_LAYERS, type BenchCase } from './cases';
 
@@ -19,11 +20,11 @@ const pass = new ScenePass(), screen = new THREE.Scene(), flat = new THREE.Ortho
 screen.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), outputMaterial(hdr.texture)));
 
 /** Runs a case through this project's simulation and particle shader. */
-export async function renderCase(c: BenchCase, ranks?: readonly number[]): Promise<Shot[]> {
+export async function renderCase(c: BenchCase, ranks?: readonly number[], maps?: SceneMaps): Promise<Shot[]> {
   const refs = c.systems.flatMap(s => materialMaps(s));
   keepTextures(new Set(refs));
   await texturesReady(refs, c.systems.flatMap(s => [s.renderer.material, s.renderer.trailMaterial].flatMap(dataMaps)));
-  setLighting(LIGHT);
+  setLighting(LIGHT); sceneMissing.depth = c.late ? plainOf(maps, 'depth') : ''; sceneMissing.opaque = c.late ? plainOf(maps, 'opaque') : '';
   await readPixels(c.systems.flatMap(shapeMap));
   const scene = new THREE.Scene(), { position: p, target: t, size } = c.camera, camera = size ? new THREE.OrthographicCamera(-size, size, size, -size, 0.1, 500) : new THREE.PerspectiveCamera(FOV, 1, 0.1, 500);
   scene.background = new THREE.Color(c.background);

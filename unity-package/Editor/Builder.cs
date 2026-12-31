@@ -418,7 +418,7 @@ namespace ParticleWeb
         {
             using (var o = new SerializedObject(r)) { var p = o.FindProperty(Converts); return p == null || p.boolValue; }
         }
-        static void ColorSpaceOf(ParticleSystemRenderer r, bool on)
+        internal static void ColorSpaceOf(ParticleSystemRenderer r, bool on)
         {
             using (var o = new SerializedObject(r)) { var p = o.FindProperty(Converts); if (p == null || p.boolValue == on) return; p.boolValue = on; o.ApplyModifiedPropertiesWithoutUndo(); }
         }

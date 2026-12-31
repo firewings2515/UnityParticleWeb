@@ -40,7 +40,7 @@ namespace ParticleWeb
             /** Make of the processor, which decides the last bit of a lifetime. */ public string cpu;
             public int particles; public string unity, mode; /** Of the first frame, as shaders see it; -1 if they went by another clock. */ public float time;
             public bool orthographic; public float near, far; public string background; public Sun light;
-            public Layer[] layers; public View[] cameras; /** Frame by frame, one for every layer. */ public int[] counts;
+            public SceneMaps maps; public Layer[] layers; public View[] cameras; /** Frame by frame, one for every layer. */ public int[] counts;
         }
 
         const int Step = 60;
@@ -175,6 +175,7 @@ namespace ParticleWeb
 
         void Finish()
         {
+            var maps = SceneMaps.Of(cam);
             var ties = TieOrder.Of(systems);
             var layers = systems.Select((p, i) =>
             {
@@ -184,7 +185,7 @@ namespace ParticleWeb
             var json = Encoding.UTF8.GetBytes(JsonUtility.ToJson(new Notes
             {
                 particles = tape != null ? ParticleTape.Version : 0, cpu = Make(SystemInfo.processorType), unity = Application.unityVersion, mode = playing ? "play" : "edit", time = start, orthographic = cam.orthographic, near = cam.nearClipPlane, far = cam.farClipPlane,
-                background = cam.clearFlags == CameraClearFlags.SolidColor ? "#" + ColorUtility.ToHtmlStringRGB(cam.backgroundColor) : "", light = Lighting(), layers = layers, cameras = cameras.ToArray(), counts = counts.ToArray(),
+                background = cam.clearFlags == CameraClearFlags.SolidColor ? "#" + ColorUtility.ToHtmlStringRGB(cam.backgroundColor) : "", light = Lighting(), maps = maps, layers = layers, cameras = cameras.ToArray(), counts = counts.ToArray(),
             }));
             Number(json.Length);
             stream.Write(json, 0, json.Length);
