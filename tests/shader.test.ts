@@ -27,9 +27,43 @@ const shader = (body: string, { props = '', state = '', extra = '', name = 'Test
     } } }`;
 const run = (source: string, on: string[] = [], files = new Map<string, string>()) => translate(parseShader(source), on, files).passes[0];
 
+describe('Structs inside constant buffers', () => {
+  const extra = `CBUFFER_START(UnityPerMaterial)
+    float4 _Tint;
+    struct Inner { float2 at; half k[2]; };
+    #ifdef _WIDE
+    struct Pair { float4 a : TEXCOORD0, b; };
+    #else
+    struct Pair { float2 a; float2 b; };
+    #endif
+    float _After;
+    CBUFFER_END
+    Pair make(float4 v) { Pair p; p.a = v; p.b = v * _After; return p; }
+    float sum(Inner i) { return i.at.x + i.k[1]; }`;
+  const body = 'Inner n; n.at = i.uv.xy; n.k[0] = 0; n.k[1] = 1; Pair p = make(i.uv); return _Tint * sum(n) + p.b.x;';
+  it('reads them, and what comes before and after', () => {
+    for (const on of [[], ['_WIDE']]) {
+      const code = shader(body, { extra: `#pragma shader_feature _WIDE\n${on.length ? extra : extra.replace('p.a = v; p.b = v * _After', 'p.a = v.xy; p.b = v.xy * _After')}` });
+      const { fragment } = run(code, on);
+      expect(fragment).toContain('uniform vec4 h_Tint'); expect(fragment).toContain('uniform float h_After');
+      expect(fragment).toMatch(on.length ? /vec4 hb/ : /vec2 hb/);
+    }
+  });
+  it('may be what the entry points take', () => {
+    const code = shader('return i.c;').replace(/struct A \{.*\n\s*struct V \{.*\n/, m => `cbuffer Mine {\n${m}}\n`);
+    expect(code).toContain('cbuffer Mine'); expect(run(code).fragment).toContain('struct hV');
+  });
+  it('still says where one is broken', () => {
+    expect(() => run(shader('return 1;', { extra: 'CBUFFER_START(M)\nstruct Bad { float2 1x; };\nCBUFFER_END' }))).toThrow('Bad');
+  });
+});
+
 describe('What cannot be translated says why', () => {
   it('names Surface Shaders before anything in them fails', () => {
     expect(() => run(shader('return 1;', { extra: '#pragma surface surf Standard\nvoid surf(Input i, inout SurfaceOutputStandard o) {}' }))).toThrow('Surface Shader');
+  });
+  it('names Surface Shaders also when what they include is missing', () => {
+    expect(() => run(shader('return 1;', { extra: '#pragma surface surf Standard\n#include "Not/There.cginc"' }))).toThrow('Surface Shader');
   });
   it('names cube maps, and functions that are in files of URP', () => {
     expect(() => run(shader('return texCUBE(_Cube, i.uv.xyz);', { extra: 'samplerCUBE _Cube;' }))).toThrow('Cubemap');

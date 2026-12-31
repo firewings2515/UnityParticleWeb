@@ -27,6 +27,16 @@ export class Tape {
     }
     if (p !== this.u.length) throw Error('粒子資料尾端有多餘資料');
   }
+  /** Every particle of a layer after a step: which it is, how long it lives, and how much of that is left. */
+  lives(step: number, layer: number) {
+    const { rows, count } = this.get(step, layer);
+    return Array.from({ length: count }, (_, i) => ({ seed: this.u[rows + i * ROW + 18], life: this.f[rows + i * ROW + 17], left: this.f[rows + i * ROW + 16] }));
+  }
+  /** Whether a layer has particles somewhere for which Unity did not give the extra numbers. */
+  lacks(layer: number): boolean {
+    for (let s = 0; s < this.steps; s++) { const m = this.get(s, layer); if (m.count && !m.extras) return true; }
+    return false;
+  }
   get(step: number, layer: number): Moment { return this.at[Math.min(this.steps - 1, Math.max(0, step)) * this.layers + layer]; }
 }
 
@@ -93,8 +103,9 @@ export class ReplaySim extends ParticleSim {
   /** Measured by Unity: the middle of its bounds, which it sorts systems by. */
   override center(): Vec3 { const f = this.tape.f, h = this.moment.head; return { x: f[h + 19], y: f[h + 20], z: f[h + 21] }; }
 
+  /** Whether Unity gave what scripts cannot ask for, see Extras in ParticleTape.cs. Without it the web version's own numbers have to do. */
   private extra(i: number, k: number): number { return this.moment.extras ? this.tape.f[this.moment.extras + i * EXTRA + k] : 0; }
-  protected override custom(which: 0 | 1, i: number, _t: number, out: Float32Array, at: number) { for (let k = 0; k < 4; k++) out[at + k] = this.extra(i, 4 + which * 4 + k); }
+  protected override custom(which: 0 | 1, i: number, t: number, out: Float32Array, at: number) { if (!this.moment.extras) return super.custom(which, i, t, out, at); for (let k = 0; k < 4; k++) out[at + k] = this.extra(i, 4 + which * 4 + k); }
   protected override stable(i: number, k: number): number { return this.moment.extras ? this.extra(i, k) : super.stable(i, k); }
   protected override mirrored(i: number, flip: Vec3): number {
     // Of meshes this is not known, unless it is all of them or none.
@@ -113,6 +124,7 @@ export class ReplaySim extends ParticleSim {
   protected override get axes(): boolean { return this.moment.extras > 0 || super.axes; }
   protected override record(i: number, out: Float32Array, at: number, lead = 0) {
     super.record(i, out, at, lead);
+    if (!this.moment.extras) return;
     for (let k = 0; k < 3; k++) out[at + k] = this.extra(i, 24 + k);
     for (let k = 0; k < 4; k++) out[at + 4 + k] = this.extra(i, 12 + k);
     for (let k = 0; k < 4; k++) out[at + 28 + k] = this.stable(i, k);

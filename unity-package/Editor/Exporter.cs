@@ -19,7 +19,7 @@ namespace ParticleWeb
     public sealed class Exporter
     {
         const string Title = "Particle Web";
-        const int Most = 32;
+        const int Most = 256;
 
         [MenuItem("Tools/Particle Web/匯出到網頁…", true)] [MenuItem("GameObject/Particle Web/匯出到網頁…", true)] [MenuItem("Assets/Particle Web/匯出到網頁…", true)]
         static bool Can() { return Selection.gameObjects.Any(g => g.GetComponentInChildren<ParticleSystem>(true)); }
@@ -31,6 +31,8 @@ namespace ParticleWeb
         {
             var all = Selection.gameObjects.Where(g => g.GetComponentInChildren<ParticleSystem>(true)).ToArray();
             string from = EditorPrefs.GetString("ParticleWeb.Folder");
+            var many = all.Where(g => Count(g) > Most).ToArray();
+            if (many.Length > 0 && !EditorUtility.DisplayDialog(Title, string.Join("\n", many.Take(10).Select(g => "「" + g.name + "」有 " + Count(g) + " 個物件")) + "\n\n網頁一個檔案最多 " + Most + " 個，後面的不會匯出。要完整匯出，請取消，改成分別選取底下的子物件。", "仍要匯出", "取消")) return;
             if (all.Length == 1)
             {
                 var file = EditorUtility.SaveFilePanel("匯出到網頁", from, Importer.Safe(all[0].name, "Effect") + ".json", "json");
@@ -49,6 +51,8 @@ namespace ParticleWeb
                 Try(g, folder + "/" + free + ".json");
             }
         }
+        /// <summary>How many objects of the web version an effect takes: those that show something, and all above them.</summary>
+        static int Count(GameObject g) { return g.GetComponentsInChildren<Transform>(true).Count(t => t.GetComponentsInChildren<Transform>(true).Any(Shows)) - (Silent(g.transform) ? 1 : 0); }
         static void Try(GameObject g, string file)
         {
             try
@@ -94,6 +98,13 @@ namespace ParticleWeb
             var p = t.GetComponent<ParticleSystem>(); var r = t.GetComponent<ParticleSystemRenderer>();
             return p && r && !r.enabled && !p.emission.enabled && !p.shape.enabled && !p.subEmitters.enabled && p.main.maxParticles == 1 && t.childCount > 0 && t.localRotation == Quaternion.identity && t.localScale == Vector3.one;
         }
+        /// <summary>Where an object is below another: every name, and which it is of the siblings of that name. The web version finds the layers of a recording by it.</summary>
+        internal static string Where(Transform top, Transform t)
+        {
+            if (t == top) return "/";
+            int same = 0; foreach (Transform c in t.parent) { if (c == t) break; if (c.name == t.name) same++; }
+            return (t.parent == top ? "" : Where(top, t.parent)) + "/" + t.name.Replace("\\", "\\\\").Replace("/", "\\/") + "#" + same;
+        }
         static bool Shows(Transform t) { return t.GetComponent<ParticleSystem>() || t.GetComponent<MeshRenderer>() || t.GetComponent<SpriteRenderer>() || t.GetComponent<SpriteMask>() || t.GetComponent<SkinnedMeshRenderer>(); }
 
         EffectData Read()
@@ -126,7 +137,7 @@ namespace ParticleWeb
             about = names[t];
             // The first one takes in all that is above it, so that it stands where it does in the scene.
             bool first = depth == 0;
-            var s = new Sys { name = names[t], depth = depth, active = t.gameObject.activeSelf, transform = new Tr { position = first ? t.position : t.localPosition, rotation = Turn(first ? t.eulerAngles : t.localEulerAngles), scale = first ? t.lossyScale : t.localScale } };
+            var s = new Sys { name = names[t], path = Where(top.transform, t), depth = depth, active = t.gameObject.activeSelf, transform = new Tr { position = first ? t.position : t.localPosition, rotation = Turn(first ? t.eulerAngles : t.localEulerAngles), scale = first ? t.lossyScale : t.localScale } };
             var ps = t.GetComponent<ParticleSystem>();
             s.particles = ps;
             if (ps)

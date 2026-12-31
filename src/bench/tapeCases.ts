@@ -48,6 +48,7 @@ export function tapeCases(): TapeCase[] {
   add('fix-prewarm-burst', 'Prewarm，Burst', [0, 0.2, 0.77].flatMap(time => [0.6, 1, 2.3].flatMap(l => [1, 0].map(cycleCount => system(`Time ${time} Life ${l} Cycles ${cycleCount}`, prewarm, burst({ time, cycleCount, repeatInterval: 0.23 }), life(l))))));
   add('fix-prewarm-world', 'Prewarm，World、重力與阻力', LIVES.flatMap(l => [1, 1.9].map(v => system(`Life ${l} Speed ${v}`, prewarm, rate(11), life(l), speed(v), main({ simulationSpace: 'World', gravityModifier: constant(0.4) }), s => { Object.assign(s.limitVelocityOverLifetime, { enabled: true, drag: constant(0.5), limit: constant(100) }); }))));
   add('fix-max', 'Max Particles', [1, 5, 12].flatMap(maxParticles => [1, 1.7].flatMap(v => [false, true].map(warm => system(`Max ${maxParticles} Speed ${v} ${warm}`, main({ maxParticles, prewarm: warm }), rate(31), burst({ time: 0.4, count: constant(6) }), speed(v), life(0.5))))));
+  add('fix-max-zero', 'Max Particles 0', (['Disabled', 'PauseUntilReplaced', 'LoopUntilReplaced'] as const).flatMap(ringBufferMode => [false, true].map(warm => system(`${ringBufferMode} ${warm}`, main({ maxParticles: 0, ringBufferMode, prewarm: warm }), rate(31), burst({ time: 0.4, count: constant(6) }), life(0.5)))));
   add('fix-motion', '重力、力、速度模組、阻力', SPEEDS.flatMap(v => (['Local', 'World'] as const).map(simulationSpace => system(`Speed ${v} ${simulationSpace}`, rate(9), speed(v), main({ simulationSpace, gravityModifier: constant(0.3), startRotation: constant(20) }), s => {
     Object.assign(s.velocityOverLifetime, { enabled: true, x: curve(linearKeys(0, 1)), y: curve(linearKeys(1, 0)), z: curve(linearKeys(0, 0)) }); Object.assign(s.forceOverLifetime, { enabled: true, x: constant(1) });
     Object.assign(s.rotationOverLifetime, { enabled: true, z: constant(90) }); Object.assign(s.sizeOverLifetime, { enabled: true, size: curve(linearKeys(1, 0.2)) });
@@ -59,6 +60,10 @@ export function tapeCases(): TapeCase[] {
   odds('life-prewarm', '隨機壽命與 Prewarm', prewarm, rate(8), main({ startLifetime: between(0.2, 0.8) }));
   odds('life-prewarm-long', '隨機壽命長於週期，Prewarm', prewarm, rate(5), main({ startLifetime: between(0.5, 2.6) }));
   odds('life-fast', '隨機壽命，Simulation Speed 2.3', rate(8), speed(2.3), main({ startLifetime: between(0.2, 0.8) }));
+  odds('life-shape', '隨機壽命，Shape 與其他隨機模組', rate(8), main({ startLifetime: between(0.2, 0.8), startSpeed: between(0.5, 3), startSize: between(0.1, 0.9), startRotation: between(-90, 180) }), s => {
+    s.shape.enabled = true; Object.assign(s.shape, { shapeType: 'Cone', angle: 25, radius: 1, radiusThickness: 1 });
+    Object.assign(s.velocityOverLifetime, { enabled: true, x: between(-1, 1), y: between(0, 2), z: between(0, 0) }); Object.assign(s.noise, { enabled: true, strength: between(0.5, 2), frequency: 0.7 });
+  });
   odds('rate', '隨機 Rate', rate(between(2, 30)), life(0.7));
   samples(MANY, 'burst', 'Burst 隨機數量與機率', burst({ time: 0.1, count: between(1, 9), probability: 0.6, cycleCount: 3, repeatInterval: 0.21 }), life(0.35));
   samples(MANY, 'burst-prewarm', 'Burst 隨機數量，Prewarm', prewarm, burst({ time: 0.1, count: between(1, 9), probability: 0.6, cycleCount: 3, repeatInterval: 0.21 }), main({ startLifetime: between(0.2, 1.4) }));

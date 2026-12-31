@@ -2,7 +2,7 @@ import { dataMaps, loadProblems, materialMaps, parseEffect, shapeMap, useEffect 
 import { placeAll } from '../core/hierarchy';
 import { PRESETS } from '../core/presets';
 import { ParticleSim } from '../core/simulation';
-import type { EffectFile } from '../core/types';
+import type { EffectFile, ParticleSystemConfig } from '../core/types';
 import { getMesh, meshSize } from '../core/meshes';
 import { isCustom } from '../shader/registry';
 import { clock as shaderClock } from '../render/customMaterial';
@@ -13,6 +13,7 @@ import { DEFAULT_LIGHT, setLighting } from '../render/scenePass';
 import { Viewport } from '../render/viewport';
 import { cameraPanel } from '../ui/cameraPanel';
 import { h, popup } from '../ui/dom';
+import { judge, VERDICTS, type Verdict } from './births';
 import { parseCapture, Playback, Reference, tally, type Tally } from './playback';
 import { ReplaySim } from './replay';
 import { boundsView, heatMap, LIMIT, matchLayers } from './tools';
@@ -69,6 +70,8 @@ for (const p of document.querySelectorAll<HTMLElement>('.pane')) {
 function build(effect: EffectFile) {
   useEffect(effect);
   const places = placeAll(effect.systems), notes = reference?.clip.notes, match = matchLayers(effect.systems, notes?.layers ?? []);
+  /** Whether something is drawn on one side only. */
+  const missing = !!notes && (effect.systems.some((s, i) => s.particles && s.renderer.enabled && match[i] < 0) || notes.layers.some((l, k) => l.shown && !match.includes(k)));
   // -1 when the field is empty.
   const asked = seed.value === '' ? -1 : seed.valueAsNumber;
   const seeds = effect.systems.map((cfg, i) => asked >= 0 ? asked + i : notes?.layers[match[i]]?.seed ?? (cfg.main.useAutoRandomSeed ? 1 + i : cfg.main.randomSeed));
@@ -87,18 +90,20 @@ function build(effect: EffectFile) {
   if (!replay) ParticleSim.link(effect.systems, clock.sims);
   layer.value = '-1';
   const cells = layerTable(effect, running.map(r => r.sim), seeds, match);
-  let count: ReturnType<typeof tally> | null = null;
+  let count: ReturnType<typeof tally> | null = null, why: ReturnType<typeof judge> | null = null;
   if (notes) {
     // Always of the simulation, also while the recorded particles are shown.
     const others = effect.systems.map((cfg, i) => new ParticleSim(cfg, seeds[i], places[i]));
     ParticleSim.link(effect.systems, others);
     count = tally(others, reference!.clip.fps, notes, match);
+    if (reference!.clip.tape) why = judge(effect.systems, places, seeds, reference!.clip.tape, match);
   }
   return {
     effect,
     /** Goes on counting, for a few milliseconds. */
     work() {
       for (const until = performance.now() + 6; count && performance.now() < until;) { const r = count.next(); if (r.done) { count = null; cells.whole(r.value); } }
+      for (const until = performance.now() + 6; !count && why && performance.now() < until;) { const r = why.next(); if (r.done) { why = null; cells.why(r.value); } }
     },
     dispose() { for (const r of running) { r.view.dispose(); r.box?.dispose(); viewport.scene.remove(r.view.object); if (r.box) viewport.scene.remove(r.box.view.object); } },
     draw(image?: ImageBitmap) {
@@ -137,7 +142,7 @@ function build(effect: EffectFile) {
       const seen = JSON.stringify([frame, solo, [...excluded], seed.value, eye, forward, viewport.size, viewport.fov, viewport.orthographic]);
       if (scores.view !== seen) { scores.view = seen; scores.simulated = scores.replayed = ''; }
       scores[replay ? 'replayed' : 'simulated'] = (over * 100).toFixed(1) + '%（' + (drawn === null ? '' : '占可見範圍 ' + (drawn * 100).toFixed(0) + '%，') + '平均差 ' + mean.toFixed(1) + '）'
-        + (areaA > 0 && !areaB ? '，網頁這一格是空白' : areaB > 0 && !areaA ? '，Unity 這一格是空白' : '');
+        + (missing ? '，有圖層對不上，分數不完整' : '') + (areaA > 0 && !areaB ? '，網頁這一格是空白' : areaB > 0 && !areaA ? '，Unity 這一格是空白' : '');
       score.textContent = '差超過 ' + LIMIT + '/255 的像素：' + [scores.simulated && '模擬 ' + scores.simulated, scores.replayed && '回放 ' + scores.replayed].filter(Boolean).join(' · ');
     }
   };
@@ -148,15 +153,19 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
   const layers = reference?.clip.notes?.layers, size = (v: { x: number; y: number; z: number }) => [v.x, v.y, v.z].map(n => +n.toFixed(3)).join(' × ');
   const rows = effect.systems.flatMap((s, i) => {
     if (!s.particles) return [];
-    const on = h('input', { type: 'checkbox', checked: !excluded.has(i), ariaLabel: '顯示 ' + s.name }), web = h('td'), unity = h('td'), off = h('td'), first = h('td', {}, layers ? '計算中' : '—'), mean = h('td', {}, '—');
+    const on = h('input', { type: 'checkbox', checked: !excluded.has(i), ariaLabel: '顯示 ' + s.name }), web = h('td'), unity = h('td'), off = h('td'), first = h('td', {}, layers ? '計算中' : '—'), cause = h('td', {}, reference?.clip.tape ? '計算中' : '—'), mean = h('td', {}, '—');
     on.onchange = () => { if (on.checked) excluded.delete(i); else excluded.add(i); dirty = true; differs(); };
     const m = s.renderer.renderMode === 'Mesh' ? meshSize(getMesh(s.renderer.mesh)).half : null, other = layers?.[match[i]];
-    const line = h('tr', {}, h('td', {}, on), h('th', { scope: 'row' }, s.name), web, unity, off, first, mean, h('td', {}, String(seeds[i])), h('td', {}, m ? size({ x: m.x * 2, y: m.y * 2, z: m.z * 2 }) : '—'), h('td', {}, other?.mesh ? size(other.meshSize) : '—'));
-    return [{ i, web, unity, off, first, mean, line }];
+    const line = h('tr', {}, h('td', {}, on), h('th', { scope: 'row' }, s.name), web, unity, off, first, mean, cause, h('td', {}, String(seeds[i])), h('td', {}, m ? size({ x: m.x * 2, y: m.y * 2, z: m.z * 2 }) : '—'), h('td', {}, other?.mesh ? size(other.meshSize) : '—'));
+    return [{ i, web, unity, off, first, mean, cause, line }];
   });
-  table.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ...['顯示', '圖層', 'Web 粒子數', 'Unity 粒子數', '差', '首次不同', '平均差', 'Seed', 'Web 網格大小', 'Unity 網格大小'].map(t => h('th', { scope: 'col' }, t)))), h('tbody', {}, ...rows.map(r => r.line))));
+  table.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ...['顯示', '圖層', 'Web 粒子數', 'Unity 粒子數', '差', '首次不同', '平均差', '原因', 'Seed', 'Web 網格大小', 'Unity 網格大小'].map(t => h('th', { scope: 'col' }, t)))), h('tbody', {}, ...rows.map(r => r.line))));
   const extra = layers?.filter((l, k) => l.shown && !match.includes(k)).map(l => l.name) ?? [];
-  if (extra.length) table.append(h('p', {}, '錄製檔裡有、特效裡沒有同名的圖層：' + extra.join('、')));
+  const without = layers ? effect.systems.filter((s, i) => s.particles && match[i] < 0).map(s => s.name) : [], tape = reference?.clip.tape;
+  const asks = (s: ParticleSystemConfig) => s.customData.enabled || s.textureSheetAnimation.enabled || s.renderer.customStreams, poor = tape ? effect.systems.filter((s, i) => match[i] >= 0 && asks(s) && tape.lacks(match[i])).map(s => s.name) : [];
+  if (extra.length) table.append(h('p', {}, '錄製檔裡有、特效裡沒有的圖層：' + extra.join('、')));
+  if (without.length) table.append(h('p', {}, '特效裡有、錄製檔裡沒有的圖層（回放時仍由網頁模擬）：' + without.join('、')));
+  if (poor.length) table.append(h('p', {}, 'Unity 沒有給出 Custom Data 等頂點資料的圖層（回放時由網頁計算）：' + poor.join('、')));
   const note = h('p');
   table.append(note);
   function differs() {
@@ -174,6 +183,9 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
         r.mean.textContent = t.unity ? ((t.web / t.unity - 1) * 100).toFixed(1) + '%' : t.web ? '—' : '0.0%';
         r.mean.className = t.unity ? Math.abs(t.web / t.unity - 1) > 0.05 ? 'off' : '' : t.web ? 'off' : '';
       }
+    },
+    why(list: (Verdict | null)[]) {
+      for (const r of rows) { const v = list[r.i]; r.cause.textContent = v ? VERDICTS[v] : '—'; r.cause.className = v === 'wrong' ? 'off' : ''; }
     },
     now(counts: (number | null)[]) {
       for (const r of rows) {

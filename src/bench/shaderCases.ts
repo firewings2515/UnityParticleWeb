@@ -11,6 +11,7 @@ import language from './shaders/Language.shader?raw';
 import instanced from './shaders/Instanced.shader?raw';
 import passes from './shaders/Passes.shader?raw';
 import sheetShader from './shaders/Sheet.shader?raw';
+import blockShader from './shaders/Block.shader?raw';
 import rampShader from './shaders/Ramp.shader?raw';
 import shield from './shaders/Shield.shader?raw';
 import shine from './shaders/Shine.shader?raw';
@@ -52,7 +53,7 @@ export async function loadSamples(read: (path: string) => Promise<ArrayBuffer | 
     .map(({ name, source }) => ({ name, source: source.replace(/^\uFEFF/, '').replace(/(^|\n)([ \t]*)Shader\s*"[^"]*"/, `$1$2Shader "${name}"`) }));
 }
 const UNMARKED = sheetShader.replace('[MainTexture] ', '').replace('Bench/Sheet', 'Bench/Unmarked');
-export const benchShaders = (): ShaderFile[] => [...[streams, dissolve, shield, language, instanced, passes, coords, classic, shine, sheetShader, UNMARKED, rampShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
+export const benchShaders = (): ShaderFile[] => [...[streams, dissolve, shield, language, instanced, passes, coords, classic, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
 
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
@@ -73,6 +74,7 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
     add(`shader-look-${id}-small`, G, `貼圖 ${title}，縮小`, [draw(sheetShader, { _MainTex: { map: withLook(LETTER, how), st: [11, 11, -5, -5] } })], [1]);
     add(`shader-look-${id}-urp`, G, `貼圖 ${title}，URP Unlit`, [one(s => { s.renderer.material.baseMap = withLook(LETTER, how); })], [1]);
   }
+  add('shader-block', G, 'CBUFFER 裡宣告的 struct', [draw(blockShader, { _Wave: 4 })], [1]);
   for (const fixed of [0, 1]) add(`shader-ramp${fixed ? '-fixed' : ''}`, G, `shader 裡的 Gradient${fixed ? '，Fixed' : ''}`, [draw(rampShader, { _Fixed: fixed })], [1]);
 
   // Every stream, as numbers turned into colours. Turned, scaled and moving, so that spaces show.

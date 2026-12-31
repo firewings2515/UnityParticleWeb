@@ -63,6 +63,8 @@ class Parser {
   i = 0;
   constructor(private t: Tok[], private types: Map<string, Type>) {}
   get tok() { return this.t[this.i]; }
+  /** What comes `n` further on. */
+  ahead(n: number) { return this.t[this.i + n]?.v; }
   is(v: string) { return this.tok.v === v && this.tok.t !== 'str'; }
   take(v: string) { if (this.is(v)) { this.i++; return true; } return false; }
   want(v: string) { if (!this.take(v)) this.fail(`這裡應該是「${v}」，讀到「${this.tok.v || '結尾'}」`); }
@@ -229,24 +231,8 @@ export class Module {
       if (p.take(';')) continue;
       if (p.is('[')) { while (!p.take(']')) p.i++; continue; }
       if (p.take('typedef')) { const type = p.type(); this.types.set(p.id(), p.array(type)); p.want(';'); continue; }
-      if (p.is('cbuffer') || p.is('tbuffer')) { p.i += 2; p.semantic(); p.want('{'); while (!p.take('}')) if (!p.take(';')) this.global(p); continue; }
-      if (p.is('struct') && t[p.i + 2].v === '{') {
-        p.i++;
-        const name = p.id(), fields: Field[] = [];
-        this.types.set(name, { k: 'struct', name });
-        p.want('{');
-        while (!p.take('}')) {
-          if (p.take(';')) continue;
-          let flat = false;
-          while (QUALIFIERS.has(p.tok.v)) { flat ||= p.is('nointerpolation'); p.i++; }
-          const type = p.type();
-          do { const f = p.id(), at = p.array(type); fields.push({ name: f, type: at, semantic: p.semantic(), flat }); } while (p.take(','));
-          p.want(';');
-        }
-        this.structs.set(name, fields);
-        if (!p.take(';')) { while (!p.take(';')) p.i++; }
-        continue;
-      }
+      if (p.is('cbuffer') || p.is('tbuffer')) { p.i += 2; p.semantic(); p.want('{'); while (!p.take('}')) if (!p.take(';') && !this.struct(p)) this.global(p); continue; }
+      if (this.struct(p)) continue;
       const start = p.i;
       while (QUALIFIERS.has(p.tok.v)) p.i++;
       const f = p.typeAt();
@@ -284,10 +270,31 @@ export class Module {
     // One's own functions stand in for those of the library with the same name.
     for (const [name, list] of here) this.functions.set(name, list);
   }
+  /** A struct, and what is declared with it at once. False if there is none here. */
+  private struct(p: Parser): boolean {
+    if (!p.is('struct') || p.ahead(2) !== '{') return false;
+    p.i++;
+    const name = p.id(), fields: Field[] = [];
+    this.types.set(name, { k: 'struct', name });
+    p.want('{');
+    while (!p.take('}')) {
+      if (p.take(';')) continue;
+      let flat = false;
+      while (QUALIFIERS.has(p.tok.v)) { flat ||= p.is('nointerpolation'); p.i++; }
+      const type = p.type();
+      do { const f = p.id(), at = p.array(type); fields.push({ name: f, type: at, semantic: p.semantic(), flat }); } while (p.take(','));
+      p.want(';');
+    }
+    this.structs.set(name, fields);
+    if (!p.take(';')) this.declare(p, { k: 'struct', name }, false, false);
+    return true;
+  }
   private global(p: Parser) {
     let constant = false, fixed = false;
     while (QUALIFIERS.has(p.tok.v)) { constant ||= p.is('const'); fixed ||= p.is('static'); p.i++; }
-    const type = p.type();
+    this.declare(p, p.type(), constant, fixed);
+  }
+  private declare(p: Parser, type: Type, constant: boolean, fixed: boolean) {
     do {
       const name = p.id(), at = p.array(type);
       p.semantic();

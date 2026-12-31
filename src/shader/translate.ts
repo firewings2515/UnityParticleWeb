@@ -2,7 +2,7 @@ import { glslType, HELPERS, mangle, Module, Writer, zero, type Field, type Type 
 import { DEFINES, LATE, INSTANCED, LIBRARY } from './library';
 import { Preprocessor } from './preprocess';
 import { BUILTIN_FILES } from './builtin';
-import { drawnPasses, legacyPass, ShaderError, type ShaderPass, type ShaderSource } from './shaderlab';
+import { drawnPasses, legacyPass, ShaderError, stripComments, type ShaderPass, type ShaderSource } from './shaderlab';
 
 export interface Uniform { name: string; /** As the GLSL calls it. */ glsl: string; kind: 'float' | 'int' | 'bool' | 'vector' | 'matrix' | 'texture'; n: number }
 /** All that is drawn of a shader, in order. */
@@ -67,14 +67,18 @@ export function translate(shader: ShaderSource, keywords: readonly string[], fil
   return { passes, notes: [...new Set([...notes, ...passes.flatMap(p => p.notes)])], coordinates: Math.max(0, ...passes.map(p => p.coordinates)) };
 }
 
+const SURFACE = '這是 Built-in 管線的 Surface Shader，URP 不支援（Unity 裡也是洋紅色）';
+
 function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<string, string>): Translated {
   const notes: string[] = [];
   const instanced = INSTANCING.test(pass.code), { module: lib, defines } = base(instanced), pre = new Preprocessor(new Map([...BUILTIN_FILES, ...files]), path => KNOWN.test(path));
   for (const [k, v] of defines.macros) pre.macros.set(k, v);
   for (const k of variant(pass.code, keywords)) pre.define(`${k} 1`);
+  // Before what it includes: some of that may be missing, or stop with an #error of its own.
+  if (/^[ \t]*#[ \t]*pragma[ \t]+surface\b/m.test(stripComments(pass.code))) throw new ShaderError(SURFACE);
   const text = pre.run(pass.code);
   // Before anything is read closely: such code uses what is not there, and would fail for a reason that says little.
-  if (pre.pragmas.some(p => /^surface\b/.test(p))) throw new ShaderError('這是 Built-in 管線的 Surface Shader，URP 不支援（Unity 裡也是洋紅色）');
+  if (pre.pragmas.some(p => /^surface\b/.test(p))) throw new ShaderError(SURFACE);
   if (pre.pragmas.some(p => /^(?:geometry|hull|domain)\b/.test(p))) throw new ShaderError('不支援 Geometry Shader 與 Tessellation');
   if (pre.missing.size) throw new ShaderError(`缺少引用的檔案：${[...pre.missing].join('、')}`);
   const module = new Module();

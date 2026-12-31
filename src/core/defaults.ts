@@ -77,6 +77,7 @@ const defaultStream = (): CustomDataStream => ({ customMode: 'Disabled', compone
 export function defaultSystem(name = 'Particle System'): ParticleSystemConfig {
   return {
     name,
+    path: '',
     depth: 0,
     particles: true,
     active: true,
@@ -169,7 +170,7 @@ const ENUMS: Record<string, readonly string[]> = {
 };
 /** Hard limits that keep a bad value from hanging or crashing the page. */
 export const LIMITS: Record<string, [number, number]> = {
-  duration: [0.05, 1000], maxParticles: [1, 50000], simulationSpeed: [0, 100], numTilesX: [1, 64], numTilesY: [1, 64],
+  duration: [0.05, 1000], maxParticles: [0, 50000], simulationSpeed: [0, 100], numTilesX: [1, 64], numTilesY: [1, 64],
   pixelsPerUnit: [0.01, 1e5], spritePixelsPerUnit: [0.01, 1e5], meshMaterialIndex: [0, 63], clipSpeed: [-100, 100], clipOffset: [-1e4, 1e4], rowIndex: [0, 63], cycleCount: [0, 10000], repeatInterval: [0.01, 1000], probability: [0, 1], flipRotation: [0, 1],
   angle: [0, 90], radius: [0, 10000], radiusThickness: [0, 1], arc: [0, 360], arcSpread: [0, 1], radiusSpread: [0, 1], donutRadius: [0, 10000], length: [0, 10000], threshold: [0, 1],
   randomDirectionAmount: [0, 1], sphericalDirectionAmount: [0, 1], randomPositionAmount: [0, 10000],
@@ -272,17 +273,20 @@ function merge(def: unknown, src: unknown, name = ''): unknown {
   return src;
 }
 
+/** Objects in one effect. The exporter of unity-package goes by the same number. */
+export const MAX_NODES = 256;
+
 export function parseEffect(json: string): EffectFile {
   const raw: unknown = JSON.parse(json);
   if (!isObj(raw) || raw.format !== 'unity-particle-web' || !Array.isArray(raw.systems)) throw new Error('這不是 UnityParticleWeb 的特效檔');
   if (num(raw.version, 0) > FILE_VERSION) throw new Error('這個檔案由較新的版本存出，目前版本無法讀取');
   problems = Array.isArray(raw.notes) ? raw.notes.filter((n): n is string => typeof n === 'string').slice(0, 100).map(n => n.slice(0, 300)) : [];
   place = '';
-  if (raw.systems.length > 32) problem(`有 ${raw.systems.length} 個物件，只讀取前 32 個`);
-  const systems = raw.systems.slice(0, 32).map((s, i) => { place = isObj(s) && typeof s.name === 'string' ? s.name.slice(0, 80) : `物件 ${i + 1}`; 
+  if (raw.systems.length > MAX_NODES) problem(`有 ${raw.systems.length} 個物件，只讀取前 ${MAX_NODES} 個`);
+  const systems = raw.systems.slice(0, MAX_NODES).map((s, i) => { place = isObj(s) && typeof s.name === 'string' ? s.name.slice(0, 80) : `物件 ${i + 1}`; 
     // What a node without particles says about them is of no use, and Unity fills it with zeros.
-    const { name, depth, particles, active, transform, source } = (isObj(s) ? s : {}) as Obj;
-    return merge(defaultSystem(), particles === false ? { name, depth, particles, active, transform, source } : s) as ParticleSystemConfig; });
+    const { name, path, depth, particles, active, transform, source } = (isObj(s) ? s : {}) as Obj;
+    return merge(defaultSystem(), particles === false ? { name, path, depth, particles, active, transform, source } : s) as ParticleSystemConfig; });
   place = '';
   systems.forEach((s, i) => { s.depth = i ? Math.min(s.depth, systems[i - 1].depth + 1) : 0; });
   if (!systems.length) throw new Error('檔案裡沒有任何粒子系統');

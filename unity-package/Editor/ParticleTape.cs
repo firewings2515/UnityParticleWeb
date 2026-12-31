@@ -81,8 +81,8 @@ namespace ParticleWeb
             var trail = new List<ParticleSystemVertexStream>(); if (p.trails.enabled) r.GetActiveTrailVertexStreams(trail);
             bool cares = p.textureSheetAnimation.enabled || p.customData.enabled || r.flip != Vector3.zero || had.Concat(trail).Any(s => s >= ParticleSystemVertexStream.StableRandomX || s == ParticleSystemVertexStream.RotationSpeed || s == ParticleSystemVertexStream.RotationSpeed3D);
             if (!cares) return null;
-            // With nothing to draw there would be no mesh to read from.
-            var sort = r.sortMode; var mode = r.renderMode; bool meshes = mode == ParticleSystemRenderMode.Mesh && r.mesh;
+            // With nothing to draw there would be no mesh to read from, and with several there is no telling which vertices belong to which particle.
+            var sort = r.sortMode; var mode = r.renderMode; bool meshes = mode == ParticleSystemRenderMode.Mesh && r.mesh && r.meshCount == 1;
             try
             {
                 r.sortMode = ParticleSystemSortMode.None; if (!meshes && (mode == ParticleSystemRenderMode.None || mode == ParticleSystemRenderMode.Mesh)) r.renderMode = ParticleSystemRenderMode.Billboard; r.SetActiveVertexStreams(Asked);
@@ -107,7 +107,7 @@ namespace ParticleWeb
                 float high = 0; for (int j = 0; j < each; j++) high += V(j) / each;
                 int turned = each != 4 ? 0 : (U(2) < U(0) ? 1 : 0) + (V(2) > V(0) ? 2 : 0);
                 all[i * 31 + 27] = Mathf.Clamp(Mathf.FloorToInt((1 - high) * rows), 0, rows - 1) + 1024 * turned;
-                for (int k = 0; k < 3; k++) all[i * 31 + 28 + k] = maps[7].Count > 0 ? maps[7][v][k + 1] : 0;
+                for (int k = 0; k < 3; k++) all[i * 31 + 28 + k] = mode == ParticleSystemRenderMode.Mesh && !meshes ? list[i].axisOfRotation[k] : maps[7].Count > 0 ? maps[7][v][k + 1] : 0;
             }
             return all;
         }

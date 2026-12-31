@@ -319,5 +319,13 @@
   "Speed 2 World": "0*4 1*3 2*3 3*4 4*3 5*3 6*4 7*3 8*4 9*150",
   "Speed 3.3 Local": "0*3 1*2 2*2 3*2 4*2 5*2 6*2 7*2 8*2 9*162",
   "Speed 3.3 World": "0*3 1*2 2*2 3*2 4*2 5*2 6*2 7*2 8*2 9*162"
+ },
+ "fix-max-zero": {
+  "Disabled false": "0*181",
+  "Disabled true": "0*181",
+  "PauseUntilReplaced false": "0*181",
+  "PauseUntilReplaced true": "0*181",
+  "LoopUntilReplaced false": "0*181",
+  "LoopUntilReplaced true": "0*181"
  }
 }
