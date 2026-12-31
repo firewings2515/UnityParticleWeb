@@ -34,7 +34,7 @@ try {
   for (const c of cases) for (const s of c.systems) for (const ref of [s.renderer.material, s.renderer.trailMaterial].flatMap(m => [m.baseMap, m.emissionMap, m.normalMap, m.specularMap, ...m.properties.map(p => p.texture)]).concat(s.shape.texture, s.shape.sprite, s.textureSheetAnimation.spriteSheet, s.source.kind === 'None' ? [] : [s.source.baseMap, s.source.sprite])) {
     if (!ref) continue;
     if (!files.has(ref)) {
-      const name = createHash('md5').update(ref).digest('hex').slice(0, 12) + (ref.startsWith('pixelfx:') ? '.point' : '') + '.png';
+      const name = createHash('md5').update(ref).digest('hex').slice(0, 12) + (ref.startsWith('pixelfx:') ? '.point' : '') + (/^data:[^;,]+((?:;(?!base64)[\w=]+)*)/.exec(ref)?.[1] ?? '') + '.png';
       let bytes;
       if (ref.startsWith('data:')) bytes = Buffer.from(ref.split(',')[1], 'base64');
       else if (ref.startsWith('builtin:')) { const p = builtin(ref.slice(8)); bytes = await encodePNG(p.size, p.size, p.data); }

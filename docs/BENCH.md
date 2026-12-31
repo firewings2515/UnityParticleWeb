@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1405 個案例中 1403 個一致**，其餘 2 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1434 個案例中 1430 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -23,6 +23,15 @@ npm run bench:unity
 
 `npm run bench:unity -- --record <案例>` 改為測試 `unity-package` 的錄製工具，結果在 `unity-bench/Bench/record/`，用 `compare.html` 載入。實測時，沒有亂數的案例在 Play 模式無失真錄製下，熱圖是 0.0%，每層粒子數也相同。
 
+### 從 Unity 匯出再讀回來
+
+```powershell
+npm run bench:unity -- --trip .
+npm run bench:trip
+```
+
+第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 1282 個案例有 1279 個一致；另外 3 個是 `src-mr-center` 與 Mirror Once 的兩個，直接用原設定畫也不一致。
+
 ### 逐步比對粒子數
 
 ```powershell
@@ -30,7 +39,7 @@ $env:BENCH_TAPE = 3; npm run bench:unity -- --record '^(fix|odds)-'
 npm run bench:tapes
 ```
 
-第一行在 Unity 的 Play 模式錄 3 秒（181 步）的粒子資料，第二行不看畫面，只比數值。案例在 `src/bench/tapeCases.ts`，不含任何專案內容。`npm run bench:tapes -- odds-burst` 只比部分案例。
+第一行在 Unity 的 Edit 與 Play 模式各錄 3 秒（181 步）的粒子資料，第二行不看畫面，只比數值。案例在 `src/bench/tapeCases.ts`，不含任何專案內容。`npm run bench:tapes -- odds-burst` 只比部分案例。
 
 | 案例 | 標準 | 結果 |
 |---|---|---|
@@ -91,7 +100,7 @@ npm run bench:tapes
 | Randomize Direction | Cone 在自己的角度內隨機，其他形狀在整個球面 |
 | Randomize Position | 各軸獨立，範圍是方塊不是球 |
 | Cone Volume | 長度沿發射方向計算 |
-| 貼圖 | 匯入預設值是 Repeat、Bilinear（mipmap 之間不內插） |
+| 貼圖 | 匯入預設值是 Repeat、Bilinear（mipmap 之間不內插）。Wrap U／V、Filter、Mipmap 可以改，寫在貼圖的 `data:` 網址裡，例如 `data:image/png;wrapu=clamp;filter=point;mips=0;base64,…` |
 
 ### 運動模組
 
@@ -294,6 +303,8 @@ Trails 的 Die with Particles 關閉時：
 ## 仍有的差異
 
 - **Prewarm 之後的捨入**：年齡或 Burst 剛好落在步的邊界，而且 Prewarm 有不足一步的時間時，那一步可能差一次，下一步就恢復。`fix-*` 的 289 層裡有 1 層。
+- **不在 Play 模式錄的 Prewarm**：Unity 的 `Simulate()` 預熱時切步和 `Play()` 不同，整體時間差最多 0.02 秒，所以粒子數偶爾差一顆，之後也不會追上。沒有 Prewarm 時兩種模式逐步相同。要逐格比對有 Prewarm 的特效，請在 Play 模式錄；網頁以 Play 模式為準。
+- **Mirror Once**：WebGL 沒有這種 Wrap，用 Clamp 代替，UV 介於 -1 與 0 時不同（`shader-look-once`、`shader-look-once-small` 未通過）。匯出工具會提醒。
 - **Prewarm 第 0 格的過期粒子**：它們看不見，但會計入粒子數。Unity 每四顆一組，整組都過期才省略；網頁用機率近似，所以有亂數壽命時，第 0 格的平均數量差 1～6%，第 1 格起不受影響。
 - **自訂 shader 不能用的**（材質顯示洋紅色並寫出原因）：Tessellation、Geometry、Surface Shader、Shader Graph、2D 以外的貼圖、用陣列當頂點或像素函式的輸入輸出，以及不認得的函式。
 - **自訂 shader 沒有作用的**：Stencil、UsePass、GrabPass、SV_Depth（會在材質欄位提示）；霧、陰影、附加光源、環境反射與 Clear Coat 當成沒有。

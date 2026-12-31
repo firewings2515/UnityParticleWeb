@@ -407,10 +407,14 @@ namespace ParticleWeb
             mat.SetFloat("_SoftParticlesEnabled", clear && m.softParticles ? 1 : 0); mat.SetFloat("_SoftParticlesNearFadeDistance", m.softNear); mat.SetFloat("_SoftParticlesFarFadeDistance", m.softFar);
             mat.SetFloat("_CameraFadingEnabled", clear && m.cameraFading ? 1 : 0); mat.SetFloat("_CameraNearFadeDistance", m.cameraNear); mat.SetFloat("_CameraFarFadeDistance", m.cameraFar);
             mat.SetFloat("_DistortionEnabled", clear && m.distortion ? 1 : 0); mat.SetFloat("_DistortionStrength", m.distortionStrength); mat.SetFloat("_DistortionBlend", m.distortionBlend);
+            Validate(mat, simple, lit);
+            return mat;
+        }
+        internal static void Validate(Material mat, bool simple, bool lit)
+        {
             // URP's own inspector code derives the blend state and keywords, as picking the options by hand would
             var gui = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("UnityEditor.Rendering.Universal.ShaderGUI." + (simple ? "ParticlesSimpleLitShader" : lit ? "ParticlesLitShader" : "ParticlesUnlitShader"))).First(t => t != null);
             gui.GetMethod("ValidateMaterial").Invoke(Activator.CreateInstance(gui, true), new object[] { mat });
-            return mat;
         }
     }
 }

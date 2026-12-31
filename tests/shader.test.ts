@@ -27,6 +27,22 @@ const shader = (body: string, { props = '', state = '', extra = '', name = 'Test
     } } }`;
 const run = (source: string, on: string[] = [], files = new Map<string, string>()) => translate(parseShader(source), on, files).passes[0];
 
+describe('What cannot be translated says why', () => {
+  it('names Surface Shaders before anything in them fails', () => {
+    expect(() => run(shader('return 1;', { extra: '#pragma surface surf Standard\nvoid surf(Input i, inout SurfaceOutputStandard o) {}' }))).toThrow('Surface Shader');
+  });
+  it('names cube maps, and functions that are in files of URP', () => {
+    expect(() => run(shader('return texCUBE(_Cube, i.uv.xyz);', { extra: 'samplerCUBE _Cube;' }))).toThrow('Cubemap');
+    const lit = shader('return 1;').replace('vertex vert', 'vertex LitPassVertexSimple').replace('ShaderLibrary/Core.hlsl"', 'ShaderLibrary/Core.hlsl"\n#include "Packages/com.unity.render-pipelines.universal/Shaders/SimpleLitForwardPass.hlsl"');
+    expect(() => run(lit)).toThrow('SimpleLitForwardPass.hlsl');
+  });
+  it('knows the Gradient of Shader Graph, also if the shader brings its own', () => {
+    expect(run(file('Ramp')).fragment).toContain('Gradient');
+    const own = 'struct Gradient { int type; int colorsLength; int alphasLength; float4 colors[8]; float2 alphas[8]; };\nGradient NewGradient(int type, int colorsLength, int alphasLength, float4 c0, float4 c1, float4 c2, float4 c3, float4 c4, float4 c5, float4 c6, float4 c7, float2 a0, float2 a1, float2 a2, float2 a3, float2 a4, float2 a5, float2 a6, float2 a7) { Gradient g; g.type = type; g.colorsLength = 1; g.alphasLength = 1; g.colors[0] = c0; g.alphas[0] = a0; return g; }';
+    expect(run(file('Ramp').replace('CBUFFER_START', own + '\nCBUFFER_START')).fragment).toBeTruthy();
+  });
+});
+
 describe('ShaderLab', () => {
   it('reads properties with their attributes, starts and ranges', () => {
     const { props, queue, name } = parseShader(shader('return 1;', { props: `

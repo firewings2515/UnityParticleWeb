@@ -1,0 +1,24 @@
+// How Unity reads a texture is part of the reference to it, as parameters of the data: URL, which any decoder skips:
+// data:image/png;wrapu=clamp;filter=point;mips=0;base64,... Without them it is Unity's defaults for a new texture.
+
+export const WRAP_MODES = ['Repeat', 'Clamp', 'Mirror', 'MirrorOnce'] as const;
+export const FILTER_MODES = ['Bilinear', 'Point', 'Trilinear'] as const;
+export interface TextureLook { wrapU: (typeof WRAP_MODES)[number]; wrapV: (typeof WRAP_MODES)[number]; filter: (typeof FILTER_MODES)[number]; mips: boolean }
+
+export const IMAGE_REF = /^data:image\/(png|jpeg|webp)((?:;(?:wrapu|wrapv)=(?:repeat|clamp|mirror|mirroronce)|;filter=(?:bilinear|point|trilinear)|;mips=[01])*);base64,([\w+/=]+)$/;
+
+/** Only the head is looked at: the rest may be megabytes. */
+export function lookOf(ref: string): TextureLook {
+  const head = ref.startsWith('data:') ? ref.slice(0, ref.indexOf(',')) : '';
+  const say = (key: string) => new RegExp(`;${key}=(\\w+)`).exec(head)?.[1];
+  const one = <T extends string>(all: readonly T[], key: string) => all.find(m => m.toLowerCase() === say(key)) ?? all[0];
+  return { wrapU: one(WRAP_MODES, 'wrapu'), wrapV: one(WRAP_MODES, 'wrapv'), filter: one(FILTER_MODES, 'filter'), mips: say('mips') !== '0' };
+}
+
+export function withLook(ref: string, look: Partial<TextureLook>): string {
+  if (!ref.startsWith('data:image/')) return ref;
+  const l = { ...lookOf(ref), ...look }, at = ref.indexOf(',');
+  return ref.slice(0, at).split(';')[0]
+    + (l.wrapU === 'Repeat' ? '' : `;wrapu=${l.wrapU.toLowerCase()}`) + (l.wrapV === 'Repeat' ? '' : `;wrapv=${l.wrapV.toLowerCase()}`)
+    + (l.filter === 'Bilinear' ? '' : `;filter=${l.filter.toLowerCase()}`) + (l.mips ? '' : ';mips=0') + ';base64' + ref.slice(at);
+}

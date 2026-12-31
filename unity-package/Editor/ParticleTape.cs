@@ -80,15 +80,16 @@ namespace ParticleWeb
             var had = new List<ParticleSystemVertexStream>(); r.GetActiveVertexStreams(had);
             var trail = new List<ParticleSystemVertexStream>(); if (p.trails.enabled) r.GetActiveTrailVertexStreams(trail);
             bool cares = p.textureSheetAnimation.enabled || p.customData.enabled || r.flip != Vector3.zero || had.Concat(trail).Any(s => s >= ParticleSystemVertexStream.StableRandomX || s == ParticleSystemVertexStream.RotationSpeed || s == ParticleSystemVertexStream.RotationSpeed3D);
-            if (!cares || r.renderMode == ParticleSystemRenderMode.None && trail.Count == 0) return null;
-            var sort = r.sortMode; var mode = r.renderMode;
+            if (!cares) return null;
+            // With nothing to draw there would be no mesh to read from.
+            var sort = r.sortMode; var mode = r.renderMode; bool meshes = mode == ParticleSystemRenderMode.Mesh && r.mesh;
             try
             {
-                r.sortMode = ParticleSystemSortMode.None; if (mode == ParticleSystemRenderMode.None) r.renderMode = ParticleSystemRenderMode.Billboard; r.SetActiveVertexStreams(Asked);
+                r.sortMode = ParticleSystemSortMode.None; if (!meshes && (mode == ParticleSystemRenderMode.None || mode == ParticleSystemRenderMode.Mesh)) r.renderMode = ParticleSystemRenderMode.Billboard; r.SetActiveVertexStreams(Asked);
                 r.BakeMesh(mesh, cam, ParticleSystemBakeMeshOptions.BakePosition | ParticleSystemBakeMeshOptions.BakeRotationAndScale);
             }
             finally { r.SetActiveVertexStreams(had); r.sortMode = sort; r.renderMode = mode; }
-            int each = r.renderMode == ParticleSystemRenderMode.Mesh ? r.mesh ? r.mesh.vertexCount : 0 : 4, drawn = Enumerable.Range(0, n).Count(i => list[i].remainingLifetime > 0);
+            int each = meshes ? r.mesh.vertexCount : 4, drawn = Enumerable.Range(0, n).Count(i => list[i].remainingLifetime > 0);
             // One in its very last moment may still be drawn.
             bool whole = mesh.vertexCount == n * each;
             if (each == 0 || !whole && mesh.vertexCount != drawn * each) return null;

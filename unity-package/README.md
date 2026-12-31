@@ -18,6 +18,21 @@ Unity 選單 **Window > Package Manager > ＋ > Install package from disk…**�
 ParticleWeb.Importer.Import("C:/fire.unity.json");
 ```
 
+## 把專案的特效匯出到網頁
+
+選取場景裡的物件或 prefab，選單 **Tools > Particle Web > 匯出到網頁…**（Hierarchy 與 Project 的右鍵選單也有）。選多個時會問資料夾，一個特效存一個檔。從腳本呼叫：
+
+```csharp
+List<string> notes = ParticleWeb.Exporter.Export(gameObject, "C:/fire.json");
+```
+
+- 傳回值和 Console 會列出網頁做不到的設定，檔案裡也有一份，網頁開啟時會顯示。
+- 貼圖讀的是 Unity 匯入後的結果，不是原始檔案，所以 Alpha From Gray Scale、壓縮、Max Size、sRGB、Normal Map 都和 Unity 畫面用的相同；Wrap、Filter 與 Mipmap 一起帶過去。
+- 自訂 shader 會連同它引用的檔案寫進 JSON（不含 Unity 自己的套件）。**檔案含有專案的 shader、貼圖和網格，請留在自己的電腦，不要放進版控。**
+- 不匯出：角色模型與動畫、腳本、Lights、World 碰撞、Material Property Block、Shader Graph、Cubemap 等 2D 以外的貼圖、第二組以後的網格 UV。
+- 特效在場景裡時，位置用場景的世界座標，和錄製工具的相機對得上。
+- 專案要用 Linear Color Space 與 URP，否則會提醒，顏色不保證相同。
+
 ## 錄製影格，和網頁比對
 
 選單 **Tools > Particle Web > 錄製比對影格…**，選特效（場景裡的物件或 prefab）與相機，錄成 `.bin`，再到網頁的 `compare.html` 載入。

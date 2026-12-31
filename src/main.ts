@@ -1,5 +1,5 @@
 import { DEFAULT_LIGHT, setLighting } from './render/scenePass';
-import { defaultSystem, emptyNode, materialMaps, parseEffect, shapeMap, useEffect } from './core/defaults';
+import { defaultSystem, emptyNode, loadProblems, materialMaps, parseEffect, shapeMap, useEffect } from './core/defaults';
 import { refuse } from './shader/registry';
 import { moveNode, parentOf, placeAll, subtreeEnd } from './core/hierarchy';
 import { maxOf } from './core/curve';
@@ -51,6 +51,13 @@ function notify(msg: string) {
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => toast.classList.remove('on'), 4000);
 }
+/** For more than a line that goes away by itself. */
+function tell(title: string, lines: string[]) {
+  const box = h('dialog', { className: 'report' }, h('h2', {}, title), h('ul', {}, ...lines.map(l => h('li', {}, l))), h('form', { method: 'dialog' }, h('button', {}, '關閉')));
+  box.onclose = () => box.remove();
+  document.body.append(box);
+  box.showModal();
+}
 const inspector = new Inspector(() => changed(), notify, () => effect);
 const button = (text: string, title: string, onclick: () => void) => h('button', { title, onclick }, text);
 
@@ -63,7 +70,10 @@ file.onchange = async () => {
   if (!f) return;
   try {
     const text = await f.text(), next = parseEffect(text), kept = await readModels(text);
-    load(next); notify(kept ? `已開啟 ${f.name}` : `已開啟 ${f.name}，但瀏覽器無法保存裡面的模型，重新整理後要再開啟一次`);
+    const lost = [...loadProblems()];
+    load(next);
+    if (lost.length) tell(`${f.name}：有 ${lost.length} 項和原本不同`, lost);
+    notify(kept ? `已開啟 ${f.name}` : `已開啟 ${f.name}，但瀏覽器無法保存裡面的模型，重新整理後要再開啟一次`);
   }
   catch (e) { notify(`無法開啟：${e instanceof SyntaxError ? '檔案不是有效的 JSON' : (e as Error).message}`); }
 };
