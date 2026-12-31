@@ -353,7 +353,7 @@ namespace ParticleWeb
             var t = data.textures == null ? null : data.textures.FirstOrDefault(x => x.@ref == reference);
             point = t != null && t.point;
             if (t != null) { file = Safe(t.name, "Texture") + suffix + ".png"; return System.Convert.FromBase64String(t.png); }
-            var m = Regex.Match(reference, "^data:image/(png|jpeg)(;(wrapu|wrapv|filter|mips|cube)=\\w+)*;base64,");
+            var m = Regex.Match(reference, "^data:image/(png|jpeg)(;(wrapu|wrapv|filter|mips|aniso|cube)=\\w+)*;base64,");
             if (!m.Success) throw new Exception("設定檔裡沒有貼圖「" + (reference.Length > 60 ? reference.Substring(0, 60) + "…" : reference) + "」。請在網頁按「匯出 Unity」，不要用「儲存」。");
             file = "Texture" + suffix + (m.Groups[1].Value == "png" ? ".png" : ".jpg");
             return System.Convert.FromBase64String(reference.Substring(m.Length));
@@ -387,6 +387,7 @@ namespace ParticleWeb
                 if (Look("wrapv") is string v) importer.wrapModeV = (TextureWrapMode)Enum.Parse(typeof(TextureWrapMode), v, true);
                 if (Look("filter") is string f) importer.filterMode = (FilterMode)Enum.Parse(typeof(FilterMode), f, true);
                 if (Look("mips") == "0") importer.mipmapEnabled = false;
+                if (Look("aniso") is string a) importer.anisoLevel = int.Parse(a);
                 if (Look("cube") == "1") { importer.textureShape = TextureImporterShape.TextureCube; importer.generateCubemap = TextureImporterGenerateCubemap.AutoCubemap; }
                 importer.SaveAndReimport();
             }

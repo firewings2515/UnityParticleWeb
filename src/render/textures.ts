@@ -120,6 +120,24 @@ function cubeOf(ref: string): THREE.CubeTexture {
   return tex;
 }
 
+/** Where the exporter of Unity keeps the smaller sizes of a PNG: another PNG in the chunk behind the header, all of them side by side. */
+export const hasMips = (ref: string) => ref.startsWith('data:image/png') && atob(ref.slice(ref.indexOf(',') + 1).slice(0, 56)).slice(37, 41) === 'miPs';
+/** A texture with its own smaller sizes. Until they are read there is none. */
+function chainOf(ref: string): THREE.Texture {
+  const tex = new THREE.Texture();
+  tex.flipY = false;
+  fetch(ref).then(r => r.arrayBuffer()).then(async bytes => {
+    const how = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } as const, up = { ...how, imageOrientation: 'flipY' } as const, size = new DataView(bytes).getUint32(33);
+    const [first, rest] = await Promise.all([createImageBitmap(new Blob([bytes], { type: 'image/png' }), up), createImageBitmap(new Blob([bytes.slice(41, 41 + size)], { type: 'image/png' }), how)]);
+    const sizes: Promise<ImageBitmap>[] = [];
+    for (let k = 1, x = 0; x < rest.width; k++) { const w = Math.max(1, first.width >> k), h = Math.max(1, first.height >> k); sizes.push(createImageBitmap(rest, x, 0, w, h, up)); x += w; }
+    tex.mipmaps = [first, ...await Promise.all(sizes)] as unknown as THREE.Texture['mipmaps'];
+    tex.image = first;
+    tex.needsUpdate = true;
+  }).catch(e => onError(`貼圖載入失敗：${e.message}`));
+  return tex;
+}
+
 /** Resolves once every texture has its pixels. */
 export async function texturesReady(refs: string[], data: string[] = []) {
   const ready = (t: THREE.Texture) => { const all = t.image as Shown | Shown[] | null, i = Array.isArray(all) ? all[0] : all; return !!i && i.complete !== false && !!i.width; };
@@ -166,8 +184,9 @@ export function getTexture(ref: string, data = false): THREE.Texture {
   const key = data ? `data|${ref}` : ref, hit = cache.get(key);
   if (hit) return hit;
   if (ref.startsWith(PIXELFX)) return pixelfx(ref);
-  let tex: THREE.Texture;
+  let tex: THREE.Texture, own = false;
   if (lookOf(ref).cube) tex = cubeOf(ref);
+  else if (lookOf(ref).mips && lookOf(ref).filter !== 'Point' && hasMips(ref)) { tex = chainOf(ref); own = true; }
   else if (ref.startsWith('builtin:')) {
     const p = builtin(ref.slice(8));
     if (!p) return white;
@@ -182,7 +201,9 @@ export function getTexture(ref: string, data = false): THREE.Texture {
   const look = lookOf(ref), point = look.filter === 'Point';
   tex.minFilter = look.mips ? point ? THREE.NearestMipmapNearestFilter : look.filter === 'Trilinear' ? THREE.LinearMipmapLinearFilter : THREE.LinearMipmapNearestFilter : point ? THREE.NearestFilter : THREE.LinearFilter;
   tex.magFilter = point ? THREE.NearestFilter : THREE.LinearFilter;
-  tex.generateMipmaps = look.mips;
+  // Going along the longer side also mixes the mipmaps, whatever the filter says.
+  if (look.aniso > 1 && !point) { tex.anisotropy = look.aniso; tex.minFilter = THREE.LinearMipmapLinearFilter; }
+  tex.generateMipmaps = look.mips && !own;
   tex.wrapS = WRAPS[look.wrapU]; tex.wrapT = WRAPS[look.wrapV];
   cache.set(key, tex);
   return tex;

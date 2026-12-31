@@ -629,25 +629,19 @@ namespace ParticleWeb
             return Picture(s.texture, "", part.width == s.texture.width && part.height == s.texture.height ? (RectInt?)null : new RectInt((int)part.x, (int)part.y, Mathf.CeilToInt(part.width), Mathf.CeilToInt(part.height)));
         }
 
-        /// <summary>
-        /// What a shader gets to see of a texture, whatever its import settings make of the file. `kind`: Builder.Normal, Builder.Data, or "" for colours.
-        /// </summary>
-        string Picture(Texture t, string kind, RectInt? part = null)
+        /// <summary>One of the sizes in which a texture is there, as shaders get it.</summary>
+        static Texture2D Level(Texture t, string kind, int level, RectInt from)
         {
-            if (!t) return "";
-            if (t is Cubemap cube) return Sides(cube, kind);
-            if (!(t is Texture2D flat)) { Note("貼圖「" + t.name + "」是 " + t.GetType().Name + "，網頁只支援 2D 貼圖與 Cubemap。"); return ""; }
-            string key = t.GetInstanceID() + kind + part;
-            if (pictures.TryGetValue(key, out var known)) return known;
-            if (GraphicsFormatUtility.IsHDRFormat(t.graphicsFormat)) Note("貼圖「" + t.name + "」是 HDR，超過 1 的亮度會被截掉。");
-            var from = part ?? new RectInt(0, 0, t.width, t.height);
-            var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, kind == "" ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
+            // Drawn at the size of the level, it is that level that gets read.
+            int w = Mathf.Max(1, t.width >> level), h = Mathf.Max(1, t.height >> level);
+            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, kind == "" ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
             var active = RenderTexture.active; bool write = GL.sRGBWrite;
             var filter = t.filterMode;
             var copy = new Texture2D(from.width, from.height, TextureFormat.RGBA32, false, kind != "");
             try
             {
                 GL.sRGBWrite = kind == "" && QualitySettings.activeColorSpace == ColorSpace.Linear;
+                if (level > 0) t.filterMode = FilterMode.Point;
                 Graphics.Blit(t, rt);
                 RenderTexture.active = rt;
                 copy.ReadPixels(new Rect(from.x, from.y, from.width, from.height), 0, 0);
@@ -662,15 +656,85 @@ namespace ParticleWeb
                     }
                     copy.SetPixels32(all);
                 }
+                return copy;
+            }
+            finally { if (level > 0) t.filterMode = filter; GL.sRGBWrite = write; RenderTexture.active = active; RenderTexture.ReleaseTemporary(rt); }
+        }
+
+        /// <summary>Whether the smaller sizes are not what comes of halving the largest: packing changes each of them by itself, and an importer has other ways to make them.</summary>
+        static bool OwnMips(Texture2D t)
+        {
+            if (GraphicsFormatUtility.IsCompressedFormat(t.graphicsFormat)) return true;
+            return AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(t)) is TextureImporter how && (how.mipmapFilter != TextureImporterMipFilter.BoxFilter || how.fadeout || how.mipMapsPreserveCoverage);
+        }
+
+        /// <summary>All smaller sizes side by side, along the upper edge.</summary>
+        static Texture2D Smaller(Texture2D t, string kind)
+        {
+            int wide = 0; for (int k = 1; k < t.mipmapCount; k++) wide += Mathf.Max(1, t.width >> k);
+            int high = Mathf.Max(1, t.height >> 1), x = 0;
+            var all = new Texture2D(wide, high, TextureFormat.RGBA32, false, kind != "");
+            all.SetPixels32(new Color32[wide * high]);
+            for (int k = 1; k < t.mipmapCount; k++)
+            {
+                int w = Mathf.Max(1, t.width >> k), h = Mathf.Max(1, t.height >> k);
+                var one = Level(t, kind, k, new RectInt(0, 0, w, h));
+                all.SetPixels32(x, high - h, w, h, one.GetPixels32()); x += w;
+                UnityEngine.Object.DestroyImmediate(one);
+            }
+            return all;
+        }
+
+        /// <summary>A PNG with another one in a chunk of its own behind the header, which programs that do not know it skip.</summary>
+        static byte[] With(byte[] png, byte[] inside)
+        {
+            const int Header = 33;
+            var chunk = new byte[inside.Length + 12];
+            void Put(int at, uint v) { for (int i = 0; i < 4; i++) chunk[at + i] = (byte)(v >> (24 - 8 * i)); }
+            Put(0, (uint)inside.Length);
+            Encoding.ASCII.GetBytes("miPs").CopyTo(chunk, 4);
+            inside.CopyTo(chunk, 8);
+            uint crc = 0xffffffff;
+            for (int i = 4; i < inside.Length + 8; i++) { crc ^= chunk[i]; for (int k = 0; k < 8; k++) crc = (crc & 1) != 0 ? crc >> 1 ^ 0xedb88320 : crc >> 1; }
+            Put(inside.Length + 8, ~crc);
+            return png.Take(Header).Concat(chunk).Concat(png.Skip(Header)).ToArray();
+        }
+
+        /// <summary>The Aniso Level that counts. The quality level of the project may switch it off, or force it: then every texture gets at least 9 (measured).</summary>
+        static int Aniso(Texture t)
+        {
+            var how = QualitySettings.anisotropicFiltering;
+            if (how == AnisotropicFiltering.Disable || t.filterMode == FilterMode.Point || t.anisoLevel < 1) return 1;
+            return Mathf.Clamp(how == AnisotropicFiltering.ForceEnable ? Mathf.Max(9, t.anisoLevel) : t.anisoLevel, 1, 16);
+        }
+        /// <summary>
+        /// What a shader gets to see of a texture, whatever its import settings make of the file. `kind`: Builder.Normal, Builder.Data, or "" for colours.
+        /// </summary>
+        string Picture(Texture t, string kind, RectInt? part = null)
+        {
+            if (!t) return "";
+            if (t is Cubemap cube) return Sides(cube, kind);
+            if (!(t is Texture2D flat)) { Note("貼圖「" + t.name + "」是 " + t.GetType().Name + "，網頁只支援 2D 貼圖與 Cubemap。"); return ""; }
+            string key = t.GetInstanceID() + kind + part;
+            if (pictures.TryGetValue(key, out var known)) return known;
+            if (GraphicsFormatUtility.IsHDRFormat(t.graphicsFormat)) Note("貼圖「" + t.name + "」是 HDR，超過 1 的亮度會被截掉。");
+            var from = part ?? new RectInt(0, 0, t.width, t.height);
+            var filter = t.filterMode;
+            Texture2D copy = null, smaller = null;
+            try
+            {
+                copy = Level(t, kind, 0, from);
                 if (t.wrapModeU == TextureWrapMode.MirrorOnce || t.wrapModeV == TextureWrapMode.MirrorOnce) Note("貼圖「" + t.name + "」的 Wrap Mode 是 Mirror Once，網頁以 Clamp 顯示。");
                 var look = new StringBuilder("data:image/png");
                 if (t.wrapModeU != TextureWrapMode.Repeat) look.Append(";wrapu=" + t.wrapModeU.ToString().ToLowerInvariant());
                 if (t.wrapModeV != TextureWrapMode.Repeat) look.Append(";wrapv=" + t.wrapModeV.ToString().ToLowerInvariant());
                 if (filter != FilterMode.Bilinear) look.Append(";filter=" + filter.ToString().ToLowerInvariant());
                 if (flat.mipmapCount <= 1) look.Append(";mips=0");
-                return pictures[key] = look + ";base64," + Convert.ToBase64String(copy.EncodeToPNG());
+                if (part == null && filter != FilterMode.Point && flat.mipmapCount > 1 && OwnMips(flat)) smaller = Smaller(flat, kind);
+                if (Aniso(t) > 1) look.Append(";aniso=" + Aniso(t));
+                return pictures[key] = look + ";base64," + Convert.ToBase64String(smaller ? With(copy.EncodeToPNG(), smaller.EncodeToPNG()) : copy.EncodeToPNG());
             }
-            finally { GL.sRGBWrite = write; RenderTexture.active = active; RenderTexture.ReleaseTemporary(rt); UnityEngine.Object.DestroyImmediate(copy); }
+            finally { UnityEngine.Object.DestroyImmediate(copy); UnityEngine.Object.DestroyImmediate(smaller); }
         }
 
         /// <summary>The sides of a cube in a row, +X, -X, +Y, -Y, +Z, -Z, as the importer of textures takes them too.</summary>

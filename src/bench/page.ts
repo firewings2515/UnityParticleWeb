@@ -86,7 +86,8 @@ async function main() {
   for (const c of cases) {
     if (only && !new RegExp(only).test(c.id)) continue;
     const u = report.results.find(r => r.id === c.id);
-    if (!u) continue;
+    // How a texture is packed is only known to what Unity exports.
+    if (!u || !trip && c.id.endsWith('-dxt')) continue;
     summary.textContent = `比對中：${c.title}`;
     // The same case after a round through Unity: what the exporter of unity-package makes of it (docs/BENCH.md).
     if (trip) {

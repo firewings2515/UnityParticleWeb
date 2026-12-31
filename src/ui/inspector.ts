@@ -577,6 +577,7 @@ export class Inspector {
       return box;
     };
     return h('div', {}, row(label, b), row('　Wrap U / V', h('div', { className: 'control' }, pick('Wrap U', WRAP_MODES, look.wrapU, wrapU => ({ wrapU })), pick('Wrap V', WRAP_MODES, look.wrapV, wrapV => ({ wrapV }))), '和 Unity 貼圖匯入設定的 Wrap Mode 相同'),
-      row('　Filter', h('div', { className: 'control' }, pick('Filter Mode', FILTER_MODES, look.filter, filter => ({ filter })), pick('Mipmap', ['Mipmap', 'No Mipmap'] as const, look.mips ? 'Mipmap' : 'No Mipmap', v => ({ mips: v === 'Mipmap' }))), '和 Unity 貼圖匯入設定的 Filter Mode、Generate Mipmap 相同'));
+      row('　Filter', h('div', { className: 'control' }, pick('Filter Mode', FILTER_MODES, look.filter, filter => ({ filter })), pick('Mipmap', ['Mipmap', 'No Mipmap'] as const, look.mips ? 'Mipmap' : 'No Mipmap', v => ({ mips: v === 'Mipmap' }))), '和 Unity 貼圖匯入設定的 Filter Mode、Generate Mipmap 相同'),
+      row('　Aniso Level', h('div', { className: 'control' }, pick('Aniso Level', [...new Set([1, 2, 4, 8, 9, 16, look.aniso])].sort((x, y) => x - y).map(String), String(look.aniso), v => ({ aniso: Number(v) }))), '斜著看時的清晰度，Point 沒有作用。Unity 專案的畫質等級若設成 Forced On，每張貼圖至少是 9'));
   }
 }

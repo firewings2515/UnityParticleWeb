@@ -94,8 +94,8 @@ export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), str
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
 
-export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig, wall: () => ParticleSystemConfig, maps: { LETTER: string; RAMP: string; BUMPS: string; NOISE: string; SIX: string }, oblique: BenchCase['camera'], roll: BenchCase['camera']) {
-  const G = '自訂 Shader', { LETTER, RAMP, BUMPS, NOISE, SIX } = maps;
+export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig, wall: () => ParticleSystemConfig, maps: { LETTER: string; BUSY: string; RAMP: string; BUMPS: string; NOISE: string; SIX: string }, oblique: BenchCase['camera'], roll: BenchCase['camera']) {
+  const G = '自訂 Shader', { LETTER, BUSY, RAMP, BUMPS, NOISE, SIX } = maps;
   const look = (m: MaterialConfig, source: string, v: Values) => { m.shader = nameOf(source); m.properties = values(v); };
   const draw = (source: string, v: Values, edit: Edit = () => {}) => one(s => { look(s.renderer.material, source, v); edit(s); });
   const send = (...list: VertexStream[]): Edit => s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Color', 'UV', ...list]; };
@@ -257,6 +257,12 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   // The sign with which bitangents are made.
   for (const [id, edit] of [['plain', scale(1.2, 0.8, 1.1)], ['scale-x', scale(-1.2, 0.8, 1.1)], ['scale-xy', scale(-1.2, -0.8, 1.1)], ['flip', all(scale(1.2, 0.8, 1.1), s => { s.renderer.flip = xyz(1, 0, 0); })]] as const) for (const mode of ['Mesh', 'Billboard'] as const) for (const space of ['Local', 'World'] as const)
     add(`shader-parity-${id}-${mode.toLowerCase()}-${space.toLowerCase()}`, G, `unity_WorldTransformParams.w，${id}，${mode}，${space}`, [draw(STREAMS_PARITY, { _Which: 3, _Scale: [1, 1, 1, 1], _Bias: [0, 0, 0, 0], _Cull: 0 }, all(busy, s => { Object.assign(s.renderer, { renderMode: mode, mesh: BALL }); s.main.simulationSpace = space; }, edit))], [1]);
+  // Seen from the side. Where it says forced, the quality level of the project asks for it on every texture.
+  for (const filter of ['Bilinear', 'Trilinear', 'Point'] as const) for (const mips of [true, false]) for (const [aniso, forced] of [[1, false], [2, false], [3, false], [8, false], [16, false], [9, true]] as const)
+    add(`shader-aniso-${filter.toLowerCase()}${mips ? '' : '-flat'}-${aniso}${forced ? '-forced' : ''}`, G, `Aniso Level ${aniso}，${filter}${mips ? '' : '，沒有 Mipmap'}${forced ? '，畫質強制開啟' : ''}`, [draw(sheetShader, { _MainTex: { map: withLook(LETTER, { filter, mips, aniso }), st: [9, 9, 0, 0] } }, s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Quad' }); Object.assign(s.main, { startSpeed: constant(0), startSize: constant(7), startRotation3D: true, startRotationX: constant(78), startRotationY: constant(0), startRotation: constant(20) }); })], [1]);
+  // Packed as projects have them: the smaller pictures are made before that, not of what comes out.
+  for (const [id, x, st] of [['near', 0, 1], ['far', 0, 5], ['side', 70, 3]] as const) for (const forced of [false, true]) for (const packed of [true, false])
+    add(`shader-packing-${id}${forced ? '-forced' : ''}${packed ? '-dxt' : ''}`, G, `${packed ? '壓縮' : '沒有壓縮'}的貼圖，${id}${forced ? '，畫質強制開啟' : ''}`, [draw(sheetShader, { _MainTex: { map: withLook(BUSY, { aniso: forced ? 9 : 1 }), st: [st, st, 0, 0] } }, s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Quad' }); Object.assign(s.main, { startSpeed: constant(0), startSize: constant(4), startRotation3D: true, startRotationX: constant(x), startRotationY: constant(0), startRotation: constant(20) }); })], [1]);
   // Custom Vertex Streams switched off again: the list is still there, and scripts see it.
   for (const [left, list] of [['frame', ['Position', 'Color', 'UV', 'AnimFrame']], ['more', ['Position', 'Normal', 'Color', 'UV', 'UV2', 'Custom1XYZW', 'Tangent']], ['few', ['Position']]] as [string, VertexStream[]][])
     for (const [id, mode, mesh] of [['billboard', 'Billboard', ''], ['mesh', 'Mesh', ODD.painted], ['own', 'Mesh', ODD.own], ['bare', 'Mesh', ODD.bare]] as const) for (const sheet of [false, true]) for (const [name, which] of [['normal', 0], ['tangent', 1], ['color', 2], ['uv0', 3], ['uv1', 4]] as const) for (const last of [0, 1])

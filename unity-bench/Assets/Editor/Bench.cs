@@ -153,7 +153,7 @@ public static class Bench
         foreach (var c in file.cases.Where(c => string.IsNullOrEmpty(c.prefab) && System.Text.RegularExpressions.Regex.IsMatch(c.id, only)))
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            try { Exporter.Export(Build(c)[0].transform.root.gameObject, Path.Combine(folder, c.id + ".json")); done++; }
+            try { var top = Build(c)[0].transform.root.gameObject; Read(c, top); Exporter.Export(top, Path.Combine(folder, c.id + ".json")); done++; }
             catch (Exception e) { Debug.Log("BENCH error CS: " + c.id + ": " + e.ToString().Replace("\n", " | ")); }
         }
         Debug.Log("BENCH trip done: " + done);
@@ -318,8 +318,22 @@ public static class Bench
     }
 
     /// <summary>Meshes as an imported model without Read/Write has them.</summary>
+    /// <summary>What lies in the project and not in the effect: how textures are packed, and what the quality level says about them.</summary>
+    static void Read(Case c, GameObject top)
+    {
+        bool forced = c.id.Contains("-forced"), packed = c.id.EndsWith("-dxt"), packing = c.id.StartsWith("shader-packing-");
+        QualitySettings.anisotropicFiltering = forced ? AnisotropicFiltering.ForceEnable : AnisotropicFiltering.Enable;
+        if (!forced && !packing) return;
+        foreach (var t in top.GetComponentsInChildren<ParticleSystemRenderer>(true).Where(r => r.sharedMaterial).SelectMany(r => r.sharedMaterial.GetTexturePropertyNames().Select(r.sharedMaterial.GetTexture)).Where(t => t).Distinct())
+        {
+            // The cases share the picture.
+            if (packing && AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(t)) is TextureImporter how) { how.textureCompression = packed ? TextureImporterCompression.Compressed : TextureImporterCompression.Uncompressed; how.anisoLevel = 1; how.SaveAndReimport(); }
+            if (forced) t.anisoLevel = 1;
+        }
+    }
     static void Seal(Case c, GameObject top)
     {
+        Read(c, top);
         if (c.id.EndsWith("-ticked")) foreach (var r in top.GetComponentsInChildren<ParticleSystemRenderer>(true)) if (r.sharedMaterial) r.sharedMaterial.enableInstancing = true;
         if (c.id.EndsWith("-sealed")) foreach (var r in top.GetComponentsInChildren<ParticleSystemRenderer>(true)) if (r.mesh) { var m = UnityEngine.Object.Instantiate(r.mesh); m.UploadMeshData(true); r.mesh = m; }
     }

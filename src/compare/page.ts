@@ -19,6 +19,7 @@ import { setProcessor, type Processor } from '../core/reciprocal';
 import { judge, processorOf, VERDICTS, type Judgement, type Off } from './births';
 import { parseCapture, plainOf, Playback, Reference, tally, type Tally } from './playback';
 import { ReplaySim, wantsExtras } from './replay';
+import { apart, GROUPS, type Apart } from './numbers';
 import { boundsView, heatMap, LIMIT, matchLayers } from './tools';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -112,13 +113,13 @@ function build(effect: EffectFile) {
   if (!replay) ParticleSim.link(effect.systems, clock.sims);
   layer.value = '-1';
   const cells = layerTable(effect, running.map(r => r.sim), seeds, match);
-  let count: ReturnType<typeof tally> | null = null, why: ReturnType<typeof judge> | null = null;
+  let count: ReturnType<typeof tally> | null = null, why: ReturnType<typeof judge> | null = null, numbers: ReturnType<typeof apart> | null = null;
   if (notes) {
     // Always of the simulation, also while the recorded particles are shown.
     const others = effect.systems.map((cfg, i) => new ParticleSim(cfg, seeds[i], places[i]));
     ParticleSim.link(effect.systems, others);
     count = tally(others, reference!.clip.fps, notes, match);
-    if (reference!.clip.tape) why = judge(effect.systems, places, seeds, reference!.clip.tape, match);
+    if (reference!.clip.tape) { why = judge(effect.systems, places, seeds, reference!.clip.tape, match); numbers = apart(effect.systems, places, seeds, reference!.clip.tape, match); }
   }
   return {
     effect,
@@ -126,6 +127,7 @@ function build(effect: EffectFile) {
     work() {
       for (const until = performance.now() + 6; count && performance.now() < until;) { const r = count.next(); if (r.done) { count = null; cells.whole(r.value); } }
       for (const until = performance.now() + 6; !count && why && performance.now() < until;) { const r = why.next(); if (r.done) { why = null; cells.why(r.value, reference!.clip.tape!.steps); } }
+      for (const until = performance.now() + 6; !count && !why && numbers && performance.now() < until;) { const r = numbers.next(); if (r.done) { numbers = null; cells.numbers(r.value); } }
     },
     dispose() { for (const r of running) { r.view.dispose(); r.box?.dispose(); viewport.scene.remove(r.view.object); if (r.box) viewport.scene.remove(r.box.view.object); } },
     draw(image?: ImageBitmap) {
@@ -194,7 +196,7 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
   if (magenta.length) table.append(h('p', {}, '以下圖層的 shader 不能用，網頁畫成洋紅色；它們的顏色差異不是模擬誤差，粒子數仍可比較：'), ...[...new Set(magenta)].map(t => h('p', {}, t)));
   if (without.length) table.append(h('p', {}, '特效裡有、錄製檔裡沒有的圖層（回放時仍由網頁模擬）：' + without.join('、')));
   if (poor.length) table.append(h('p', {}, 'Unity 沒有給出 Custom Data 等頂點資料的圖層（回放時由網頁計算）：' + poor.join('、')));
-  const note = h('p'), ties = h('div');
+  const note = h('p'), ties = h('div'), values = h('div', {}, ...tape ? [h('p', {}, '粒子數值：計算中')] : []);
   for (const [what, name, setting] of [['depth', '場景深度', 'URP Asset 或相機的 Depth Texture，以及 Universal Renderer 的 Depth Texture Mode 是否為 After Opaques'], ['opaque', '場景顏色', 'URP Asset 或相機的 Opaque Texture']] as const) {
     const who = readers(effect, what); if (!who.length) continue;
     const maps = reference?.clip.notes?.maps, known = maps?.[what] ?? -1, plain = plainOf(maps, what) === 'black' ? '黑色' : '灰色';
@@ -217,7 +219,7 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
     const who = [...new Set(asked.filter(a => a.name === name).map(a => a.layer))].join('、'), found = set?.find(g => g.name === name);
     table.append(h('p', {}, `${who} 的 shader 會讀 ${name}，它不在 Properties 裡，只有腳本能設定。${found ? (found.value.length ? `錄製時是 ${found.value.map(v => +v.toFixed(4)).join('、')}，網頁照著用。` : '錄製時是一張貼圖，網頁沒有這張圖，結果會不同。') : set ? '錄製時沒有設定，兩邊都是 0。' : '網頁當成 0；專案有設定的話會不同，請更新套件後重新錄製。'}`));
   }
-  table.append(note, ties);
+  table.append(values, note, ties);
   let shownTies = '';
   function differs() {
     const odd = layers ? effect.systems.filter((_, i) => match[i] >= 0 && layers[match[i]].shown === excluded.has(i)).map(s => s.name) : [];
@@ -249,6 +251,12 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
       }
     },
     /** By the particles themselves, at every step of the simulation: a picture is only taken every so often, and what differs between two of them does not show there. */
+    /** Whether other random numbers explain what differs between the particles of both sides. */
+    numbers(list: (Apart[] | null)[]) {
+      const round = (v: number) => +v.toPrecision(3);
+      values.replaceChildren(h('p', {}, '粒子數值，網頁自己的模擬和 Unity 比（換 16 個 Seed 重跑，看差異是不是亂數造成的）：'), ...list.flatMap((l, i) => l ? [h('p', {}, `${effect.systems[i].name}：` + l.map((a, g) => GROUPS[g] + (a.verdict === 'same' ? '相同' : a.verdict === 'chance' ? '只有亂數不同，範圍相符'
+        : a.verdict === 'outside' ? `超出亂數範圍（${round(a.off * 100)}% 的值，第 ${a.step} 步起），請回報` : `不受亂數影響卻不同（最多差 ${round(a.off)}，第 ${a.step} 步起），是模擬的誤差，請回報`)).join('；'))] : []));
+    },
     why(list: (Judgement | null)[], steps: number) {
       const at = (o: Off) => o.first < 0 ? '—' : `第 ${o.first} 步（Web ${o.at[0]}、Unity ${o.at[1]}）`, sign = (n: number) => (n > 0 ? '+' : '') + n;
       for (const r of rows) {

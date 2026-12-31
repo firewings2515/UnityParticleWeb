@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { defaultSystem, loadProblems, makeEffect, parseEffect } from '../src/core/defaults';
 import { getMesh } from '../src/core/meshes';
 import { IMAGE_REF, lookOf, withLook } from '../src/core/textureRef';
+import { hasMips } from '../src/render/textures';
 
 const PNG = 'data:image/png;base64,AAAA';
 describe('Texture settings in a reference', () => {
   it('goes there and back, and says nothing about the defaults', () => {
     const all = withLook(PNG, { wrapU: 'Clamp', wrapV: 'MirrorOnce', filter: 'Point', mips: false });
     expect(all).toBe('data:image/png;wrapu=clamp;wrapv=mirroronce;filter=point;mips=0;base64,AAAA');
-    expect(lookOf(all)).toEqual({ wrapU: 'Clamp', wrapV: 'MirrorOnce', filter: 'Point', mips: false, cube: false });
+    expect(lookOf(all)).toEqual({ wrapU: 'Clamp', wrapV: 'MirrorOnce', filter: 'Point', mips: false, aniso: 1, cube: false });
     expect(lookOf(withLook(PNG, { cube: true })).cube).toBe(true);
     expect(IMAGE_REF.test(all)).toBe(true);
     expect(withLook(all, { wrapU: 'Repeat', wrapV: 'Repeat', filter: 'Bilinear', mips: true })).toBe(PNG);
@@ -47,4 +48,15 @@ it('keeps the vertices of a mesh from the exporter as they are', () => {
   expect(m.positions.map(v => v + 0)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0, -9, 9, 9]);
   expect(m.triangles).toEqual([2, 1, 0]);
   expect(m.colors).toEqual([1, 0, 0, 0.5, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1]);
+});
+
+it('carries the Aniso Level that counts, from 1 to 16', () => {
+  const ref = withLook(PNG, { aniso: 9 });
+  expect(ref).toBe('data:image/png;aniso=9;base64,AAAA'); expect(IMAGE_REF.test(ref)).toBe(true); expect(lookOf(ref).aniso).toBe(9);
+  expect(withLook(ref, { aniso: 1 })).toBe(PNG);
+  for (const bad of ['0', '1', '17', '99']) expect(IMAGE_REF.test(PNG.replace(';base64', `;aniso=${bad};base64`))).toBe(false);
+});
+it('tells a PNG that brings its smaller sizes', () => {
+  const png = (type: string) => `data:image/png;aniso=9;base64,${btoa(`\x89PNG\r\n\x1a\n\0\0\0\rIHDR${'\0'.repeat(17)}\0\0\0\0${type}\0\0\0\0\0\0\0\0`)}`;
+  expect(hasMips(png('miPs'))).toBe(true); expect(hasMips(png('IDAT'))).toBe(false); expect(hasMips('builtin:Ring')).toBe(false); expect(hasMips(PNG)).toBe(false);
 });
