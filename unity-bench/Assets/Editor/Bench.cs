@@ -161,6 +161,7 @@ public static class Bench
     }
 
     /// <summary>Tries the recorder of unity-package on some cases, outside and in Play mode: Bench/record/<id>-edit.bin and -play.bin.</summary>
+    static string Streams(ParticleSystem p) { using (var o = new SerializedObject(p.GetComponent<ParticleSystemRenderer>())) return o.FindProperty("m_UseCustomVertexStreams").boolValue + "/" + o.FindProperty("m_UseCustomTrailVertexStreams")?.boolValue; }
     public static void Record()
     {
         var file = Load("cases.json");
@@ -182,9 +183,9 @@ public static class Bench
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var o = For(c, "edit");
-            var before = o.effect.GetComponentsInChildren<ParticleSystem>(true).Select(p => p.randomSeed + "/" + p.useAutoRandomSeed + "/" + p.main.cullingMode).ToArray();
+            var before = o.effect.GetComponentsInChildren<ParticleSystem>(true).Select(p => p.randomSeed + "/" + p.useAutoRandomSeed + "/" + p.main.cullingMode + "/" + Streams(p)).ToArray();
             Debug.Log("BENCH recorded " + Recorder.Record(o));
-            var after = o.effect.GetComponentsInChildren<ParticleSystem>(true).Select(p => p.randomSeed + "/" + p.useAutoRandomSeed + "/" + p.main.cullingMode).ToArray();
+            var after = o.effect.GetComponentsInChildren<ParticleSystem>(true).Select(p => p.randomSeed + "/" + p.useAutoRandomSeed + "/" + p.main.cullingMode + "/" + Streams(p)).ToArray();
             if (!o.effect.activeSelf || !before.SequenceEqual(after) || EditorSceneManager.GetActiveScene().rootCount != 3 || File.Exists(o.file + ".part")) Debug.Log("BENCH error CS: " + c.id + " left the scene changed, active " + o.effect.activeSelf + ", roots " + EditorSceneManager.GetActiveScene().rootCount);
         }
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -192,18 +193,20 @@ public static class Bench
         EditorSettings.enterPlayModeOptionsEnabled = true;
         EditorSettings.enterPlayModeOptions = EnterPlayModeOptions.DisableDomainReload | EnterPlayModeOptions.DisableSceneReload;
         int next = 0, warmup = 5;
-        GameObject was = null, eye = null;
+        GameObject was = null, eye = null; string[] kept = null;
+        string[] Kept(GameObject g) => g.GetComponentsInChildren<ParticleSystem>(true).Select(Streams).ToArray();
         Recorder.Options ready = null;
         BenchRunner.Tick = () =>
         {
             if (warmup-- > 0 || Recorder.Busy) return;
             if (ready != null) { var o = ready; ready = null; Recorder.RecordPlaying(o, (made, e) => Debug.Log("BENCH recorded " + (e == null ? made : "error CS: " + e))); return; }
+            if (was && !kept.SequenceEqual(Kept(was))) Debug.Log("BENCH error CS: " + was.name + " left Custom Vertex Streams changed");
             if (was) UnityEngine.Object.DestroyImmediate(was);
             if (eye) UnityEngine.Object.DestroyImmediate(eye);
             foreach (var l in UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None)) UnityEngine.Object.DestroyImmediate(l.gameObject);
             if (next == cases.Length) { BenchRunner.Tick = null; Debug.Log("BENCH done, step back to " + Time.captureDeltaTime); EditorApplication.Exit(0); return; }
             ready = For(cases[next++], "play");
-            was = ready.effect; eye = ready.camera.gameObject;
+            was = ready.effect; kept = Kept(was); eye = ready.camera.gameObject;
             // Unity takes in new surroundings a frame late.
             warmup = 3;
         };
@@ -293,6 +296,7 @@ public static class Bench
     static void Surround(string how)
     {
         if (how == "gradient") { RenderSettings.ambientMode = AmbientMode.Trilight; RenderSettings.ambientSkyColor = new Color(0.3f, 0.5f, 0.9f); RenderSettings.ambientEquatorColor = new Color(0.8f, 0.4f, 0.2f); RenderSettings.ambientGroundColor = new Color(0.1f, 0.5f, 0.1f); }
+        if (how == "dark") foreach (var l in UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None)) UnityEngine.Object.DestroyImmediate(l.gameObject);
         if (how == "warm") { var l = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None)[0]; l.useColorTemperature = true; l.colorTemperature = 3500; l.intensity = 2; }
         if (how == "sky")
         {
@@ -316,6 +320,7 @@ public static class Bench
     /// <summary>Meshes as an imported model without Read/Write has them.</summary>
     static void Seal(Case c, GameObject top)
     {
+        if (c.id.EndsWith("-ticked")) foreach (var r in top.GetComponentsInChildren<ParticleSystemRenderer>(true)) if (r.sharedMaterial) r.sharedMaterial.enableInstancing = true;
         if (c.id.EndsWith("-sealed")) foreach (var r in top.GetComponentsInChildren<ParticleSystemRenderer>(true)) if (r.mesh) { var m = UnityEngine.Object.Instantiate(r.mesh); m.UploadMeshData(true); r.mesh = m; }
     }
 

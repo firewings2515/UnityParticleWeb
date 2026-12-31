@@ -32,7 +32,7 @@ async function pack(ref: string): Promise<PackedTexture | null> {
 
 /** Meshes that Unity does not have itself. */
 export const packMeshes = (systems: ParticleSystemConfig[]): ({ ref: string; tangents: number[] } & MeshData)[] =>
-  [...new Set(systems.flatMap(meshes))].filter(ref => !ref.startsWith('builtin:')).map(ref => ({ ref, ...getMesh(ref), tangents: tangents(getMesh(ref)) }));
+  [...new Set(systems.flatMap(meshes))].filter(ref => !ref.startsWith('builtin:')).map(ref => ({ ref, ...getMesh(ref), tangents: tangents(getMesh(ref)), ...(getMesh(ref).bare ? { normals: [] } : {}) }));
 
 /** What Unity needs of the models: everything, but only the clips that play. */
 export const packModels = (systems: ParticleSystemConfig[], whole: boolean) => {

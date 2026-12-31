@@ -70,12 +70,18 @@ export class ParticleView {
     this.mesh.geometry.dispose();
     const g = new THREE.InstancedBufferGeometry();
     if (this.shape) {
-      const m = getMesh(this.shape), index: number[] = [];
+      const m = getMesh(this.shape), index: number[] = [], own = tangents(m);
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(m.positions), 3));
       g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(m.uvs), 2));
-      if (m.uvs2) g.setAttribute('uv1', new THREE.BufferAttribute(new Float32Array(m.uvs2), 2));
-      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(m.normals), 3));
-      g.setAttribute('tangent', new THREE.BufferAttribute(new Float32Array(tangents(m)), 4));
+      const n = m.positions.length / 3, second = m.uvs2 ?? m.uvs, third = m.uvs3 ?? m.uvs, fourth = m.uvs4 ?? m.uvs, sets = new Float32Array(n * 4), more = new Float32Array(n * 4);
+      const byte = (i: number) => (m.colors ? Math.round(Math.min(1, Math.max(0, m.colors[i])) * 255) : 255);
+      for (let i = 0; i < n; i++) {
+        sets.set([second[i * 2], second[i * 2 + 1], third[i * 2], third[i * 2 + 1]], i * 4);
+        more.set([fourth[i * 2], fourth[i * 2 + 1], byte(i * 4) * 256 + byte(i * 4 + 1), byte(i * 4 + 2) * 256 + byte(i * 4 + 3)], i * 4);
+      }
+      g.setAttribute('iSets', new THREE.BufferAttribute(sets, 4)); g.setAttribute('iMore', new THREE.BufferAttribute(more, 4));
+      g.setAttribute('normal', new THREE.BufferAttribute(m.bare ? new Float32Array(n * 3) : new Float32Array(m.normals), 3));
+      g.setAttribute('tangent', new THREE.BufferAttribute(new Float32Array(own.length ? own : Array.from({ length: m.positions.length / 3 }, () => [1, 0, 0, 2]).flat()), 4));
       // Unity's front faces are clockwise.
       for (let i = 0; i < m.triangles.length; i += 3) index.push(m.triangles[i], m.triangles[i + 2], m.triangles[i + 1]);
       g.setIndex(index);

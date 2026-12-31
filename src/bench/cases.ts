@@ -32,7 +32,7 @@ export interface BenchCase {
   /** URP copies the depth only after what is transparent, which then cannot read it; the colours of the scene are not asked for at all. */
   late?: boolean;
   /** Other light from everywhere than one colour, see Surround() in Bench.cs. */
-  around?: 'gradient' | 'custom' | 'sky' | 'warm';
+  around?: 'gradient' | 'custom' | 'sky' | 'warm' | 'dark';
   /** PixelFX id: Unity plays the package's own prefab instead of `systems`. */
   prefab: string;
   /** The whole effect goes this way: velocity * t + acceleration * t * t. */

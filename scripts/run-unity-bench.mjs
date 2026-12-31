@@ -4,6 +4,7 @@
 //   npm run bench:unity -- stretch      only cases whose id matches this regular expression (results.json then holds only those)
 //   npm run bench:unity -- --record fire  tries the recorder of unity-package on these cases: Bench/record/*.bin
 //   npm run bench:unity -- --trip mesh    from the web to Unity and back with the exporter of unity-package: Bench/trip/*.json, then /bench.html?trip
+//   UNITY_ARGS=-force-d3d11             further arguments for Unity, such as another graphics API
 //   BENCH_SAMPLES=1                     also the shaders of others in external/samples.json (docs/BENCH.md)
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ const run = (cmd, args, env = {}) => spawnSync(cmd, args, { stdio: 'inherit', en
 const own = { '--record': 'Record', '--trip': 'Trip' }[process.argv[2]], only = process.argv[own ? 3 : 2] ?? '';
 if (run(process.execPath, [fileURLToPath(new URL('export-bench.mjs', import.meta.url))], { BENCH_ONLY: only })) process.exit(1);
 const unity = (method, env) => {
-  const log = `${project}/Logs/${method}.log`, code = run(exe, ['-batchmode', ...(method === 'Setup' ? ['-quit'] : []), '-projectPath', project, '-executeMethod', `Bench.${method}`, '-logFile', log], env);
+  const log = `${project}/Logs/${method}.log`, code = run(exe, ['-batchmode', ...(method === 'Setup' ? ['-quit'] : []), ...(process.env.UNITY_ARGS?.split(' ') ?? []), '-projectPath', project, '-executeMethod', `Bench.${method}`, '-logFile', log], env);
   const lines = readFileSync(log, 'utf8').split('\n').filter(l => /error CS|^BENCH/.test(l));
   console.log(`${method}：結束碼 ${code}\n${[...new Set(lines)].slice(0, 20).join('\n')}`);
   if (code) { console.error(`失敗，記錄檔在 ${log}`); process.exit(code); }

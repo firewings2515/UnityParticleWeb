@@ -154,7 +154,7 @@ float4x4 unity_ObjectToWorld, unity_WorldToObject;
 static const float4x4 unity_ObjectToWorld = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 static const float4x4 unity_WorldToObject = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 #endif
-static const float4 unity_WorldTransformParams = { 0, 0, 0, 1 };
+float4 unity_WorldTransformParams;
 float4x4 unity_CameraProjection, unity_CameraInvProjection, unity_CameraToWorld, unity_WorldToCamera;
 static const float4 unity_FogColor = { 0.2140411, 0.2140411, 0.2140411, 1 };
 static const float4 unity_FogParams = { 0, 0, 0, 0 };
@@ -187,7 +187,7 @@ float4x4 GetWorldToHClipMatrix() { return UNITY_MATRIX_VP; }
 float4x4 GetViewToHClipMatrix() { return UNITY_MATRIX_P; }
 float3 GetAbsolutePositionWS(float3 p) { return p; }
 float3 GetCameraRelativePositionWS(float3 p) { return p; }
-float GetOddNegativeScale() { return 1.0; }
+float GetOddNegativeScale() { return unity_WorldTransformParams.w; }
 
 #ifdef HZ_INSTANCED
 float3 TransformObjectToWorld(float3 p) { return mul(unity_ObjectToWorld, float4(p, 1.0)).xyz; }

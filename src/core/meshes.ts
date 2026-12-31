@@ -4,6 +4,11 @@ import type { Vec3 } from './types';
 export interface MeshData { name: string; positions: number[]; normals: number[]; uvs: number[]; triangles: number[];
   /** A second set, if there is one that differs. Only Unity's own cube has it here. */
   uvs2?: number[];
+  uvs3?: number[]; uvs4?: number[];
+  /** Its own, four per vertex, or none at all if empty. Not given: worked out, see tangents(). */
+  tangents?: number[];
+  /** It came without normals; those here are from its faces. */
+  bare?: boolean;
   /** Four per vertex, 0..1. */
   colors?: number[];
   /** First triangle of each submesh, if there is more than one. */
@@ -160,6 +165,18 @@ export function parseObj(text: string, name: string): MeshData {
       if (m.positions.length / 3 > MAX_VERTICES) throw new Error(`模型超過 ${MAX_VERTICES} 個頂點，請先簡化`);
     }
   }
+  if (ordered) {
+    // What the format has no place for stands in comments, in Unity's own axes.
+    const more = (tag: string, size: number) => {
+      const out: number[] = [];
+      for (const [, rest] of text.matchAll(new RegExp(`^#${tag} (.*)$`, 'gm'))) { const n = rest.trim().split(/\s+/).map(Number); if (n.length !== size || n.some(x => !Number.isFinite(x))) throw new Error('OBJ 檔案的數值有錯'); out.push(...n); }
+      if (out.length && out.length !== v.length * size) throw new Error('OBJ 檔案的頂點資料不完整');
+      return out;
+    };
+    if (/^#no tangents/m.test(text)) m.tangents = []; else { const t = more('t', 4); if (t.length) m.tangents = t; }
+    for (const k of [2, 3, 4] as const) { const uv = more(`uv${k}`, 2); if (uv.length) m[`uvs${k}`] = uv; }
+    if (!vn.length) m.bare = true;
+  }
   const starts: number[] = [];
   for (const list of parts.values()) { starts.push(m.triangles.length / 3); for (const i of list) m.triangles.push(i); }
   if (starts.length > 1) m.groups = starts;
@@ -235,6 +252,7 @@ export function submeshSize(m: MeshData, index: number): MeshSize {
 const cachedTangents = new WeakMap<MeshData, number[]>();
 /** Four per vertex: the way in which U grows, and the side on which V does. Unity gets the same ones, so that normal maps agree. */
 export function tangents(m: MeshData): number[] {
+  if (m.tangents) return m.tangents;
   const known = cachedTangents.get(m);
   if (known) return known;
   const n = m.positions.length / 3, us = new Float64Array(n * 3), vs = new Float64Array(n * 3), out: number[] = [];

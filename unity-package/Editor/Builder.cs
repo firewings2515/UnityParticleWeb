@@ -299,8 +299,11 @@ namespace ParticleWeb
                 for (int i = 0; i < d.groups.Length; i++) { int from = d.groups[i] * 3, to = i + 1 < d.groups.Length ? d.groups[i + 1] * 3 : d.triangles.Length; m.SetTriangles(d.triangles.Skip(from).Take(to - from).ToArray(), i); }
             }
             else m.triangles = d.triangles;
-            if (d.colors != null && d.colors.Length == d.positions.Length / 3 * 4) m.colors = Enumerable.Range(0, d.colors.Length / 4).Select(i => new Color(d.colors[i * 4], d.colors[i * 4 + 1], d.colors[i * 4 + 2], d.colors[i * 4 + 3])).ToArray();
+            // Bytes, as imported models have them: of colours in floats particles read the first bytes as if they were these.
+            if (d.colors != null && d.colors.Length == d.positions.Length / 3 * 4) m.colors32 = Enumerable.Range(0, d.colors.Length / 4).Select(i => (Color32)new Color(d.colors[i * 4], d.colors[i * 4 + 1], d.colors[i * 4 + 2], d.colors[i * 4 + 3])).ToArray();
             m.RecalculateBounds();
+            var more = new[] { d.uvs2, d.uvs3, d.uvs4 };
+            for (int k = 0; k < 3; k++) if (more[k]?.Length == d.positions.Length / 3 * 2) { var from = more[k]; m.SetUVs(k + 1, Enumerable.Range(0, from.Length / 2).Select(i => new Vector2(from[i * 2], from[i * 2 + 1])).ToArray()); }
             if (d.tangents?.Length == d.positions.Length / 3 * 4) m.tangents = Enumerable.Range(0, d.tangents.Length / 4).Select(i => new Vector4(d.tangents[i * 4], d.tangents[i * 4 + 1], d.tangents[i * 4 + 2], d.tangents[i * 4 + 3])).ToArray();
             return m;
         }
@@ -410,6 +413,15 @@ namespace ParticleWeb
             mat.SetFloat("_DistortionEnabled", clear && m.distortion ? 1 : 0); mat.SetFloat("_DistortionStrength", m.distortionStrength); mat.SetFloat("_DistortionBlend", m.distortionBlend);
             Validate(mat, simple, lit);
             return mat;
+        }
+        /// <summary>Whether Custom Vertex Streams is on. Scripts only get to know the list, which may be the usual one all the same.</summary>
+        internal static bool NamesStreams(ParticleSystemRenderer r, bool trail = false)
+        {
+            using (var o = new SerializedObject(r)) { var p = o.FindProperty(trail ? "m_UseCustomTrailVertexStreams" : "m_UseCustomVertexStreams"); return p != null && p.boolValue; }
+        }
+        internal static void NameStreams(ParticleSystemRenderer r, bool on)
+        {
+            using (var o = new SerializedObject(r)) { var p = o.FindProperty("m_UseCustomVertexStreams"); if (p == null || p.boolValue == on) return; p.boolValue = on; o.ApplyModifiedPropertiesWithoutUndo(); }
         }
         // Not every version of Unity lets scripts ask for it.
         const string Converts = "m_ApplyActiveColorSpace";

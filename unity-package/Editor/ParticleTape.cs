@@ -89,13 +89,14 @@ namespace ParticleWeb
 
         float[] Extras(ParticleSystem p, ParticleSystemRenderer r, int n, List<ParticleSystemVertexStream> had, bool meshes)
         {
-            var sort = r.sortMode; var mode = r.renderMode;
+            var sort = r.sortMode; var mode = r.renderMode; bool named = Builder.NamesStreams(r);
             try
             {
                 r.sortMode = ParticleSystemSortMode.None; if (!meshes && (mode == ParticleSystemRenderMode.None || mode == ParticleSystemRenderMode.Mesh)) r.renderMode = ParticleSystemRenderMode.Billboard; r.SetActiveVertexStreams(Asked);
                 r.BakeMesh(mesh, cam, ParticleSystemBakeMeshOptions.BakePosition | ParticleSystemBakeMeshOptions.BakeRotationAndScale);
             }
-            finally { r.SetActiveVertexStreams(had); r.sortMode = sort; r.renderMode = mode; }
+            // Setting a list switches Custom Vertex Streams on, and then a mesh no longer brings its own tangents.
+            finally { r.SetActiveVertexStreams(had); if (!named) Builder.NameStreams(r, false); r.sortMode = sort; r.renderMode = mode; }
             int each = meshes ? r.mesh.vertexCount : 4, drawn = Enumerable.Range(0, n).Count(i => list[i].remainingLifetime > 0);
             // One in its very last moment may still be drawn.
             bool whole = mesh.vertexCount == n * each;

@@ -404,7 +404,7 @@ namespace ParticleWeb
             {
                 enabled = r.enabled, enableGPUInstancing = r.enableGPUInstancing, applyActiveColorSpace = Builder.ColorSpaceOf(r), renderMode = r.renderMode.ToString(), sortMode = r.sortMode.ToString(), normalDirection = r.normalDirection, cameraVelocityScale = r.cameraVelocityScale, velocityScale = r.velocityScale, lengthScale = r.lengthScale,
                 minParticleSize = r.minParticleSize, maxParticleSize = r.maxParticleSize, sortingOrder = r.sortingOrder, sortingLayer = r.sortingLayerName, sortingFudge = r.sortingFudge, maskInteraction = r.maskInteraction.ToString(), alignment = r.alignment.ToString(), allowRoll = r.allowRoll, pivot = r.pivot, flip = r.flip,
-                customStreams = !own.SequenceEqual(Usual), vertexStreams = own.Select(v => v.ToString()).ToArray(), customTrailStreams = !trail.SequenceEqual(Usual), trailVertexStreams = trail.Select(v => v.ToString()).ToArray(),
+                customStreams = Builder.NamesStreams(r), vertexStreams = own.Select(v => v.ToString()).ToArray(), customTrailStreams = Builder.NamesStreams(r, true), trailVertexStreams = trail.Select(v => v.ToString()).ToArray(),
             };
             if (r.renderMode == ParticleSystemRenderMode.Mesh)
             {
@@ -728,6 +728,20 @@ namespace ParticleWeb
                     for (int i = 0; i < n; i++) text.Append("v " + F(-at[i].x) + " " + F(at[i].y) + " " + F(at[i].z) + (colors ? " " + F(color[i].r) + " " + F(color[i].g) + " " + F(color[i].b) + " " + F(color[i].a) : "") + "\n");
                     for (int i = 0; i < n; i++) text.Append("vt " + F(uv[i].x) + " " + F(uv[i].y) + "\n");
                     if (normals) for (int i = 0; i < n; i++) text.Append("vn " + F(-normal[i].x) + " " + F(normal[i].y) + " " + F(normal[i].z) + "\n");
+                    // What the format has no place for stands in comments, in Unity's own axes.
+                    if (d.HasVertexAttribute(VertexAttribute.Tangent))
+                        using (var tangent = new Unity.Collections.NativeArray<Vector4>(n, Unity.Collections.Allocator.Temp))
+                        {
+                            d.GetTangents(tangent);
+                            for (int i = 0; i < n; i++) text.Append("#t " + F(tangent[i].x) + " " + F(tangent[i].y) + " " + F(tangent[i].z) + " " + F(tangent[i].w) + "\n");
+                        }
+                    else text.Append("#no tangents\n");
+                    for (int k = 1; k < 4; k++)
+                        if (d.HasVertexAttribute(VertexAttribute.TexCoord0 + k))
+                        {
+                            d.GetUVs(k, uv);
+                            for (int i = 0; i < n; i++) text.Append("#uv" + (k + 1) + " " + F(uv[i].x) + " " + F(uv[i].y) + "\n");
+                        }
                     string C(int i) { string k = (i + 1).ToString(inv); return k + "/" + k + (normals ? "/" + k : ""); }
                     for (int k = 0; k < d.subMeshCount; k++)
                     {

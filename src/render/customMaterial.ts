@@ -1,3 +1,4 @@
+import { getMesh } from '../core/meshes';
 import * as THREE from 'three';
 import { VERTEX_STREAMS, type MaterialConfig, type ParticleSystemConfig, type VertexStream } from '../core/types';
 import { propertyOf, loaded, renderQueue, shaderResult, type Result } from '../shader/registry';
@@ -11,7 +12,7 @@ import { lookOf } from '../core/textureRef';
 
 /** What each stream puts into the vertices, number by number (measured, docs/BENCH.md). */
 const PARTS: Record<VertexStream, string[]> = {
-  Position: [], Normal: [], Tangent: [], Color: [], UV: ['vUv.x', 'vUv.y'], UV2: ['hz_second().x', 'hz_second().y'], UV3: ['0.0', '0.0'], UV4: ['0.0', '0.0'],
+  Position: [], Normal: [], Tangent: [], Color: [], UV: ['vUv.x', 'vUv.y'], UV2: ['vUvNext.x', 'vUvNext.y'], UV3: ['hz_third().x', 'hz_third().y'], UV4: ['hz_fourth().x', 'hz_fourth().y'],
   AnimBlend: ['vBlend'], AnimFrame: ['iLife.z'], Center: ['iPosBlend.x', 'iPosBlend.y', 'iPosBlend.z'], VertexID: ['hz_vertex()'],
   SizeX: ['iMisc.x'], SizeXY: ['iMisc.x', 'iExtra.x'], SizeXYZ: ['iMisc.x', 'iExtra.x', 'iMesh.w'], Rotation: ['iMisc.y'], Rotation3D: ['iExtra.y', 'iExtra.z', 'iMisc.y'],
   Velocity: ['iVelocity.x', 'iVelocity.y', 'iVelocity.z'], Speed: ['length(iVelocity)'], AgePercent: ['iLife.x'], InvStartLifetime: ['iLife.y'],
@@ -52,31 +53,33 @@ export function layout(streams: readonly VertexStream[]): string[] {
   });
 }
 
-function vertexOf(t: Translated, streams: readonly VertexStream[], trail: boolean, instanced: boolean): string {
+function vertexOf(t: Translated, streams: readonly VertexStream[], trail: boolean, instanced: boolean, named: boolean, kept: number): string {
   const has = (s: VertexStream) => streams.includes(s), numbers = streams.flatMap(s => (trail ? TRAIL_PARTS : PARTS)[s]), sets: string[] = [];
-  // What is missing in a set of numbers is 0, 0, 0, 1; a set that is missing altogether is the one before it.
-  for (let i = 0; i < 8; i++) sets.push(`hz_uv[${i}] = ${i * 4 < numbers.length ? `vec4(${[0, 1, 2, 3].map(k => numbers[i * 4 + k] ?? (k === 3 ? '1.0' : '0.0')).join(', ')})` : i ? `hz_uv[${i - 1}]` : 'vec4(0.0, 0.0, 0.0, 1.0)'};`);
+  // What is missing in a set of numbers is 0, 0, 0, 1; a set that is missing altogether is the one before it. With none at all everything is 0.
+  for (let i = 0; i < 8; i++) sets.push(`hz_uv[${i}] = ${i * 4 < numbers.length ? `vec4(${[0, 1, 2, 3].map(k => numbers[i * 4 + k] ?? (k === 3 ? '1.0' : '0.0')).join(', ')})` : i ? `hz_uv[${i - 1}]` : 'vec4(0.0)'};`);
+  // Of a system that does not name what it sends, a mesh brings its further sets along all the same (measured).
+  if (kept) for (let i = 1; i < 4; i++) if (kept & 1 << i) sets[i] = `hz_uv[${i}] = uMode == 4 ? vec4(tileUv(${['', 'iSets.xy', 'iSets.zw', 'iMore.xy'][i]}, iMisc.w), 0.0, 1.0) : hz_uv[${i - 1}];`;
   const own = (trail ? trailShader : vertexShader).replace(/^out /gm, '').replace('void main()', 'void hz_particle()');
-  return `${trail ? '' : '#define OWN_SHADER true\n'}${own}
+  return `${trail ? '' : `#define OWN_SHADER true\n#define BYTES ${!instanced}\n`}${own}
 ${trail ? 'in vec3 tCenter, tNext, tPrevious, tLine, tAlong;' : 'in vec4 iCustom1, iCustom2, iRandom;\nin vec3 iLife;\nvec3 hz_axis() { return iMesh.xyz; }'}
 ${numbers.some(n => n.includes('hz_record')) ? `uniform highp sampler2D uRecords;
 vec4 hz_record(int k) { int row = ${trail ? 'int(tLine.z + 0.5)' : 'gl_InstanceID'}; return texelFetch(uRecords, ivec2(row % ${RECORDS_ACROSS} * 11 + k, row / ${RECORDS_ACROSS}), 0); }` : ''}
 // Two bytes to a number: one before the point and one after it.
 vec2 hz_packed() { vec4 c = floor(vColor * 255.0 + 0.5); return c.rb + c.ga * (0.999 / 255.0); }
 float hz_vertex() { return ${trail ? 'float(gl_VertexID)' : 'uMode == 4 ? float(gl_VertexID) : float(gl_InstanceID * 4 + 3 - gl_VertexID)'}; }
-// Unity's own cube has a second set of coordinates. Without one the first counts again.
-${trail ? 'vec2 hz_second() { return vUvNext; }' : 'in vec2 uv1;\nvec2 hz_second() { return uMode == 4 && uv1 != vec2(0.0) && uTiles == vec2(1.0) ? uv1 : vUvNext; }'}
+// All sets but the first go by the next frame. Only a mesh has more than two; for others Unity leaves in them what there was.
+${trail ? 'vec2 hz_third() { return vec2(0.0); }\nvec2 hz_fourth() { return vec2(0.0); }' : 'vec2 hz_third() { return uMode == 4 ? tileUv(iSets.zw, iMisc.w) : vec2(0.0); }\nvec2 hz_fourth() { return uMode == 4 ? tileUv(iMore.xy, iMisc.w) : vec2(0.0); }'}
 ${t.vertex}
 ${instanced ? PLACE : ''}
 void main() {
   hz_particle();
   hz_position = vec4(vWorld, 1.0);
   hz_normal = ${has('Normal') ? 'vNormal' : 'vec3(0.0, 0.0, 1.0)'};
-  // A mesh brings its own along in any case.
-  hz_tangent = ${trail ? (has('Tangent') ? 'vec4(tAlong, 1.0)' : 'vec4(1.0, 0.0, 0.0, 1.0)') : `uMode == 4 ? vec4(vAlong, tangent.w) : ${has('Tangent') ? 'vec4(vTangent, dot(cross(vNormal, vTangent), vBitangent) < 0.0 ? -1.0 : 1.0)' : 'vec4(1.0, 0.0, 0.0, 1.0)'}`};
+  // A mesh brings its own along as long as the system does not name what it sends.
+  hz_tangent = ${trail ? (has('Tangent') ? 'vec4(tAlong, 1.0)' : 'vec4(1.0, 0.0, 0.0, 1.0)') : `uMode == 4 ? ${named && !has('Tangent') ? 'vec4(1.0, 0.0, 0.0, 1.0)' : `(tangent.w > 1.5 ? ${named ? 'vec4(0.0)' : 'vec4(1.0, 0.0, 0.0, 1.0)'} : vec4(vAlong, tangent.w))`} : ${has('Tangent') ? 'vec4(vTangent, dot(cross(vNormal, vTangent), vBitangent) < 0.0 ? -1.0 : 1.0)' : 'vec4(1.0, 0.0, 0.0, 1.0)'}`};
   hz_color = ${has('Color') ? 'vColor' : 'vec4(1.0)'};
   ${sets.join('\n  ')}
-  hz_object = hz_unobject = mat4(1.0);
+  hz_object = hz_unobject = mat4(1.0);${!trail && !numbers.length ? '\n  if (uMode != 4) hz_position = vec4(0.0); // without any coordinates nothing shows (measured)' : ''}
 ${instanced ? OWN_SPACE : ''}  hz_run();
   // From Unity's depth, which counts from 1 down to 0.
   gl_Position = vec4(hz_clip4.x, -hz_clip4.y, hz_clip4.w - 2.0 * hz_clip4.z, hz_clip4.w);
@@ -95,7 +98,7 @@ const OWN_SPACE = `  if (uMode == 4) {
     vec3 o = hz_place(vec3(0.0));
     mat4 m = mat4(vec4(hz_place(vec3(1.0, 0.0, 0.0)) - o, 0.0), vec4(hz_place(vec3(0.0, 1.0, 0.0)) - o, 0.0), vec4(hz_place(vec3(0.0, 0.0, 1.0)) - o, 0.0), vec4(o, 1.0));
     hz_object = transpose(m); hz_unobject = transpose(inverse(m));
-    hz_position = vec4(position, 1.0); hz_normal = normal; hz_tangent = tangent;
+    hz_position = vec4(position, 1.0); hz_normal = normal == vec3(0.0) ? vec3(0.0, 0.0, 1.0) : normal; hz_tangent = vec4(tangent.xyz, min(tangent.w, 1.0));
   }
 `;
 
@@ -146,13 +149,14 @@ export const passCount = (m: MaterialConfig): number => { const { ok } = shaderR
 
 /** The material for one pass of a shader of the effect's own: the one there is if nothing about it has changed. */
 export function customMaterial(now: THREE.ShaderMaterial, m: MaterialConfig, cfg: ParticleSystemConfig, trail: boolean, pass = 0): THREE.ShaderMaterial {
-  const result = shaderResult(m), list = streamsOf(cfg, trail), instanced = !trail && cfg.renderer.enableGPUInstancing, streams = `${list.join(' ')} ${instanced}`, made = now.userData.made as Made | undefined;
+  const own = !trail && !cfg.renderer.customStreams && cfg.renderer.renderMode === 'Mesh' ? getMesh(cfg.renderer.mesh) : null, kept = own ? (own.uvs2 ? 2 : 0) | (own.uvs3 ? 4 : 0) | (own.uvs4 ? 8 : 0) : 0;
+  const result = shaderResult(m), list = streamsOf(cfg, trail), instanced = !trail && cfg.renderer.enableGPUInstancing, streams = `${list.join(' ')} ${instanced} ${cfg.renderer.customStreams} ${kept}`, made = now.userData.made as Made | undefined;
   const t = result.ok?.passes[pass];
   if (made && made.result === result && made.pass === pass && made.streams === streams) return now;
   now.dispose();
   const mat = t ? createParticleMaterial(trail) : magenta(trail);
   if (t) {
-    mat.vertexShader = vertexOf(t, list, trail, instanced && t.instanced);
+    mat.vertexShader = vertexOf(t, list, trail, instanced && t.instanced, cfg.renderer.customStreams, kept);
     mat.fragmentShader = t.fragment;
     mat.uniforms.uRecords = { value: null };
     for (const u of t.uniforms) mat.uniforms[u.glsl] = { value: u.kind === 'texture' ? EMPTY : u.kind === 'cube' ? plainCube() : u.kind === 'matrix' ? new Array(16).fill(0) : u.kind === 'vector' ? new Array(u.n).fill(0) : 0 };
@@ -245,6 +249,9 @@ export function syncCamera(mat: THREE.ShaderMaterial, camera: AnyCamera) {
   has('_ProjectionParams', [-1, near, far, 1 / far]); has('_ScreenParams', [w, h, 1 + 1 / w, 1 + 1 / h]); has('_ScaledScreenParams', [w, h, 1 + 1 / w, 1 + 1 / h]);
   has('_ZBufferParams', [x, 1, x / far, 1 / far]); has('unity_OrthoParams', camera instanceof THREE.OrthographicCamera ? [camera.right / camera.zoom, camera.top / camera.zoom, 0, 1] : [0, 0, 0, 0]);
   const { uLightDir: d, uLightColor: c, uSH, uMirror } = sceneUniforms;
+  // Mirrored as a whole, by the scale of the system (measured).
+  const grown = u.uScale?.value as THREE.Vector3 | undefined;
+  has('unity_WorldTransformParams', [0, 0, 0, grown && grown.x * grown.y * grown.z < 0 ? -1 : 1]);
   has('_MainLightPosition', [d.value.x, d.value.y, d.value.z, 0]); has('_MainLightColor', [c.value.r, c.value.g, c.value.b, 1]);
   has('unity_AmbientSky', ambientColors.sky); has('unity_AmbientEquator', ambientColors.equator); has('unity_AmbientGround', ambientColors.ground); has('_GlossyEnvironmentColor', ambientColors.gloss);
   ['unity_SHAr', 'unity_SHAg', 'unity_SHAb', 'unity_SHBr', 'unity_SHBg', 'unity_SHBb', 'unity_SHC'].forEach((name, i) => has(name, uSH.value[i].toArray()));

@@ -20,6 +20,7 @@ import face from './shaders/Face.shader?raw';
 import facePasses from './shaders/FacePasses.shader?raw';
 import language from './shaders/Language.shader?raw';
 import instanced from './shaders/Instanced.shader?raw';
+import rim from './shaders/Rim.shader?raw';
 import passes from './shaders/Passes.shader?raw';
 import sheetShader from './shaders/Sheet.shader?raw';
 import blockShader from './shaders/Block.shader?raw';
@@ -41,6 +42,17 @@ const BALL = (() => {
     if (x < W && y < H) { const i = y * (W + 1) + x + 1, q = [i, i + W + 1, i + W + 2, i + 1].map(k => `${k}/${k}/${k}`); if (y > 0) f.push(`f ${q[0]} ${q[2]} ${q[3]}`); if (y < H - 1) f.push(`f ${q[0]} ${q[1]} ${q[2]}`); }
   }
   return `data:model/obj;name=Ball;base64,${btoa([...v, ...t, ...n, ...f].join('\n'))}`;
+})();
+/** The same with what models of all kinds bring along, or lack. */
+const ODD = (() => {
+  const lines = atob(BALL.slice(BALL.indexOf(',') + 1)).split('\n'), n = lines.filter(l => l.startsWith('vn ')).map(l => l.split(' ').slice(1).map(Number)), rest = lines.filter(l => !l.startsWith('vn '));
+  const mesh = (name: string, normals: string[], more: string[], list = rest) => `data:model/obj;name=${name};base64,${btoa(['# UnityParticleWeb: one vertex per line', ...list.filter(l => l[0] === 'v'), ...normals, ...more, ...list.filter(l => l[0] === 'f')].join('\n'))}`;
+  const vn = (scale: (y: number) => number) => n.map(([x, y, z]) => 'vn ' + [x, y, z].map(k => (k * scale(y)).toFixed(5)).join(' ')), numbers = (tag: string, f: (x: number, y: number, z: number) => number[]) => n.map(([x, y, z]) => `#${tag} ${f(-x, y, z).map(k => k.toFixed(5)).join(' ')}`), plain = ['#no tangents'];
+  return {
+    bare: mesh('Bare', [], plain, rest.map(l => l.replace(/(\d+)\/\d+\/\d+/g, '$1/$1'))), long: mesh('Long', vn(y => 1.5 + y), plain), none: mesh('None', vn(() => 1), plain),
+    own: mesh('Own', vn(() => 1), numbers('t', (x, y, z) => [y * 0.8, -x * 0.8, 0.3 * z, x > 0 ? 1 : -1])), painted: mesh('Painted', vn(() => 1), [...numbers('t', (x, y, z) => [y * 0.8, -x * 0.8, 0.3 * z, x > 0 ? 1 : -1]), ...numbers('uv2', (x, y) => [x / 2 + 0.5, y / 2 + 0.5]), ...numbers('uv3', (x, _, z) => [z / 2 + 0.5, x * x]), ...numbers('uv4', (_, y, z) => [y * y, z * z])], rest.map(l => { const [k, x, y, z] = l.split(' '); return k === 'v' ? `${l} ${(+x + 0.5).toFixed(4)} ${(+y + 0.5).toFixed(4)} ${(+z + 0.5).toFixed(4)} 0.8` : l; })),
+    sets: mesh('Sets', vn(() => 1), [...plain, ...numbers('uv2', (x, y) => [x / 2 + 0.5, y / 2 + 0.5]), ...numbers('uv3', (x, _, z) => [z / 2 + 0.5, x * x]), ...numbers('uv4', (_, y, z) => [y * y, z * z])]),
+  };
 })();
 /** Two triangles apart from each other, one the other way round. */
 const SIDES = `data:model/obj;name=Sides;base64,${btoa('v -0.5 -0.4 0\nv -0.05 -0.4 0\nv -0.3 0.4 0\nv 0.05 -0.4 0\nv 0.5 -0.4 0\nv 0.3 0.4 0\nvn 0 0 -1\nvt 0 0\nf 1/1/1 2/1/1 3/1/1\nf 4/1/1 6/1/1 5/1/1')}`;
@@ -70,10 +82,14 @@ const UNMARKED = sheetShader.replace('[MainTexture] ', '').replace('Bench/Sheet'
 const PLAINS = ['white', 'black', 'gray', 'bump', 'red'], cubeFor = (plain: string) => cubeShader.replace('Cube) = ""', `Cube) = "${plain}"`).replace('Bench/Cube', `Bench/Cube-${plain}`);
 const BUILTINS_3 = builtins.replace('Bench/Builtins', 'Bench/Builtins-3').replace('#pragma vertex', '#pragma target 3.0\n            #pragma vertex');
 const EXPANDED_3 = expanded.replace('Bench/Expanded', 'Bench/Expanded-3').replace('#pragma vertex', '#pragma target 3.0\n            #pragma vertex');
+/** As node editors write them: ready for instances, but not in the way that particles are drawn. */
+const STREAMS_MANY = streams.replace('Bench/Streams', 'Bench/Streams-Many').replace('#pragma vertex', '#pragma multi_compile_instancing\n            #pragma instancing_options renderinglayer\n            #pragma vertex')
+  .replace('struct Attributes { ', 'struct Attributes { UNITY_VERTEX_INPUT_INSTANCE_ID ').replace('Varyings o;', 'UNITY_SETUP_INSTANCE_ID(i); Varyings o;');
+const STREAMS_PARITY = streams.replace('Bench/Streams', 'Bench/Streams-Parity').replace('i.uv0, i.uv1', 'float4(unity_WorldTransformParams.w * 0.3 + 0.5, GetOddNegativeScale() * 0.3 + 0.5, 0, 1), i.uv1');
 /** Switched off in the code instead of by a keyword. */
 const SHINE_DULL = shine.replace('Bench/Shine', 'Bench/Shine-Dull').replace('HLSLPROGRAM', 'HLSLPROGRAM\n            #define _ENVIRONMENTREFLECTIONS_OFF');
 const PACKED_ADD = packed.replace('Bench/Packed', 'Bench/Packed-Add').replace('multi_compile_fwdbasealpha noshadow', 'multi_compile_fwdadd');
-export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, expanded, EXPANDED_3, clock, packed, PACKED_ADD, sceneDepth, SHINE_DULL, aroundShader, globalShader, edges, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
+export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, STREAMS_MANY, STREAMS_PARITY, rim, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, expanded, EXPANDED_3, clock, packed, PACKED_ADD, sceneDepth, SHINE_DULL, aroundShader, globalShader, edges, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
 
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
@@ -212,6 +228,43 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   add('shader-custom-color-raw', G, 'Custom Data，Color 漸層，Apply Active Color Space 關', [show(5, all(tint, raw))], [1, 60]);
   // Imported models have no Read/Write unless one ticks it; the recorder gets the numbers all the same (measured).
   for (const sealed of [false, true]) add(`shader-custom-mesh${sealed ? '-sealed' : ''}`, G, `Custom Data 用在 Mesh${sealed ? '，模型沒有 Read/Write' : ''}`, [show(4, all(ramp, s => { s.renderer.renderMode = 'Mesh'; s.renderer.mesh = BALL; }))], [1, 30, 70]);
+  for (const [id, title] of [['bare', '沒有法線與切線'], ['long', '法線長度不是 1'], ['none', '沒有切線'], ['own', '自帶切線'], ['sets', '四組 UV']] as const) {
+    const m: Edit = s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: ODD[id] }); }, half = [0.4, 0.4, 0.4, 0.4], mid = [0.5, 0.5, 0.5, 0.5];
+    const S = (name: string, which: number, last: number, more: Edit, scale = half, bias = mid) => add(`shader-model-${id}-${name}`, G, `模型${title}：${name}`, [draw(streams, { _Which: which, _Scale: scale, _Bias: bias, _Last: last, _Cull: 2 }, all(busy, m, more))], [1]);
+    if (id === 'sets') { for (const last of [0, 1]) { S(`uv12-${last}`, 3, last, send('UV2', 'UV3', 'UV4'), [1, 1, 1, 1], [0, 0, 0, 0]); S(`uv34-${last}`, 4, last, send('UV2', 'UV3', 'UV4'), [1, 1, 1, 1], [0, 0, 0, 0]); } S('uv-tiles', 3, 0, all(send('UV2', 'UV3', 'UV4'), s => { Object.assign(s.textureSheetAnimation, { enabled: true, numTilesX: 2, numTilesY: 2, startFrame: constant(0.5), frameOverTime: constant(0) }); }), [1, 1, 1, 1], [0, 0, 0, 0]); S('uv-tiles-34', 4, 0, all(send('UV2', 'UV3', 'UV4'), s => { Object.assign(s.textureSheetAnimation, { enabled: true, numTilesX: 2, numTilesY: 2, startFrame: constant(0.5), frameOverTime: constant(0) }); }), [1, 1, 1, 1], [0, 0, 0, 0]); continue; }
+    S('normal', 0, 0, () => {}, [0.2, 0.2, 0.2, 1]); S('normal-size', 0, 0, s => { s.transform.scale = xyz(1, 1, 1); s.main.startSizeY = s.main.startSizeZ = constant(2.4); }, [0.2, 0.2, 0.2, 1]);
+    S('tangent', 1, 0, () => {}); S('tangent-w', 1, 1, () => {}); S('tangent-sent', 1, 0, send('Tangent')); S('tangent-sent-w', 1, 1, send('Tangent')); S('tangent-flip-w', 1, 1, all(send('Tangent'), s => { s.renderer.flip = xyz(1, 0, 0); }));
+    for (const [short, shader] of [['lit', 'Universal Render Pipeline/Particles/Lit'], ['simple', 'Universal Render Pipeline/Particles/Simple Lit']] as const) add(`shader-model-${id}-${short}`, G, `模型${title}：${short}，Normal Map`, [one(s => { busy(s); m(s); Object.assign(s.renderer.material, { shader, surfaceType: 'Opaque', normalMap: BUMPS, metallic: 0.3, smoothness: 0.6 }); })], [1]);
+  }
+  const quarter: Edit = s => { Object.assign(s.textureSheetAnimation, { enabled: true, numTilesX: 2, numTilesY: 2, startFrame: constant(0.5), frameOverTime: constant(0) }); };
+  for (const id of ['painted', 'none'] as const) for (const which of [3, 4]) for (const last of [0, 1]) for (const cut of [false, true])
+    add(`shader-tiled-${id}-${which}${last ? '-w' : ''}${cut ? '' : '-whole'}`, G, `模型${id === 'none' ? '只有一組 UV' : '有四組 UV'}，${cut ? '序列圖' : '整張圖'}，讀 UV${which - 3}${last ? ' 的第 4 個數' : ''}`, [draw(streams, { _Which: which, _Scale: [0.6, 0.6, 0.6, 0.6], _Bias: [0.1, 0.1, 0.1, 0.1], _Last: last, _Cull: 2 }, all(busy, send('UV2', 'UV3', 'UV4'), cut ? quarter : () => {}, s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: ODD[id] }); }))], [1]);
+  for (const [id, colour, linear] of [['white', rgba(1, 1, 1, 1), true], ['tint', rgba(0.8, 0.4, 0.2, 0.6), true], ['tint-raw', rgba(0.8, 0.4, 0.2, 0.6), false]] as const) {
+    const painted: Edit = s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: ODD.painted, applyActiveColorSpace: linear }); s.main.startColor = solid(colour); };
+    for (const last of [0, 1]) add(`shader-painted-${id}${last ? '-w' : ''}`, G, `模型的頂點色，${id}${last ? '，第 4 個數' : ''}`, [draw(streams, { _Which: 2, _Last: last, _Cull: 2 }, all(busy, painted))], [1]);
+    for (const shader of ['Unlit', 'Lit'] as const) add(`shader-painted-${id}-${shader.toLowerCase()}`, G, `模型的頂點色，${id}，Particles/${shader}`, [one(s => { busy(s); painted(s); Object.assign(s.renderer.material, { shader: `Universal Render Pipeline/Particles/${shader}`, surfaceType: 'Opaque', baseMap: '' }); })], [1]);
+  }
+  for (const [id, list] of [['usual', null], ['none', []], ['uv', ['UV', 'Color']], ['custom', ['Normal', 'UV', 'Custom1XYZW']]] as [string, VertexStream[] | null][]) for (const [name, which] of [['normal', 0], ['tangent', 1], ['color', 2], ['uv0', 3], ['uv1', 4], ['uv2', 5], ['uv3', 6], ['position', 7]] as const) for (const ticked of [false, true])
+    add(`shader-many-${id}-${name}${ticked ? '-ticked' : ''}`, G, `有 multi_compile_instancing${ticked ? '，材質勾選 GPU Instancing' : ''}，${list ? `只送 ${['位置', ...list].join('、')}` : '預設串流'}，讀 ${name}`, [draw(STREAMS_MANY, { _Which: which, _Scale: [0.2, 0.2, 0.2, 0.2], _Bias: [0.5, 0.5, 0.5, 0.5], _Cull: 2 }, all(busy, s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: ODD.painted, ...(list ? { customStreams: true, vertexStreams: ['Position', ...list] } : {}) }); }))], [1]);
+  for (const which of [3, 4, 5, 6]) for (const last of which === 4 ? [0] : [0, 1]) for (const id of ['painted', 'none'] as const) add(`shader-brought-${id}-${which}${last ? '-w' : ''}`, G, `預設串流加序列圖，模型${id === 'none' ? '只有一組 UV' : '有四組 UV'}，讀 UV${which - 3}${last ? ' 的第 4 個數' : ''}`, [draw(streams, { _Which: which, _Scale: [0.6, 0.6, 0.6, 0.6], _Bias: [0.1, 0.1, 0.1, 0.1], _Last: last, _Cull: 2 }, all(busy, quarter, s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: ODD[id] }); }))], [1]);
+  // Turned inside out: by a scale below zero or a size below zero.
+  const size = (x: number, y: number, z: number): Edit => s => { Object.assign(s.main, { startSize3D: true, startSize: constant(x), startSizeY: constant(y), startSizeZ: constant(z) }); }, scale = (x: number, y: number, z: number): Edit => s => { s.transform.scale = xyz(x, y, z); };
+  for (const [id, title, edit] of [['scale-x', '縮放 X 是負的', scale(-1.2, 0.8, 1.1)], ['scale-xy', '縮放 X、Y 是負的', scale(-1.2, -0.8, 1.1)], ['scale-all', '縮放都是負的', scale(-1.2, -0.8, -1.1)], ['size-x', '大小 X 是負的', size(-2.4, 1.8, 1.2)], ['size-z', '大小 Z 是負的', size(2.4, 1.8, -1.2)], ['size-all', '大小都是負的', size(-2.4, -1.8, -1.2)], ['size-flat', '大小 Z 是 0', size(2.4, 1.8, 0)]] as const)
+    for (const [name, source, v] of [['normal', streams, { _Which: 0 }], ['tangent', streams, { _Which: 1 }], ['tangent-w', streams, { _Which: 1, _Last: 1 }]] as [string, string, Values][]) for (const cull of [2, 1])
+      add(`shader-inside-${id}-${name}${cull === 1 ? '-front' : ''}`, G, `Mesh，${title}，讀 ${name}，${cull === 1 ? 'Cull Front' : 'Cull Back'}`, [draw(source, { ...v, _Scale: [0.2, 0.2, 0.2, 0.2], _Bias: [0.5, 0.5, 0.5, 0.5], _Cull: cull }, all(busy, send('Tangent'), s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: ODD.painted }); }, edit))], [1]);
+  for (const [id, edit] of [['scale-x', scale(-1.2, 0.8, 1.1)], ['scale-xy', scale(-1.2, -0.8, 1.1)], ['scale-all', scale(-1.2, -0.8, -1.1)], ['size-flat', size(2.4, 1.8, 0)], ['size-x', size(-2.4, 1.8, 1.2)], ['size-all', size(-2.4, -1.8, -1.2)]] as const) for (const shader of ['Lit', 'Simple Lit'] as const) for (const many of [true, false])
+    add(`shader-inside-${id}-${shader === 'Lit' ? 'lit' : 'simple'}${many ? '' : '-single'}`, G, `Mesh，負的大小或縮放，${id}，Particles/${shader}${many ? '' : '，關閉 GPU Instancing'}`, [one(s => { busy(s); Object.assign(s.renderer, { renderMode: 'Mesh', mesh: ODD.painted, enableGPUInstancing: many }); edit(s); Object.assign(s.renderer.material, { shader: `Universal Render Pipeline/Particles/${shader}`, surfaceType: 'Opaque', normalMap: BUMPS }); })], [1]);
+  // The sign with which bitangents are made.
+  for (const [id, edit] of [['plain', scale(1.2, 0.8, 1.1)], ['scale-x', scale(-1.2, 0.8, 1.1)], ['scale-xy', scale(-1.2, -0.8, 1.1)], ['flip', all(scale(1.2, 0.8, 1.1), s => { s.renderer.flip = xyz(1, 0, 0); })]] as const) for (const mode of ['Mesh', 'Billboard'] as const) for (const space of ['Local', 'World'] as const)
+    add(`shader-parity-${id}-${mode.toLowerCase()}-${space.toLowerCase()}`, G, `unity_WorldTransformParams.w，${id}，${mode}，${space}`, [draw(STREAMS_PARITY, { _Which: 3, _Scale: [1, 1, 1, 1], _Bias: [0, 0, 0, 0], _Cull: 0 }, all(busy, s => { Object.assign(s.renderer, { renderMode: mode, mesh: BALL }); s.main.simulationSpace = space; }, edit))], [1]);
+  // A direction of the material, in one space after another.
+  const SPACES = ['世界', '物件轉世界', '物件法線', '世界轉物件', '視角法線', '視角轉世界', 'unity_WorldToCamera', 'unity_CameraToWorld', '乘在左邊的視角矩陣', '乘在左邊的物件視角矩陣', '物件空間的視線', '由導數求法線', 'GetViewForwardDir', '視角矩陣第三列', '點光', '離物件中心的方向'];
+  for (const [i, title] of SPACES.entries()) for (const many of [true, false]) for (const named of [false, true])
+    add(`shader-rim-${i}${many ? '' : '-single'}${named ? '-named' : ''}`, G, `邊緣光，${title}${many ? '' : '，關閉 GPU Instancing'}${named ? '，自訂串流' : ''}`, [draw(rim, { _Which: i }, all(busy, s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: ODD.painted, enableGPUInstancing: many }); }, named ? send('Custom1XYZW') : () => {}))], [1], { camera: oblique });
+  // What a system does not send: a mesh may still bring it along.
+  for (const mode of ['Mesh', 'Billboard'] as const) for (const [list, streamsOf] of [['none', []], ['uv', ['UV']], ['color', ['Color']], ['mixed', ['UV', 'Custom1XYZW', 'Color']], ['normal', ['Normal']], ['tangent', ['Tangent']], ['usual', ['Normal', 'Color']], ['custom', ['Custom1XYZW']], ['uv34', ['UV', 'UV2', 'UV3', 'UV4']]] as [string, VertexStream[]][])
+    if (list !== 'uv34' || mode === 'Mesh') for (const [name, which, scale, bias] of [['normal', 0, 0.2, 0.5], ['tangent', 1, 0.4, 0.5], ['color', 2, 1, 0], ['uv0', 3, 0.6, 0.1], ['uv1', 4, 0.6, 0.1], ['uv2', 5, 0.6, 0.1], ['uv3', 6, 0.6, 0.1]] as const) for (const last of name === 'normal' ? [0] : [0, 1])
+      add(`shader-unsent-${mode.toLowerCase()}-${list}-${name}${last ? '-w' : ''}`, G, `只送${list === 'none' ? '位置' : ` ${streamsOf.join('、')}`}，讀 ${name}${last ? ' 的第 4 個數' : ''}，${mode}`, [draw(streams, { _Which: which, _Scale: [scale, scale, scale, scale], _Bias: [bias, bias, bias, bias], _Last: last, _Cull: 2 }, all(busy, s => { Object.assign(s.renderer, { renderMode: mode, mesh: ODD.painted, customStreams: true, vertexStreams: ['Position', ...streamsOf] }); }))], [1]);
   add('shader-custom-off', G, 'Custom Data，模組關閉', [show(4, all(ramp, s => { s.customData.enabled = false; }))], [1]);
   add('shader-custom-partial', G, 'Custom1.xy 接在 UV 後面', [draw(streams, { _Which: 3 }, all(ramp, s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Color', 'UV', 'Custom1XY']; }))], [30]);
 
@@ -300,7 +353,7 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   add('shader-globals', G, '腳本用 SetGlobal 設定的變數', [draw(globalShader, { _Tint: [1, 0.8, 0.6, 1] })], [1]);
   add('shader-clock', G, '改寫 _Time', [draw(clock, {})], [40]);
   // The same balls in other surroundings: ambient light that differs by direction, and something to be mirrored.
-  for (const [around, title] of [['gradient', '三段漸層'], ['custom', '自訂 SH 與反射'], ['sky', '天空盒'], ['warm', '主光源有色溫']] as const) {
+  for (const [around, title] of [['gradient', '三段漸層'], ['custom', '自訂 SH 與反射'], ['sky', '天空盒'], ['warm', '主光源有色溫'], ['dark', '沒有燈']] as const) {
     const A = (id: string, name: string, s: ParticleSystemConfig) => add(`around-${around}-${id}`, '環境光與反射', `${name}，${title}`, [s], [1], { around, camera: oblique });
     const lit = (id: string, name: string, shader: string, edit: Edit) => A(id, name, one(s => { ball(s); s.renderer.material.shader = shader; s.renderer.material.surfaceType = 'Opaque'; edit(s); }));
     lit('lit', 'Lit', 'Universal Render Pipeline/Particles/Lit', () => {}); lit('simple', 'Simple Lit', 'Universal Render Pipeline/Particles/Simple Lit', () => {});
