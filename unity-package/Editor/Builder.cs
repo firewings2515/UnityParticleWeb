@@ -237,10 +237,16 @@ namespace ParticleWeb
             }
             // Files from before version 7 have none.
             if (!string.IsNullOrEmpty(s.customData?.custom1?.customMode)) Custom(ps, s.customData);
-            var streams = Own(s.renderer.material) ? s.renderer.customStreams && s.renderer.vertexStreams != null ? s.renderer.vertexStreams.Select(Parse<ParticleSystemVertexStream>).ToList() : null : Streams(s.renderer.material);
+            var streams = Own(s.renderer.material) ? s.renderer.vertexStreams != null ? s.renderer.vertexStreams.Select(Parse<ParticleSystemVertexStream>).ToList() : null : Streams(s.renderer.material);
             if (streams != null) r.SetActiveVertexStreams(streams);
+            // The list stays when it is switched off, and so do scripts and exports see it.
+            if (Own(s.renderer.material) && !s.renderer.customStreams) NameStreams(r, false);
 #if UNITY_6000_0_OR_NEWER
-            if (Own(s.renderer.trailMaterial) && s.renderer.customTrailStreams && s.renderer.trailVertexStreams != null) r.SetActiveTrailVertexStreams(s.renderer.trailVertexStreams.Select(Parse<ParticleSystemVertexStream>).ToList());
+            if (Own(s.renderer.trailMaterial) && s.renderer.trailVertexStreams != null)
+            {
+                r.SetActiveTrailVertexStreams(s.renderer.trailVertexStreams.Select(Parse<ParticleSystemVertexStream>).ToList());
+                if (!s.renderer.customTrailStreams) NameStreams(r, false, true);
+            }
 #else
             if (s.renderer.customTrailStreams) Debug.LogWarning(s.name + ": Custom Trail Vertex Streams are only imported in Unity 6.");
 #endif
@@ -419,9 +425,9 @@ namespace ParticleWeb
         {
             using (var o = new SerializedObject(r)) { var p = o.FindProperty(trail ? "m_UseCustomTrailVertexStreams" : "m_UseCustomVertexStreams"); return p != null && p.boolValue; }
         }
-        internal static void NameStreams(ParticleSystemRenderer r, bool on)
+        internal static void NameStreams(ParticleSystemRenderer r, bool on, bool trail = false)
         {
-            using (var o = new SerializedObject(r)) { var p = o.FindProperty("m_UseCustomVertexStreams"); if (p == null || p.boolValue == on) return; p.boolValue = on; o.ApplyModifiedPropertiesWithoutUndo(); }
+            using (var o = new SerializedObject(r)) { var p = o.FindProperty(trail ? "m_UseCustomTrailVertexStreams" : "m_UseCustomVertexStreams"); if (p == null || p.boolValue == on) return; p.boolValue = on; o.ApplyModifiedPropertiesWithoutUndo(); }
         }
         // Not every version of Unity lets scripts ask for it.
         const string Converts = "m_ApplyActiveColorSpace";

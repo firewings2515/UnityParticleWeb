@@ -287,6 +287,9 @@ export function parseEffect(json: string): EffectFile {
     // What a node without particles says about them is of no use, and Unity fills it with zeros.
     const { name, path, depth, particles, active, transform, source } = (isObj(s) ? s : {}) as Obj;
     return merge(defaultSystem(), particles === false ? { name, path, depth, particles, active, transform, source } : s) as ParticleSystemConfig; });
+  // Up to version 9 the exporter of Unity went by the list alone, which stays when the switch is off. Only its files have notes.
+  if (Array.isArray(raw.notes) && num(raw.version, 0) < 10) for (const { name, particles, renderer: r } of systems)
+    if (particles && (r.customStreams && !(SHADERS as readonly string[]).includes(r.material.shader) || r.customTrailStreams)) problem(`${name}：這個檔案由舊版 Unity 工具匯出，Custom Vertex Streams 在 Unity 裡可能其實是關閉的，模型的法線與切線會因此不同。請用新版工具重新匯出；確定原本就有開啟時可以忽略`);
   place = '';
   systems.forEach((s, i) => { s.depth = i ? Math.min(s.depth, systems[i - 1].depth + 1) : 0; });
   if (!systems.length) throw new Error('檔案裡沒有任何粒子系統');

@@ -118,6 +118,9 @@ describe('recordings that tell about themselves', () => {
     expect(heatMap(row(0), row(), '#101010')).toMatchObject({ over: 0.01, drawn: 1, areaA: 0.01, areaB: 0 });
     expect(heatMap(row(), row(), '#101010').drawn).toBe(0);
     expect(heatMap(row(0), row(0)).drawn).toBeNull();
+    const one = (...c: number[]) => new Uint8ClampedArray([...c, 255, 16, 16, 16, 255]);
+    expect(heatMap(one(100, 100, 100), one(110, 95, 100), '#101010')).toMatchObject({ shift: [10, -5, 0], alone: 0 });
+    expect(heatMap(row(0, 1), row(1, 2), '#101010')).toMatchObject({ shift: [0, 0, 0], alone: 2 / 3 });
   });
   it('draws bounds as large as the mesh', () => {
     for (const name of ['Cube', 'Capsule', 'Quad']) { const m = getMesh(`builtin:${name}`); expect(meshSize(boundsMesh(m))).toMatchObject({ center: meshSize(m).center, half: meshSize(m).half }); }

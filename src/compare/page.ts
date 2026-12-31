@@ -161,11 +161,12 @@ function build(effect: EffectFile) {
       scratch.drawImage(canvas, 0, 0, width, height);
       const web = scratch.getImageData(0, 0, width, height).data;
       scratch.drawImage(image, 0, 0);
-      const map = scratch.getImageData(0, 0, width, height), { over, mean, drawn, areaA, areaB } = heatMap(map.data, web, notes?.background);
+      const map = scratch.getImageData(0, 0, width, height), { over, mean, drawn, areaA, areaB, shift, alone } = heatMap(map.data, web, notes?.background);
       ctx.putImageData(map, 0, 0);
       const seen = JSON.stringify([frame, solo, [...excluded], [...byHand], sceneMissing, seed.value, eye, forward, viewport.size, viewport.fov, viewport.orthographic]);
       if (scores.view !== seen) { scores.view = seen; scores.simulated = scores.replayed = ''; }
-      scores[replay ? 'replayed' : 'simulated'] = (over * 100).toFixed(1) + '%（' + (drawn === null ? '' : '占可見範圍 ' + (drawn * 100).toFixed(0) + '%，') + '平均差 ' + mean.toFixed(1) + '）'
+      scores[replay ? 'replayed' : 'simulated'] = (over * 100).toFixed(1) + '%（' + (drawn === null ? '' : '占可見範圍 ' + (drawn * 100).toFixed(0) + '%，') + '平均差 ' + mean.toFixed(1)
+        + (shift ? '；兩邊都有畫的地方，網頁比 Unity ' + shift.map((v, k) => 'RGB'[k] + (v < 0 ? '−' : '+') + Math.abs(v).toFixed(1)).join(' ') + '，只有一邊有畫的占 ' + (alone * 100).toFixed(0) + '%' : '') + '）'
         + (missing ? '，有圖層對不上，分數不完整' : '') + (areaA > 0 && !areaB ? '，網頁這一格是空白' : areaB > 0 && !areaA ? '，Unity 這一格是空白' : '');
       score.textContent = '差超過 ' + LIMIT + '/255 的像素：' + [scores.simulated && '模擬 ' + scores.simulated, scores.replayed && '回放 ' + scores.replayed].filter(Boolean).join(' · ');
     }

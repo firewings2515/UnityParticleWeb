@@ -405,7 +405,7 @@ export interface Plane { position: Vec3; rotation: Vec3 }
 /** A part of a picture, in pixels from its bottom left, as Unity's Sprite Editor has it. The pivot is a share of the part. */
 export interface SheetSprite { name: string; x: number; y: number; width: number; height: number; pivot: { x: number; y: number } }
 
-export const FILE_VERSION = 9;
+export const FILE_VERSION = 10;
 export interface EffectFile {
   format: 'unity-particle-web';
   version: number;
