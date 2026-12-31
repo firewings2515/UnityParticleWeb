@@ -178,7 +178,7 @@ export const LIMITS: Record<string, [number, number]> = {
   ratio: [0, 1], minVertexDistance: [0.001, 10000], ribbonCount: [1, 1000], radiusScale: [0, 10000], minKillSpeed: [0, 1e6], maxKillSpeed: [0, 1e6],
   dampen: [0, 1], frequency: [0.0001, 1000], octaveCount: [1, 4], octaveMultiplier: [0, 1], octaveScale: [1, 4],
   normalScale: [-100, 100], metallic: [0, 1], smoothness: [0, 1], softNear: [0, 1e6], softFar: [0, 1e6], cameraNear: [0, 1e6], cameraFar: [0, 1e6], distortionStrength: [0, 100], distortionBlend: [0, 1], normalDirection: [0, 1],
-  emissionIntensity: [-10, 10], hueShift: [-180, 180], intensity: [0, 8], queueOffset: [-5000, 5000], depth: [0, 31], sortingOrder: [-32768, 32767], frontOrder: [-32768, 32767], backOrder: [-32768, 32767], alphaCutoff: [0, 1], fps: [0, 1000], components: [1, 4], minParticleSize: [0, 10], maxParticleSize: [0, 10], randomSeed: [0, 0xffffffff],
+  emissionIntensity: [-10, 10], hueShift: [-180, 180], intensity: [0, 8], queueOffset: [-5000, 5000], depth: [0, 31], sortingOrder: [-32768, 32767], frontOrder: [-32768, 32767], backOrder: [-32768, 32767], alphaCutoff: [0, 1], fps: [0, 1000], components: [1, 4], minParticleSize: [0, 1e6], maxParticleSize: [0, 1e6], randomSeed: [0, 0xffffffff],
 };
 const WHOLE = new Set(['components', 'ribbonCount', 'octaveCount', 'queueOffset', 'sortingOrder', 'frontOrder', 'backOrder', 'depth', 'meshMaterialIndex']);
 export const clampField = (name: string, v: number) => {

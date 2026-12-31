@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1608 個案例中 1604 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**2185 個案例中 2174 個一致**，其餘 11 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過（網格頂點資料與邊緣光的五百多個案例另用 `UNITY_ARGS=-force-d3d11` 比對過 D3D11），2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -225,12 +225,16 @@ Unity 的 Tight 外框由內部演算法產生，沒有公開規則。網頁用�
 |---|---|
 | 預設資料 | Position、Normal、Color、UV；拖尾也一樣 |
 | TEXCOORD 沒填滿 | 缺的 z 是 0、w 是 1。整組都沒有時，讀到的是前一組的內容 |
-| 沒有加入的資料 | Normal 是 (0,0,1)、Tangent 是 (1,0,0,1)、Color 是白色。Mesh 粒子即使沒加 Tangent，仍會讀到網格自己的切線 |
+| 沒有加入的資料 | Normal 是 (0,0,1)、Tangent 是 (1,0,0,1)、Color 是白色。一個 TEXCOORD 都沒加時，所有 UV 都是 0，而且 Billboard 不會畫出來。Mesh 粒子只有在 Custom Vertex Streams 關閉時才帶網格自己的切線；開啟而沒加 Tangent 時，一律是 (1,0,0,1) |
+| 網格沒有法線 | shader 讀到世界空間的 (0,0,1)，不隨粒子旋轉，Unity 不會補算平滑法線 |
+| 網格沒有切線 | Custom Vertex Streams 關閉時是 (1,0,0,1)；開啟並加了 Tangent 時是 (0,0,0,0) |
+| 網格的頂點色 | 乘上粒子顏色。沒有使用 GPU Instancing 時，相乘後變成 8 位元：Linear 顏色無條件捨去，關閉 Apply Active Color Space 時四捨五入。浮點數格式的頂點色會被 Unity 當成位元組誤讀，網頁不模擬 |
+| 整體鏡像 | 系統縮放的 X、Y、Z 相乘是負數時，`unity_WorldTransformParams.w` 與 `GetOddNegativeScale()` 是 −1。Renderer 的 Flip 不影響 |
 | 位置 | 頂點已經在世界座標，物件轉世界的矩陣是單位矩陣，Mesh 也一樣。例外是下一列 |
 | GPU Instancing | Pass 寫了 `#pragma instancing_options procedural:…`、用 Mesh 模式、Renderer 的 Enable Mesh GPU Instancing 開啟（預設）時，頂點、法線、切線是網格自己的，物件空間是每顆粒子的，含大小、旋轉與 Pivot |
 | Center、Size | Center 是世界座標；Size 是粒子自己的大小，不含物件縮放 |
 | AnimFrame | 影格編號加上混合比例，例如 1.9998 |
-| Mesh 的第二組 UV | 沒有時用第一組。內建 Cube、Sphere、Capsule、Cylinder 有光照貼圖用的第二組 |
+| Mesh 的第二到第四組 UV | 沒有時用第一組。Texture Sheet 的格子也會套用。Billboard 的第三、四組 Unity 沒有填值，網頁給 0，不比對。內建 Cube、Sphere、Capsule、Cylinder 有光照貼圖用的第二組 |
 | Frame over Time、Start Frame | 數值最多是 0.9999，所以剛好在交界時還是前一格 |
 | 粒子顏色 | 漸層與 sRGB 轉 Linear 都只有 8 位元精度，捨入方式也照著做；腳本讀到的 `GetCurrentColor` 會差 1～2 |
 | 材質的 Color | 轉成 Linear；大於 1 的部分用 2.2 次方。標記 `[HDR]` 的顏色與 Vector 不轉換 |
@@ -320,6 +324,8 @@ Trails 的 Die with Particles 關閉時：
 | 腳本設定的全域變數 | `Shader.SetGlobalFloat`、`Vector`、`Color`、`Matrix` 的數值由錄製工具記下，網頁照著用；貼圖只提示名稱。沒有人設定的是 0 |
 | Built-in 的內建檔 | 常用的數學、編碼與 Sprite 函式已收錄並和 Unity 比對（`shader-builtins-*`）。`UnityStandardInput.cginc`、`UnityStandardParticles.cginc` 等檔案只收錄共用的部分，用到沒收錄的函式時，會寫出函式與檔案名稱 |
 | `SHADER_TARGET` | 依 `#pragma target`，沒寫是 25 |
+| 主光源的顏色 | 錄製檔記下 shader 實際拿到的 `_MainLightColor` 與 `_MainLightPosition`，已含強度與色溫（`around-warm-*`）|
+| 函式在範圍邊緣的結果 | `shader-edges` 用 64 格測 0、負數、無限大與 NaN 代入各函式，網頁都相同。沒有列入的：Unity 編譯器會把 `x / x` 直接當成 1（x 是 0 也一樣），`atan2(x, x)` 同理；NaN 經過 `saturate` 有時是 1、有時仍是 NaN |
 | Built-in 的光源變數 | `_LightColor0`、`_WorldSpaceLightPos0`、`UNITY_LIGHTMODEL_AMBIENT` 都是 0；`UNITY_LIGHTMODEL_AMBIENT` 在漸層、天空盒時也是 0；`ShadeSH9` 是環境光 |
 
 | 正反面 | `VFACE`、`SV_IsFrontFace`、`FRONT_FACE_SEMANTIC` 都以網格的繞序為準，Cull Front 時看到的是背面。負縮放、鏡像父物件、Flip 與 Billboard 都和 Unity 比對過（`shader-face-*`） |
@@ -347,6 +353,7 @@ Trails 的 Die with Particles 關閉時：
 - **自訂 shader 沒有作用的**：Stencil、UsePass、GrabPass、SV_Depth（會在材質欄位提示）；霧、陰影、附加光源與 Clear Coat 當成沒有。
 - **網頁比 Unity 寬鬆**：少引用檔案的 shader，Unity 可能編譯失敗，網頁仍然能畫。
 - **內建 Sphere、Capsule、Cylinder 的第二組 UV**：網頁用第一組代替，只影響讀取 UV2 的 shader。
+- **厚度是 0 的網格**：任一軸的大小是 0 或負數（Unity 都當成 0）時，外形相同，但法線與切線只剩數值誤差，明暗不同。`shader-inside-*` 有 7 個因此未通過，都是 X 為負，或 Z 是 0 且關閉 GPU Instancing。
 - **自訂 shader 讀到的 VaryingRandom、StableRandom**：亂數序列不同，只能比分布。
 - **Animator 的範圍**：每個狀態只有一個轉換，由 Exit Time 觸發。沒有參數條件、多個 Layer、Avatar Mask、2D Blend Tree 與中斷過渡。
 - **比一格還短的狀態或過渡**：Unity 每格最多轉換一次，結果隨幀率改變，網頁不模擬。

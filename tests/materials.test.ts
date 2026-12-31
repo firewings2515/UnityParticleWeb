@@ -9,6 +9,26 @@ describe('meshes', () => {
     expect(m.positions).toEqual([-0, 0, 0, -1, 0, 0, -0, 1, 0]);
     expect(m.triangles.length).toBe(3);
   });
+  describe('as exported from Unity', () => {
+    const head = '# UnityParticleWeb: one vertex per line\n', place = 'v 0 0 0\nv 1 0 0\nv 0 1 0\n', face = 'f 1 2 3\n';
+    it('keeps its own tangents and further sets, in the axes of Unity', () => {
+      const m = parseObj(head + place + '#t 1 0 0 -1\n#t 0 1 0 1\n#t 0 0 1 1\n#uv2 0.1 0.2\n#uv2 0.3 0.4\n#uv2 0.5 0.6\n#uv4 1 2\n#uv4 3 4\n#uv4 5 6\n' + face, 'x');
+      expect(tangents(m)).toEqual([1, 0, 0, -1, 0, 1, 0, 1, 0, 0, 1, 1]);
+      expect(m.uvs2).toEqual([0.1, 0.2, 0.3, 0.4, 0.5, 0.6]); expect(m.uvs3).toBeUndefined(); expect(m.uvs4).toEqual([1, 2, 3, 4, 5, 6]);
+    });
+    it('knows what it came without', () => {
+      const m = parseObj(head + place + '#no tangents\n' + face, 'x');
+      expect(m.bare).toBe(true); expect(tangents(m)).toEqual([]);
+    });
+    it('refuses sets that are not whole', () => {
+      expect(() => parseObj(head + place + '#t 1 0 0 1\n' + face, 'x')).toThrow();
+      expect(() => parseObj(head + place + '#uv2 a b\n#uv2 0 0\n#uv2 0 0\n' + face, 'x')).toThrow();
+    });
+    it('takes the comments of other files for comments', () => {
+      const m = parseObj('# made by hand\n' + place + '#uv2 what\n' + face, 'x');
+      expect(m.bare).toBeUndefined(); expect(m.uvs2).toBeUndefined();
+    });
+  });
   it('gives a quad the tangents that Unity gives its own', () => {
     const t = tangents(getMesh('builtin:Quad'));
     for (let i = 0; i < t.length; i += 4) { expect(t[i]).toBeCloseTo(1); expect(t[i + 3]).toBe(-1); }

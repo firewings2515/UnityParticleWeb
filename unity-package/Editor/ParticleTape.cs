@@ -82,13 +82,21 @@ namespace ParticleWeb
             bool cares = p.textureSheetAnimation.enabled || p.customData.enabled || r.flip != Vector3.zero || had.Concat(trail).Any(s => s >= ParticleSystemVertexStream.StableRandomX || s == ParticleSystemVertexStream.RotationSpeed || s == ParticleSystemVertexStream.RotationSpeed3D);
             if (!cares) return null;
             // With nothing to draw there would be no mesh to read from, and with several there is no telling which vertices belong to which particle.
-            var sort = r.sortMode; var mode = r.renderMode; bool meshes = mode == ParticleSystemRenderMode.Mesh && r.mesh && r.meshCount == 1;
+            // The numbers do not depend on what is drawn, so if the particle's own mesh does not come out as expected, a square does as well.
+            bool meshes = r.renderMode == ParticleSystemRenderMode.Mesh && r.mesh && r.meshCount == 1;
+            return Extras(p, r, n, had, meshes) ?? (meshes ? Extras(p, r, n, had, false) : null);
+        }
+
+        float[] Extras(ParticleSystem p, ParticleSystemRenderer r, int n, List<ParticleSystemVertexStream> had, bool meshes)
+        {
+            var sort = r.sortMode; var mode = r.renderMode; bool named = Builder.NamesStreams(r);
             try
             {
                 r.sortMode = ParticleSystemSortMode.None; if (!meshes && (mode == ParticleSystemRenderMode.None || mode == ParticleSystemRenderMode.Mesh)) r.renderMode = ParticleSystemRenderMode.Billboard; r.SetActiveVertexStreams(Asked);
                 r.BakeMesh(mesh, cam, ParticleSystemBakeMeshOptions.BakePosition | ParticleSystemBakeMeshOptions.BakeRotationAndScale);
             }
-            finally { r.SetActiveVertexStreams(had); r.sortMode = sort; r.renderMode = mode; }
+            // Setting a list switches Custom Vertex Streams on, and then a mesh no longer brings its own tangents.
+            finally { r.SetActiveVertexStreams(had); if (!named) Builder.NameStreams(r, false); r.sortMode = sort; r.renderMode = mode; }
             int each = meshes ? r.mesh.vertexCount : 4, drawn = Enumerable.Range(0, n).Count(i => list[i].remainingLifetime > 0);
             // One in its very last moment may still be drawn.
             bool whole = mesh.vertexCount == n * each;

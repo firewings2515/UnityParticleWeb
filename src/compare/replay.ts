@@ -49,6 +49,12 @@ function settled(c: ParticleSystemConfig): ParticleSystemConfig {
   };
 }
 
+/** Whether the recorder asks Unity for the extra numbers of this system, as Extras in ParticleTape.cs does. Otherwise it has no use for them, and that they are missing means nothing. */
+export function wantsExtras(s: ParticleSystemConfig): boolean {
+  const r = s.renderer, f = r.flip, named = [...(r.customStreams ? r.vertexStreams : []), ...(s.trails.enabled && r.customTrailStreams ? r.trailVertexStreams : [])];
+  return s.textureSheetAnimation.enabled || s.customData.enabled || !!(f.x || f.y || f.z) || named.some(n => /^(StableRandom|VaryingRandom|Custom[12]|Noise|RotationSpeed|MeshAxis)/.test(n));
+}
+
 /** Stands in for a simulation, but its particles are those that Unity had. */
 export class ReplaySim extends ParticleSim {
   private tick = 0;
@@ -113,7 +119,8 @@ export class ReplaySim extends ParticleSim {
   }
   protected override frame(seed: number, t: number, age: number, o: number): [number, number, number] {
     const s = this.sheet;
-    if (!s.enabled || !this.moment.extras) return super.frame(seed, t, age, o);
+    // Without any sprites there is no frame to speak of.
+    if (!s.enabled || !this.moment.extras || (s.sheetMode === 'Sprites' && !(s.sprites.length && s.spriteSheet))) return super.frame(seed, t, age, o);
     const i = o / FIELDS, out = this.frameOut, cut = s.sheetMode === 'Sprites', row = !cut && s.animation === 'SingleRow', n = cut ? s.sprites.length : row ? s.numTilesX : s.numTilesX * s.numTilesY;
     // Counts through the whole sheet, also with a single row; the blend says on which side of a boundary it is.
     const blend = this.extra(i, 23), a = Math.max(0, Math.round(this.extra(i, 19) - blend)), first = row ? Math.floor(a / n) * n : 0;

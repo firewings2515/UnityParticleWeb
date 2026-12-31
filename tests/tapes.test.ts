@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tapeCases } from '../src/bench/tapeCases';
-import { ReplaySim, Tape } from '../src/compare/replay';
+import { ReplaySim, Tape, wantsExtras } from '../src/compare/replay';
 import { particles, spread, worth } from '../src/compare/tapes';
 import { defaultSystem } from '../src/core/defaults';
 import { placeAll } from '../src/core/hierarchy';
@@ -59,6 +59,14 @@ function tape(n = 2) {
   return f.buffer;
 }
 
+/** One particle for one step, with the extra numbers: it is at frame 2. */
+function extras() {
+  const f = new Float32Array(27 + 20 + 31), u = new Uint32Array(f.buffer);
+  f.set([1, 1, 1], 7); f[6] = 1; f[10] = f[14] = f[18] = 1; u[22] = 1; u[23] = 1; u[24] = 1;
+  f.set([1, 1, 1], 27 + 12); u[27 + 15] = 0xffffffff; f[27 + 16] = 1; f[27 + 17] = 2; f[47 + 19] = 2;
+  return f.buffer;
+}
+
 describe('replay of the particles of Unity', () => {
   it('shows what was recorded, whatever the effect would simulate', () => {
     const s = defaultSystem('A'), t = new Tape(tape(), 1, 2), sim = new ReplaySim(s, t, 0, placeAll([s])[0]), b = { ...makeBuffers(8, true), bytes: true };
@@ -70,6 +78,22 @@ describe('replay of the particles of Unity', () => {
     expect(b.color[0]).toBeCloseTo(0x40 / 255, 2); expect(b.color[1]).toBeCloseTo(0); expect(b.color[2]).toBeCloseTo(1);
     sim.step(); expect(sim.count).toBe(2);
     sim.reset(); sim.write(b, { x: 0, y: 0, z: -10 }); expect(b.posBlend[1]).toBe(0);
+  });
+  it('keeps to the whole picture where a sheet of sprites has none', () => {
+    const s = defaultSystem('A'); Object.assign(s.textureSheetAnimation, { enabled: true, sheetMode: 'Sprites', sprites: [] });
+    const sim = new ReplaySim(s, new Tape(extras(), 1, 1), 0, placeAll([s])[0]), b = { ...makeBuffers(8, true), bytes: true };
+    sim.write(b, { x: 0, y: 0, z: -10 });
+    expect([...b.misc.slice(0, 4), ...b.posBlend.slice(0, 4)].every(Number.isFinite)).toBe(true);
+    expect(sim.count).toBe(1);
+    const grid = structuredClone(s); Object.assign(grid.textureSheetAnimation, { sheetMode: 'Grid', numTilesX: 4, numTilesY: 1 });
+    const other = new ReplaySim(grid, new Tape(extras(), 1, 1), 0, placeAll([grid])[0]), c = { ...makeBuffers(8, true), bytes: true };
+    other.write(c, { x: 0, y: 0, z: -10 }); expect(c.misc[2]).toBe(2); expect(b.misc[2]).toBe(0);
+  });
+  it('knows for which systems the recorder asks for the extra numbers', () => {
+    const s = defaultSystem('A'); expect(wantsExtras(s)).toBe(false);
+    s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Color', 'UV', 'UV2']; expect(wantsExtras(s)).toBe(false);
+    s.renderer.vertexStreams.push('Custom1XYZW'); expect(wantsExtras(s)).toBe(true);
+    const t = defaultSystem('B'); t.customData.enabled = true; expect(wantsExtras(t)).toBe(true);
   });
   it('rejects data that is cut off, too long or inconsistent', () => {
     expect(() => new Tape(tape().slice(0, -4), 1, 2)).toThrow();

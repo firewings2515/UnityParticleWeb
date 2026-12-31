@@ -17,7 +17,7 @@ namespace ParticleWeb
     /// <summary>The geometry of a Tight sprite: two numbers for every point, in pixels from the bottom left.</summary>
     [Serializable] public class OutlineData { public string @ref; public float[] points; public int[] triangles; }
     /// <summary>Three numbers per vertex, two for uvs.</summary>
-    [Serializable] public class MeshData { public string @ref, name; public float[] positions, normals, uvs, tangents, colors; public int[] triangles; /* first triangle of each submesh */ public int[] groups; }
+    [Serializable] public class MeshData { public string @ref, name; public float[] positions, normals, uvs, uvs2, uvs3, uvs4, tangents, colors; public int[] triangles; /* first triangle of each submesh */ public int[] groups; }
     /// <summary>A character. Without `whole` there is no more than its name.</summary>
     [Serializable] public class ModelData { public string @ref, name; public bool whole; public ModelNode[] nodes; public ModelPart[] meshes; public ClipData[] clips; }
     [Serializable] public class ModelNode { public string name; public int parent; public Vector3 t, s; public float[] r; }

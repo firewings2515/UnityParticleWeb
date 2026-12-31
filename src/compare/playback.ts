@@ -6,7 +6,7 @@ import type { Global } from '../render/customMaterial';
 import { cubeBytes, type Lighting, type Plain, type Surroundings } from '../render/scenePass';
 
 /** Whether shaders could read the depth and the colours of the scene (SceneMaps.cs), and whether they got black instead: 1, 0, or -1 if that is not known. */
-export interface SceneMaps { depth: number; opaque: number; depthBlack: number; opaqueBlack: number; copy: string; asked: boolean; msaa: number; reversedZ: boolean }
+export interface SceneMaps { depth: number; opaque: number; depthBlack: number; opaqueBlack: number; copy: string; /** Missing in older recordings, as below. */ features?: string[]; asked: boolean; msaa: number; reversedZ: boolean }
 export const plainOf = (m: SceneMaps | undefined, what: 'depth' | 'opaque'): Plain => (m?.[what] !== 0 ? '' : m[`${what}Black`] === 1 ? 'black' : 'grey');
 export interface Layer { name: string; /** See ParticleSystemConfig; missing in older recordings. */ path?: string; seed: number; shown: boolean; /** '' unless it draws meshes. */ /** Places of the materials of its particles and of its trails where nothing else tells what is drawn first, -1 if not known; missing in older recordings. */ tie?: number; trailTie?: number; mesh: string; meshCenter: Vec3; meshSize: Vec3 }
 /** What the recorder of unity-package says of a recording. */
@@ -15,7 +15,7 @@ export interface Notes {
   /** Make of the processor that Unity ran on; missing in older recordings, '' for another make. */ cpu?: Processor | '';
   unity: string; mode: 'play' | 'edit'; /** What shaders read as _Time in the first frame; -1 if that is not known. */ time: number;
   orthographic: boolean; near: number; far: number; /** '' unless one colour. */ background: string;
-  light: Lighting & { /** Whether there was no other lamp; in recordings without `around` also whether the ambient light was one colour. */ simple: boolean };
+  light: Lighting & { /** Whether there was no other lamp; in recordings without `around` also whether the ambient light was one colour. */ simple: boolean; /** Whether some of the particles may cast or receive shadows. */ shadows?: boolean };
   /** Missing in older recordings. */
   maps?: SceneMaps;
   /** The light from everywhere; missing in older recordings. */ around?: Surroundings;
@@ -25,7 +25,7 @@ export interface Notes {
 const HEX = /^#[\da-f]{6}$/i;
 function whole(a: Surroundings): boolean {
   const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
-  return !!a && Array.isArray(a.sh) && a.sh.length === 28 && a.sh.every(num) && [a.sky, a.equator, a.ground, a.gloss].every(c => c && [c.x, c.y, c.z, c.w].every(num)) && typeof a.cube === 'string'
+  return !!a && Array.isArray(a.sh) && a.sh.length === 28 && a.sh.every(num) && [a.sky, a.equator, a.ground, a.gloss, ...(a.sun !== undefined || a.sunAt !== undefined ? [a.sun, a.sunAt] : [])].every(c => c && [c.x, c.y, c.z, c.w].every(num)) && typeof a.cube === 'string'
     && (!a.cube || ([1, 2, 4, 8, 16, 32, 64, 128].includes(a.cubeSize) && a.cube.length === Math.ceil(cubeBytes(a.cubeSize) / 3) * 4 && /^[\w+/]+=*$/.test(a.cube)));
 }
 function readNotes(text: string, frames: number): Notes {
@@ -34,7 +34,7 @@ function readNotes(text: string, frames: number): Notes {
   const num = (...v: unknown[]) => v.every(x => typeof x === 'number' && Number.isFinite(x)), vec = (v?: Vec3) => !!v && num(v.x, v.y, v.z), list = Array.isArray;
   if (!n || !list(n.layers) || !list(n.cameras) || !list(n.counts) || n.cameras.length !== frames || n.counts.length !== frames * n.layers.length || !num(n.time, n.near, n.far) || !n.counts.every(x => num(x)) || !(n.near < n.far) ||
     !n.layers.every(l => l && typeof l.name === 'string' && (l.path === undefined || typeof l.path === 'string') && num(l.seed) && vec(l.meshCenter) && vec(l.meshSize) && [l.tie, l.trailTie].every(t => t === undefined || Number.isInteger(t))) || !n.cameras.every(c => c && vec(c.position) && vec(c.rotation) && num(c.size, c.fov)) ||
-    (n.maps !== undefined && !(n.maps && [n.maps.depth, n.maps.opaque, n.maps.depthBlack, n.maps.opaqueBlack].every(v => [-1, 0, 1].includes(v)) && typeof n.maps.copy === 'string')) || (n.around !== undefined && !whole(n.around)) || (n.globals !== undefined && !(list(n.globals) && n.globals.every(g => g && typeof g.name === 'string' && list(g.value) && num(...g.value)))) || ![undefined, '', 'intel', 'amd'].includes(n.cpu) || !(n.background === '' || HEX.test(n.background)) || !n.light || !HEX.test(n.light.color) || !HEX.test(n.light.ambient) || !vec(n.light.rotation as Vec3) || !num(n.light.intensity)) throw Error('錄製資訊不完整');
+    (n.maps !== undefined && !(n.maps && [n.maps.depth, n.maps.opaque, n.maps.depthBlack, n.maps.opaqueBlack].every(v => [-1, 0, 1].includes(v)) && typeof n.maps.copy === 'string' && (n.maps.features === undefined || (list(n.maps.features) && n.maps.features.every(f => typeof f === 'string'))))) || (n.around !== undefined && !whole(n.around)) || (n.globals !== undefined && !(list(n.globals) && n.globals.every(g => g && typeof g.name === 'string' && list(g.value) && num(...g.value)))) || ![undefined, '', 'intel', 'amd'].includes(n.cpu) || !(n.background === '' || HEX.test(n.background)) || !n.light || !HEX.test(n.light.color) || !HEX.test(n.light.ambient) || !vec(n.light.rotation as Vec3) || !num(n.light.intensity)) throw Error('錄製資訊不完整');
   return n;
 }
 

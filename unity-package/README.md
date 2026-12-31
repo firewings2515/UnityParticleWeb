@@ -29,7 +29,8 @@ List<string> notes = ParticleWeb.Exporter.Export(gameObject, "C:/fire.json");
 - 傳回值和 Console 會列出網頁做不到的設定，檔案裡也有一份，網頁開啟時會顯示。
 - 貼圖讀的是 Unity 匯入後的結果，不是原始檔案，所以 Alpha From Gray Scale、壓縮、Max Size、sRGB、Normal Map 都和 Unity 畫面用的相同；Wrap、Filter 與 Mipmap 一起帶過去。
 - 自訂 shader 會連同它引用的檔案寫進 JSON（不含 Unity 自己的套件）。**檔案含有專案的 shader、貼圖和網格，請留在自己的電腦，不要放進版控。**
-- 不匯出：角色模型與動畫、腳本、Lights、World 碰撞、Material Property Block、Shader Graph、Cubemap 等 2D 以外的貼圖、第二組以後的網格 UV。
+- 不匯出：角色模型與動畫、腳本、Lights、World 碰撞、Material Property Block、Shader Graph、Cubemap 等 2D 以外的貼圖、第五組以後的網格 UV。
+- 網格的法線、切線、頂點色與第二到第四組 UV 存在特效檔裡。用舊版匯出的檔案沒有這些資料，要重新匯出，只重新錄製不夠。
 - 特效在場景裡時，位置用場景的世界座標，和錄製工具的相機對得上。
 - 專案要用 Linear Color Space 與 URP，否則會提醒，顏色不保證相同。
 
@@ -84,6 +85,8 @@ ParticleWeb.Recorder.RecordPlaying(options, (file, error) => Debug.Log(file));  
 - 舊版 ASE 產生的 shader 會重複宣告 `_CameraDepthTexture_TexelSize`，在 Unity 6 無法編譯；匯入時會拿掉那一行。
 - shader 會讀場景深度時，同樣需要 Depth Texture 與 After Opaques。否則粒子讀到的是一張純灰或純黑的貼圖，接觸邊緣會出現在錯的地方。錄製工具會實際量出相機當時讀不讀得到，寫進錄製檔；它不會更改專案的設定。
 - 錄製檔也會記下當時的環境光、環境反射，以及 shader 用到而由腳本以 `Shader.SetGlobal…` 設定的變數（含名稱與數值）。Light Probe、Reflection Probe 與霧只會提示，不會重現。
+- 錄製檔會列出 Renderer 開啟的 Renderer Feature，以及主光源的陰影是否會影響粒子。網頁沒有這兩樣，比對頁會在「圖層」提醒。
+- 正式擷取第一格之前會先畫一次（時間不前進），避免第一格還沒準備好。
 - 專案要先啟用 URP 再匯入，否則 Render Queue 會不對。
 - 使用 PixelFX 貼圖的特效需要先安裝 `com.baroncyrus.pixelfx`。
 - Prewarm 與 Start Delay 同時設定時，Start Delay 會匯入成 0，和網頁及 Unity Inspector 的行為相同。

@@ -18,6 +18,8 @@ namespace ParticleWeb
         /// <summary>What is mirrored where no reflection probe is. '' if that is black. Base64 of red, green and blue as half floats, brightness already undone:
         /// from the largest size down to 1, each with the sides +X, -X, +Y, -Y, +Z and -Z next to each other, rows as graphics cards count them.</summary>
         public string cube = ""; public int cubeSize;
+        /// <summary>The main light as shaders get it, with its intensity and temperature, and where it is. As of the picture drawn last.</summary>
+        public Vector4 sun, sunAt;
         public string mode; public bool fog;
         /// <summary>Whether some of the systems may get light or reflections from probes, which are not in here.</summary>
         public bool probes;
@@ -48,6 +50,7 @@ ENDCG } } }";
             var said = new Surroundings
             {
                 sh = sh.ToArray(), sky = Shown(RenderSettings.ambientSkyColor), equator = Shown(RenderSettings.ambientEquatorColor), ground = Shown(RenderSettings.ambientGroundColor), gloss = linear ? gloss : gloss.gamma,
+                sun = Shader.GetGlobalVector("_MainLightColor"), sunAt = Shader.GetGlobalVector("_MainLightPosition"),
                 mode = RenderSettings.ambientMode.ToString(), fog = RenderSettings.fog, probes = Probes(systems),
             };
             try { said.Mirror(); }

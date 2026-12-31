@@ -154,7 +154,7 @@ float4x4 unity_ObjectToWorld, unity_WorldToObject;
 static const float4x4 unity_ObjectToWorld = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 static const float4x4 unity_WorldToObject = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 #endif
-static const float4 unity_WorldTransformParams = { 0, 0, 0, 1 };
+float4 unity_WorldTransformParams;
 float4x4 unity_CameraProjection, unity_CameraInvProjection, unity_CameraToWorld, unity_WorldToCamera;
 static const float4 unity_FogColor = { 0.2140411, 0.2140411, 0.2140411, 1 };
 static const float4 unity_FogParams = { 0, 0, 0, 0 };
@@ -187,7 +187,7 @@ float4x4 GetWorldToHClipMatrix() { return UNITY_MATRIX_VP; }
 float4x4 GetViewToHClipMatrix() { return UNITY_MATRIX_P; }
 float3 GetAbsolutePositionWS(float3 p) { return p; }
 float3 GetCameraRelativePositionWS(float3 p) { return p; }
-float GetOddNegativeScale() { return 1.0; }
+float GetOddNegativeScale() { return unity_WorldTransformParams.w; }
 
 #ifdef HZ_INSTANCED
 float3 TransformObjectToWorld(float3 p) { return mul(unity_ObjectToWorld, float4(p, 1.0)).xyz; }
@@ -295,6 +295,10 @@ float Luminance(float3 c) { return dot(c, float3(0.2126729, 0.7151522, 0.0721750
 float Luminance(float4 c) { return Luminance(c.rgb); }
 float3 SRGBToLinear(float3 c) { return c <= 0.04045 ? c / 12.92 : pow((max(c, 0.0) + 0.055) / 1.055, 2.4); }
 float3 LinearToSRGB(float3 c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055; }
+float SafePositivePow(float a, float b) { return pow(max(abs(a), 1.192092896e-07), b); }
+float2 SafePositivePow(float2 a, float2 b) { return pow(max(abs(a), 1.192092896e-07), b); }
+float3 SafePositivePow(float3 a, float3 b) { return pow(max(abs(a), 1.192092896e-07), b); }
+float4 SafePositivePow(float4 a, float4 b) { return pow(max(abs(a), 1.192092896e-07), b); }
 float PositivePow(float a, float b) { return pow(abs(a), b); }
 float2 PositivePow(float2 a, float2 b) { return pow(abs(a), b); }
 float3 PositivePow(float3 a, float3 b) { return pow(abs(a), b); }

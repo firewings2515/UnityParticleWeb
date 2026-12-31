@@ -27,6 +27,7 @@ uniform vec3 uPivot;         // of a mesh: already times its size
 uniform bool uWhole;         // aligned to a system whose parents scale it: all of uMatrix counts, which may shear
 uniform mat3 uMatrix;
 uniform mat3 uTurn;      // rotation of the system, in Unity's axes
+uniform bool uInstanced;      // Enable Mesh GPU Instancing
 uniform vec2 uTiles;
 uniform bool uCut;            // into sprites instead of tiles
 uniform sampler2D uSprites;   // for each: where on the sheet; size and distance of the middle from the pivot
@@ -37,8 +38,13 @@ out vec2 vUv;
 out vec2 vUvNext;
 out float vBlend;
 out vec4 vColor;
-attribute vec4 tangent;
+attribute vec4 tangent; // w is 2 where the mesh has none
+// Of a mesh: its second and third set of coordinates; the fourth, and its colour with two bytes to a number.
+in vec4 iSets, iMore;
 out vec3 vTangent, vBitangent; // not for trails
+#ifndef BYTES
+#define BYTES false
+#endif
 #ifndef OWN_SHADER
 #define OWN_SHADER false
 #endif
@@ -49,7 +55,7 @@ out float vDepth;  // in front of the camera
 uniform float uFlat;
 vec3 vAlong; // the way of U, for shaders of the effect's own
 
-vec2 tileUv(float frame) {
+vec2 tileUv(vec2 uv, float frame) {
   if (uCut && uMode == 4) return uv; // measured: a mesh gets the whole sheet
   float col = mod(frame, uTiles.x), row = floor(frame / uTiles.x);
   // A mesh is mirrored itself.
@@ -103,6 +109,8 @@ vec3 turned(vec3 v, float way) {
   return vec3(c.y * v.x + s.y * v.z, v.y, c.y * v.z - s.y * v.x);
 }
 
+vec3 straight(vec3 v) { float l = length(v); return l > 0.0 ? v / l : v; }
+
 // A billboard's normal, from the ways to its upper corners and to this one, mixed by Normal Direction (measured, docs/BENCH.md).
 vec3 cornered(vec3 left, vec3 right, vec3 corner, float most) {
   float t = most * cos(uFlat * 1.57079633);
@@ -144,16 +152,22 @@ void main() {
     else { float a = iMisc.y; at = at * cos(a) + cross(iMesh.xyz, at) * sin(a) + iMesh.xyz * dot(iMesh.xyz, at) * (1.0 - cos(a)); }
     mat3 basis = axes(iPosBlend.xyz);
     mv = viewMatrix * vec4(world + FLIP * (grown(basis) * at), 1.0);
-    vec3 n = normal * mirror / max(vec3(size, iMesh.w), vec3(1e-6));
+    // Along an axis without any extent hardly anything is left of a direction (measured).
+    vec3 whole = vec3(size, iMesh.w), under = vec3(whole.x > 1e-6 ? 1.0 / whole.x : 1e-6, whole.y > 1e-6 ? 1.0 / whole.y : 1e-6, whole.z > 1e-6 ? 1.0 / whole.z : 1e-6);
+    vec3 n = normal * mirror * under;
     if (uEuler) n = turned(n, uAligned ? -1.0 : 1.0);
     else { float a = iMisc.y; n = n * cos(a) + cross(iMesh.xyz, n) * sin(a) + iMesh.xyz * dot(iMesh.xyz, n) * (1.0 - cos(a)); }
-    vNormal = normalize(grownNormal(basis) * n);
-    vec3 along = tangent.xyz * mirror * vec3(size, iMesh.w), along2 = tangent.xyz * mirror / max(vec3(size, iMesh.w), vec3(1e-6));
+    // One without normals gets this, whichever way it is turned.
+    vNormal = normal == vec3(0.0) ? vec3(0.0, 0.0, 1.0) : straight(grownNormal(basis) * n);
+    vec3 along = tangent.xyz * mirror * vec3(size, iMesh.w), along2 = tangent.xyz * mirror * under;
     if (uEuler) { along = turned(along, uAligned ? -1.0 : 1.0); along2 = turned(along2, uAligned ? -1.0 : 1.0); }
     else { float a = iMisc.y; along = along * cos(a) + cross(iMesh.xyz, along) * sin(a) + iMesh.xyz * dot(iMesh.xyz, along) * (1.0 - cos(a)); along2 = along2 * cos(a) + cross(iMesh.xyz, along2) * sin(a) + iMesh.xyz * dot(iMesh.xyz, along2) * (1.0 - cos(a)); }
-    vAlong = normalize(grownNormal(basis) * along2);
-    vTangent = normalize(grown(basis) * along);
-    vBitangent = cross(vNormal, vTangent) * tangent.w;
+    vAlong = straight(grownNormal(basis) * along2);
+    vTangent = straight(grown(basis) * along);
+    if (!OWN_SHADER && !uInstanced) vTangent = vAlong;
+    vBitangent = cross(vNormal, vTangent) * min(tangent.w, 1.0) * (OWN_SHADER || uScale.x * uScale.y * uScale.z >= 0.0 ? 1.0 : -1.0);
+    // URP's own turn the matrix of each particle round, which then has no way back: they come out black.
+    if (!OWN_SHADER && uInstanced && min(whole.x, min(whole.y, whole.z)) <= 1e-6) vNormal = vec3(0.0);
   } else if (uMode == 1) {
     vec3 v = mat3(viewMatrix) * vel;
     float speed = length(v);
@@ -196,13 +210,18 @@ void main() {
   vLook = parallel() ? FLIP * vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]) : normalize(FLIP * cameraPosition - vWorld);
   vDepth = -mv.z;
   gl_Position = projectionMatrix * mv;
-  vUv = tileUv(iMisc.z);
-  vUvNext = tileUv(iMisc.w);
+  vUv = tileUv(uv, iMisc.z);
+  vUvNext = tileUv(uMode == 4 ? iSets.xy : uv, iMisc.w);
   vBlend = iPosBlend.w;
   // Unity multiplies particle colours in gamma space, then converts to linear. Both times it keeps 8 bits (measured, docs/BENCH.md).
   vec4 c8 = clamp(iColor, 0.0, 1.0);
   if (uRaw) vColor = vec4(floor(c8.rgb * 255.0 + 0.5) / 255.0, c8.a);
   else vColor = vec4(floor(mix(c8.rgb / 12.92, pow((c8.rgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, c8.rgb)) * 255.0 + 0.5) / 255.0, c8.a);
+  if (uMode == 4) {
+    vec4 painted = vec4(floor(iMore.z / 256.0), mod(iMore.z, 256.0), floor(iMore.w / 256.0), mod(iMore.w, 256.0));
+    // Where Unity multiplies ahead of the shader it keeps 8 bits once more; linear ones it rounds down (measured).
+    vColor = BYTES ? floor(vColor * painted + (uRaw ? 0.5 : 0.001)) / 255.0 : vColor * painted / 255.0;
+  }
 }`;
 
 export const trailShader = /* glsl */ `
@@ -296,6 +315,7 @@ vec3 ambient(vec3 n) {
 // One directional light and what comes from everywhere. Lit follows the approximation of GGX in Unity's talk
 // "Optimizing PBR for Mobile" (SIGGRAPH 2015), Simple Lit is Blinn-Phong; checked against Unity's output.
 vec3 lit(vec4 c, vec3 bump) {
+  if (vNormal == vec3(0.0)) return vec3(0.0);
   vec3 n = normalize(vNormal), look = normalize(vLook);
   if (uHasNormal) {
     vec3 px = dFdx(vWorld), py = dFdy(vWorld);
@@ -365,7 +385,7 @@ export function createParticleMaterial(trail = false): THREE.ShaderMaterial {
     glslVersion: THREE.GLSL3,
     vertexShader: trail ? trailShader : vertexShader, fragmentShader,
     uniforms: {
-      uMode: { value: 0 }, uRaw: { value: false }, uTiles: { value: new THREE.Vector2(1, 1) }, uCut: { value: false }, uSprites: { value: null },
+      uMode: { value: 0 }, uRaw: { value: false }, uTiles: { value: new THREE.Vector2(1, 1) }, uInstanced: { value: true }, uCut: { value: false }, uSprites: { value: null },
       uStretch: { value: new THREE.Vector2() }, uSizeLimit: { value: new THREE.Vector2(0, 0.5) }, uScale: { value: new THREE.Vector3(1, 1, 1) },
       uAlign: { value: 0 }, uRoll: { value: true }, uLocal: { value: true }, uEuler: { value: false }, uAligned: { value: false }, uPivot: { value: new THREE.Vector3() }, uTurn: { value: new THREE.Matrix3() }, uWhole: { value: false }, uMatrix: { value: new THREE.Matrix3() },
       uBaseMap: { value: null }, uEmissionMap: { value: null }, uBaseColor: { value: new THREE.Vector4(1, 1, 1, 1) },
@@ -407,6 +427,7 @@ export function syncLayout(mat: THREE.ShaderMaterial, cfg: ParticleSystemConfig,
   u.uCut.value = !!cut; u.uSprites.value = cut;
   u.uTiles.value.set(tiles ? sheet.numTilesX : 1, tiles ? sheet.numTilesY : 1);
   u.uStretch.value.set(r.velocityScale, r.lengthScale);
+  u.uInstanced.value = r.enableGPUInstancing;
   u.uSizeLimit.value.set(r.minParticleSize, r.maxParticleSize);
 }
 export function syncParticleMaterial(mat: THREE.ShaderMaterial, cfg: ParticleSystemConfig, space: Space, turn: Quat) {

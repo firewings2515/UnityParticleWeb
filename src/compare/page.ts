@@ -2,7 +2,7 @@ import { dataMaps, loadProblems, materialMaps, parseEffect, shapeMap, useEffect 
 import { placeAll } from '../core/hierarchy';
 import { PRESETS } from '../core/presets';
 import { ParticleSim } from '../core/simulation';
-import type { EffectFile, ParticleSystemConfig } from '../core/types';
+import type { EffectFile } from '../core/types';
 import { getMesh, meshSize } from '../core/meshes';
 import { isCustom } from '../shader/registry';
 import { outside, setGlobals } from '../render/customMaterial';
@@ -18,7 +18,7 @@ import { reason, shaderResult } from '../shader/registry';
 import { setProcessor, type Processor } from '../core/reciprocal';
 import { judge, processorOf, VERDICTS, type Judgement, type Off } from './births';
 import { parseCapture, plainOf, Playback, Reference, tally, type Tally } from './playback';
-import { ReplaySim } from './replay';
+import { ReplaySim, wantsExtras } from './replay';
 import { boundsView, heatMap, LIMIT, matchLayers } from './tools';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -186,7 +186,7 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
   table.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ...['顯示', '圖層', 'Web 粒子數', 'Unity 粒子數', '差', '首次不同', '畫面影格不同', '平均差', '60 Hz 步數不同', '套用 Unity 壽命後', '最早不同的步', '最大差', '未配對的出生', '壽命超出範圍', '原因', 'Seed', 'Web 網格大小', 'Unity 網格大小'].map(t => h('th', { scope: 'col' }, t)))), h('tbody', {}, ...rows.map(r => r.line))));
   const extra = layers?.filter((l, k) => l.shown && !match.includes(k)).map(l => l.name) ?? [];
   const without = layers ? effect.systems.filter((s, i) => s.particles && match[i] < 0).map(s => s.name) : [], tape = reference?.clip.tape;
-  const asks = (s: ParticleSystemConfig) => s.customData.enabled || s.textureSheetAnimation.enabled || s.renderer.customStreams, poor = tape ? effect.systems.filter((s, i) => match[i] >= 0 && asks(s) && tape.lacks(match[i])).map(s => s.name) : [];
+  const poor = tape ? effect.systems.filter((s, i) => match[i] >= 0 && wantsExtras(s) && tape.lacks(match[i])).map(s => s.name) : [];
   if (extra.length) table.append(h('p', {}, '錄製檔裡有、特效裡沒有的圖層：' + extra.join('、')));
   const magenta = effect.systems.flatMap(s => s.particles ? [s.renderer.material, ...(s.trails.enabled ? [s.renderer.trailMaterial] : [])].flatMap(m => { const r = isCustom(m) ? shaderResult(m) : null; return r?.error !== undefined ? [`${s.name}：${reason(r)}`] : []; }) : []);
   if (reference?.clip.tape) table.append(h('p', {}, `Unity 的電腦：${cpu ? `${cpu === 'amd' ? 'AMD' : 'Intel'}${reference.clip.notes?.cpu ? '' : '（由錄製的壽命推算）'}` : '看不出是 Intel 或 AMD，以 Intel 計算'}。兩種 CPU 的粒子壽命可能差一個最小單位，剛好活整數步的粒子會因此多留或少留一步。`));
@@ -204,7 +204,9 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
       : known === 1 ? `錄製時讀得到。` : `錄製檔沒有記下當時讀不讀得到，先當成讀得到。如果畫面差很多，可以改成「讀不到」試試；確定的做法是檢查 ${setting}，再用新版工具重新錄製。`;
     table.append(h('p', {}, `會讀${name}的圖層：${who.join('、')}。${said} `, pick));
   }
-  const around = readers(effect, 'around');
+  const around = readers(effect, 'around'), told = reference?.clip.notes;
+  if (told?.maps?.features?.length) table.append(h('p', {}, `錄製時 Renderer 開啟的 Renderer Feature（網頁沒有，會改變畫面的要先關掉再錄）：${told.maps.features.join('、')}`));
+  if (around.length && told?.light.shadows) table.append(h('p', {}, '主光源開了陰影，而且有粒子會投射或接收陰影，網頁沒有陰影。要分辨差異是否來自陰影，請把主光源的 Shadow Type 設成 No Shadows 再錄一次。'));
   if (around.length && reference?.clip.notes) {
     const a = reference.clip.notes.around, modes: Record<string, string> = { Skybox: '天空盒', Trilight: '三段漸層', Flat: '單一顏色', Custom: '自訂' };
     table.append(h('p', {}, `會受環境光或反射影響的圖層：${around.join('、')}。${a ? `環境光來源是${modes[a.mode] ?? a.mode}，${a.cube ? '有' : '沒有'}環境反射，都依錄製時的數值。` : '錄製檔只記了環境光的單一顏色，場景用天空盒或漸層時會不準，也沒有反射；請更新套件後重新錄製。'}`));
