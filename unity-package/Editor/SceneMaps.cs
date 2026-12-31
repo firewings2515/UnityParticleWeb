@@ -20,6 +20,8 @@ namespace ParticleWeb
         public int depthBlack = -1, opaqueBlack = -1;
         /// <summary>The settings, for people to read; '' if they were not found.</summary>
         public string copy = ""; public bool asked, reversedZ; public int msaa;
+        /// <summary>What the renderer does besides, by the names of the features that are on.</summary>
+        public string[] features = new string[0];
         /// <summary>For reports, if something cannot be told: the colours of the six bars.</summary>
         public string bars = "";
 
@@ -65,6 +67,8 @@ ENDCG } } }";
                 msaa = cam.allowMSAA ? pipeline.FindProperty("m_MSAA")?.intValue ?? 0 : 1;
                 var list = pipeline.FindProperty("m_RendererDataList");
                 var data = list != null && which < list.arraySize ? list.GetArrayElementAtIndex(which).objectReferenceValue : null;
+                if (data) using (var o = new SerializedObject(data)) if (o.FindProperty("m_RendererFeatures") is SerializedProperty all)
+                    features = Enumerable.Range(0, all.arraySize).Select(i => all.GetArrayElementAtIndex(i).objectReferenceValue).Where(f => f && new SerializedObject(f).FindProperty("m_Active")?.boolValue != false).Select(f => f.GetType().Name).ToArray();
                 if (data) using (var o = new SerializedObject(data)) if (o.FindProperty("m_CopyDepthMode") is SerializedProperty mode && mode.enumValueIndex >= 0) copy = mode.enumNames[mode.enumValueIndex];
             }
         }

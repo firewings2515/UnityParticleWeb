@@ -175,7 +175,7 @@ public static class Bench
         Recorder.Options For(Case c, string mode)
         {
             var cam = MakeCamera(c, file); cam.enabled = false;
-            var top = Build(c)[0].transform.root.gameObject;
+            var top = Build(c)[0].transform.root.gameObject; Seal(c, top);
             return new Recorder.Options { effect = top, camera = cam, file = Path.Combine(folder, c.id + "-" + mode + ".bin"), width = size, height = size, seconds = seconds, seed = 5, lossless = mode == "play" };
         }
         if (Environment.GetEnvironmentVariable("BENCH_PLAY") != "1") foreach (var c in cases)
@@ -293,6 +293,7 @@ public static class Bench
     static void Surround(string how)
     {
         if (how == "gradient") { RenderSettings.ambientMode = AmbientMode.Trilight; RenderSettings.ambientSkyColor = new Color(0.3f, 0.5f, 0.9f); RenderSettings.ambientEquatorColor = new Color(0.8f, 0.4f, 0.2f); RenderSettings.ambientGroundColor = new Color(0.1f, 0.5f, 0.1f); }
+        if (how == "warm") { var l = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None)[0]; l.useColorTemperature = true; l.colorTemperature = 3500; l.intensity = 2; }
         if (how == "sky")
         {
             RenderSettings.skybox = new Material(Shader.Find("Skybox/Procedural")); RenderSettings.ambientMode = AmbientMode.Skybox; RenderSettings.ambientIntensity = 1; RenderSettings.ambientLight = new Color(0.212f, 0.227f, 0.259f);
@@ -312,6 +313,12 @@ public static class Bench
         }
     }
 
+    /// <summary>Meshes as an imported model without Read/Write has them.</summary>
+    static void Seal(Case c, GameObject top)
+    {
+        if (c.id.EndsWith("-sealed")) foreach (var r in top.GetComponentsInChildren<ParticleSystemRenderer>(true)) if (r.mesh) { var m = UnityEngine.Object.Instantiate(r.mesh); m.UploadMeshData(true); r.mesh = m; }
+    }
+
     static SceneMaps seen; static Surroundings about; static Global[] told;
     static Shot[] Capture(Case c, CaseFile file, string output)
     {
@@ -325,7 +332,7 @@ public static class Bench
             player = ((GameObject)PrefabUtility.InstantiatePrefab(prefab)).GetComponent<PixelEffects.PixelFxPlayer>();
             player.Play();
         }
-        else systems = Build(c);
+        else { systems = Build(c); Seal(c, systems[0].transform.root.gameObject); }
 
         var shots = new List<Shot>();
         int step = 0;

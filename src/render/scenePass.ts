@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /** What Unity gave its shaders of the light that comes from everywhere (Surroundings.cs); everything is linear. */
-export interface Surroundings { sh: number[]; sky: Tint; equator: Tint; ground: Tint; gloss: Tint; /** See Surroundings.cs; '' for nothing. */ cube: string; cubeSize: number; mode: string; fog: boolean; probes: boolean }
+export interface Surroundings { sh: number[]; sky: Tint; equator: Tint; ground: Tint; gloss: Tint; /** See Surroundings.cs; '' for nothing. */ cube: string; cubeSize: number; /** The main light with its temperature, and the way to it; missing in older recordings. */ sun?: Tint; sunAt?: Tint; mode: string; fog: boolean; probes: boolean }
 interface Tint { x: number; y: number; z: number; w: number }
 
 /** Bytes that a cube of this size has, down to its smallest level. */
@@ -59,6 +59,7 @@ export function setLighting(l: Lighting, around?: Surroundings) {
   const x = l.rotation.x * Math.PI / 180, y = l.rotation.y * Math.PI / 180;
   sceneUniforms.uLightDir.value.set(-Math.sin(y) * Math.cos(x), Math.sin(x), -Math.cos(y) * Math.cos(x));
   sceneUniforms.uLightColor.value.set(l.color).multiplyScalar(l.intensity);
+  if (around?.sun && around.sunAt) { sceneUniforms.uLightColor.value.setRGB(around.sun.x, around.sun.y, around.sun.z, THREE.LinearSRGBColorSpace); sceneUniforms.uLightDir.value.set(around.sunAt.x, around.sunAt.y, around.sunAt.z); }
   const a = sceneUniforms.uAmbient.value.set(l.ambient), flat = [a.r, a.g, a.b, 1];
   const sh = around?.sh ?? [0, 0, 0, a.r, 0, 0, 0, a.g, 0, 0, 0, a.b, ...Array(15).fill(0), 1];
   sceneUniforms.uSH.value.forEach((v, i) => v.fromArray(sh, i * 4));

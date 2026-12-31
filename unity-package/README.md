@@ -84,6 +84,8 @@ ParticleWeb.Recorder.RecordPlaying(options, (file, error) => Debug.Log(file));  
 - 舊版 ASE 產生的 shader 會重複宣告 `_CameraDepthTexture_TexelSize`，在 Unity 6 無法編譯；匯入時會拿掉那一行。
 - shader 會讀場景深度時，同樣需要 Depth Texture 與 After Opaques。否則粒子讀到的是一張純灰或純黑的貼圖，接觸邊緣會出現在錯的地方。錄製工具會實際量出相機當時讀不讀得到，寫進錄製檔；它不會更改專案的設定。
 - 錄製檔也會記下當時的環境光、環境反射，以及 shader 用到而由腳本以 `Shader.SetGlobal…` 設定的變數（含名稱與數值）。Light Probe、Reflection Probe 與霧只會提示，不會重現。
+- 錄製檔會列出 Renderer 開啟的 Renderer Feature，以及主光源的陰影是否會影響粒子。網頁沒有這兩樣，比對頁會在「圖層」提醒。
+- 正式擷取第一格之前會先畫一次（時間不前進），避免第一格還沒準備好。
 - 專案要先啟用 URP 再匯入，否則 Render Queue 會不對。
 - 使用 PixelFX 貼圖的特效需要先安裝 `com.baroncyrus.pixelfx`。
 - Prewarm 與 Start Delay 同時設定時，Start Delay 會匯入成 0，和網頁及 Unity Inspector 的行為相同。

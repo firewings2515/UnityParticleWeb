@@ -33,7 +33,7 @@ namespace ParticleWeb
         [Serializable] class Layer { public string name, path; public uint seed; public bool shown; public string mesh; public Vector3 meshCenter, meshSize; /** See TieOrder. */ public int tie, trailTie; }
         [Serializable] class View { public Vector3 position, rotation; public float size, fov; }
         /// <summary>What Lit materials of the web version know of: one directional light. The light from everywhere is told by Surroundings.</summary>
-        [Serializable] class Sun { public Vector3 rotation; public string color, ambient; public float intensity; public bool simple; }
+        [Serializable] class Sun { public Vector3 rotation; public string color, ambient; public float intensity; public bool simple, shadows; }
         static string Make(string processor) => processor.Contains("AMD") ? "amd" : processor.Contains("Intel") ? "intel" : "";
         [Serializable] class Notes
         {
@@ -126,6 +126,8 @@ namespace ParticleWeb
                 foreach (var n in new[] { o.fps, frames, o.width, o.height }) Number(n);
                 // Prewarming happens with this call. Outside Play mode it comes out up to 0.02 s apart; Play() there and Simulate() after it are further off.
                 if (playing) foreach (var p in Tops()) p.Play(true); else Simulate(0, true);
+                // The very first picture may come out before everything that the shaders need is there; no time passes with it.
+                Warm();
                 Shoot(); tape?.Add();
             }
             catch { Dispose(); throw; }
@@ -153,6 +155,8 @@ namespace ParticleWeb
             if (systems.Any(p => p.subEmitters.enabled)) foreach (var p in Tops()) p.Simulate(time, true, restart, false);
             else foreach (var p in systems) if (p.gameObject.activeInHierarchy) p.Simulate(time, false, restart, false);
         }
+
+        void Warm() { var was = cam.targetTexture; cam.targetTexture = target; try { cam.Render(); } finally { cam.targetTexture = was; } }
 
         void Shoot()
         {
@@ -196,7 +200,7 @@ namespace ParticleWeb
             done = true;
         }
 
-        static Sun Lighting()
+        Sun Lighting()
         {
 #if UNITY_6000_0_OR_NEWER
             var all = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None);
@@ -209,6 +213,7 @@ namespace ParticleWeb
             {
                 rotation = sun ? sun.transform.eulerAngles : Vector3.zero, color = "#" + ColorUtility.ToHtmlStringRGB(sun ? sun.color : Color.black), intensity = sun ? sun.intensity : 0,
                 ambient = "#" + ColorUtility.ToHtmlStringRGB(RenderSettings.ambientLight), simple = lights.All(l => l == sun),
+                shadows = sun && sun.shadows != LightShadows.None && systems.Any(p => p.GetComponent<ParticleSystemRenderer>() is ParticleSystemRenderer r && (r.receiveShadows || r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off)),
             };
         }
 

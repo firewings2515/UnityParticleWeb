@@ -320,6 +320,8 @@ Trails 的 Die with Particles 關閉時：
 | 腳本設定的全域變數 | `Shader.SetGlobalFloat`、`Vector`、`Color`、`Matrix` 的數值由錄製工具記下，網頁照著用；貼圖只提示名稱。沒有人設定的是 0 |
 | Built-in 的內建檔 | 常用的數學、編碼與 Sprite 函式已收錄並和 Unity 比對（`shader-builtins-*`）。`UnityStandardInput.cginc`、`UnityStandardParticles.cginc` 等檔案只收錄共用的部分，用到沒收錄的函式時，會寫出函式與檔案名稱 |
 | `SHADER_TARGET` | 依 `#pragma target`，沒寫是 25 |
+| 主光源的顏色 | 錄製檔記下 shader 實際拿到的 `_MainLightColor` 與 `_MainLightPosition`，已含強度與色溫（`around-warm-*`）|
+| 函式在範圍邊緣的結果 | `shader-edges` 用 64 格測 0、負數、無限大與 NaN 代入各函式，網頁都相同。沒有列入的：Unity 編譯器會把 `x / x` 直接當成 1（x 是 0 也一樣），`atan2(x, x)` 同理；NaN 經過 `saturate` 有時是 1、有時仍是 NaN |
 | Built-in 的光源變數 | `_LightColor0`、`_WorldSpaceLightPos0`、`UNITY_LIGHTMODEL_AMBIENT` 都是 0；`UNITY_LIGHTMODEL_AMBIENT` 在漸層、天空盒時也是 0；`ShadeSH9` 是環境光 |
 
 | 正反面 | `VFACE`、`SV_IsFrontFace`、`FRONT_FACE_SEMANTIC` 都以網格的繞序為準，Cull Front 時看到的是背面。負縮放、鏡像父物件、Flip 與 Billboard 都和 Unity 比對過（`shader-face-*`） |

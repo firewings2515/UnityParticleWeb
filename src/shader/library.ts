@@ -295,6 +295,10 @@ float Luminance(float3 c) { return dot(c, float3(0.2126729, 0.7151522, 0.0721750
 float Luminance(float4 c) { return Luminance(c.rgb); }
 float3 SRGBToLinear(float3 c) { return c <= 0.04045 ? c / 12.92 : pow((max(c, 0.0) + 0.055) / 1.055, 2.4); }
 float3 LinearToSRGB(float3 c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055; }
+float SafePositivePow(float a, float b) { return pow(max(abs(a), 1.192092896e-07), b); }
+float2 SafePositivePow(float2 a, float2 b) { return pow(max(abs(a), 1.192092896e-07), b); }
+float3 SafePositivePow(float3 a, float3 b) { return pow(max(abs(a), 1.192092896e-07), b); }
+float4 SafePositivePow(float4 a, float4 b) { return pow(max(abs(a), 1.192092896e-07), b); }
 float PositivePow(float a, float b) { return pow(abs(a), b); }
 float2 PositivePow(float2 a, float2 b) { return pow(abs(a), b); }
 float3 PositivePow(float3 a, float3 b) { return pow(abs(a), b); }

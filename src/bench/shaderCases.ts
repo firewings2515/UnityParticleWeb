@@ -9,6 +9,7 @@ import builtins from './shaders/Builtins.shader?raw';
 import clock from './shaders/Clock.shader?raw';
 import expanded from './shaders/Expanded.shader?raw';
 import packed from './shaders/Packed.shader?raw';
+import edges from './shaders/Edges.shader?raw';
 import globalShader from './shaders/Globals.shader?raw';
 import aroundShader from './shaders/Around.shader?raw';
 import sceneDepth from './shaders/SceneDepth.shader?raw';
@@ -72,7 +73,7 @@ const EXPANDED_3 = expanded.replace('Bench/Expanded', 'Bench/Expanded-3').replac
 /** Switched off in the code instead of by a keyword. */
 const SHINE_DULL = shine.replace('Bench/Shine', 'Bench/Shine-Dull').replace('HLSLPROGRAM', 'HLSLPROGRAM\n            #define _ENVIRONMENTREFLECTIONS_OFF');
 const PACKED_ADD = packed.replace('Bench/Packed', 'Bench/Packed-Add').replace('multi_compile_fwdbasealpha noshadow', 'multi_compile_fwdadd');
-export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, expanded, EXPANDED_3, clock, packed, PACKED_ADD, sceneDepth, SHINE_DULL, aroundShader, globalShader, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
+export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, expanded, EXPANDED_3, clock, packed, PACKED_ADD, sceneDepth, SHINE_DULL, aroundShader, globalShader, edges, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
 
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
@@ -209,6 +210,8 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   const tint: Edit = s => { s.customData.enabled = true; s.customData.custom2 = { ...s.customData.custom2, customMode: 'Color', color: over(gradient([[0, 1, 0.5, 0.1], [1, 0.1, 0.3, 0.9]], [[0, 1], [1, 0.2]])) }; };
   add('shader-custom-color', G, 'Custom Data，Color 漸層', [show(5, tint)], [1, 60]);
   add('shader-custom-color-raw', G, 'Custom Data，Color 漸層，Apply Active Color Space 關', [show(5, all(tint, raw))], [1, 60]);
+  // Imported models have no Read/Write unless one ticks it; the recorder gets the numbers all the same (measured).
+  for (const sealed of [false, true]) add(`shader-custom-mesh${sealed ? '-sealed' : ''}`, G, `Custom Data 用在 Mesh${sealed ? '，模型沒有 Read/Write' : ''}`, [show(4, all(ramp, s => { s.renderer.renderMode = 'Mesh'; s.renderer.mesh = BALL; }))], [1, 30, 70]);
   add('shader-custom-off', G, 'Custom Data，模組關閉', [show(4, all(ramp, s => { s.customData.enabled = false; }))], [1]);
   add('shader-custom-partial', G, 'Custom1.xy 接在 UV 後面', [draw(streams, { _Which: 3 }, all(ramp, s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Color', 'UV', 'Custom1XY']; }))], [30]);
 
@@ -293,15 +296,17 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
 
   for (const [id, source, name] of [['', packed, '主要 Pass'], ['-add', PACKED_ADD, '加光 Pass']] as const) for (const [on, edit] of [['', () => {}], ['-ball', ball]] as [string, Edit][])
     add(`shader-packed${id}${on}`, G, `展開後的 Surface Shader，${name}${on && '，球'}`, [draw(source, { _BumpMap: { map: BUMPS, linear: true } }, all(edit, s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Tangent', 'Color', 'UV']; }))], [1]);
+  for (const raw of [0, 1]) add(`shader-edges${raw ? '-raw' : ''}`, G, `函式在範圍邊緣與之外的結果${raw ? '，直接輸出' : ''}`, [draw(edges, { _Raw: raw }, s => { s.main.startSize = constant(5); })], [1]);
   add('shader-globals', G, '腳本用 SetGlobal 設定的變數', [draw(globalShader, { _Tint: [1, 0.8, 0.6, 1] })], [1]);
   add('shader-clock', G, '改寫 _Time', [draw(clock, {})], [40]);
   // The same balls in other surroundings: ambient light that differs by direction, and something to be mirrored.
-  for (const [around, title] of [['gradient', '三段漸層'], ['custom', '自訂 SH 與反射'], ['sky', '天空盒']] as const) {
+  for (const [around, title] of [['gradient', '三段漸層'], ['custom', '自訂 SH 與反射'], ['sky', '天空盒'], ['warm', '主光源有色溫']] as const) {
     const A = (id: string, name: string, s: ParticleSystemConfig) => add(`around-${around}-${id}`, '環境光與反射', `${name}，${title}`, [s], [1], { around, camera: oblique });
     const lit = (id: string, name: string, shader: string, edit: Edit) => A(id, name, one(s => { ball(s); s.renderer.material.shader = shader; s.renderer.material.surfaceType = 'Opaque'; edit(s); }));
     lit('lit', 'Lit', 'Universal Render Pipeline/Particles/Lit', () => {}); lit('simple', 'Simple Lit', 'Universal Render Pipeline/Particles/Simple Lit', () => {});
     lit('lit-metal', 'Lit，金屬', 'Universal Render Pipeline/Particles/Lit', s => { s.renderer.material.metallic = 0.9; s.renderer.material.smoothness = 0.85; });
     lit('lit-smooth', 'Lit，光滑', 'Universal Render Pipeline/Particles/Lit', s => { s.renderer.material.smoothness = 1; });
+    for (const smoothness of [0.3, 0.9]) lit(`lit-bumps${smoothness * 10}`, `Lit，Normal Map，平滑度 ${smoothness}`, 'Universal Render Pipeline/Particles/Lit', s => { Object.assign(s.renderer.material, { normalMap: BUMPS, smoothness, metallic: 0.4 }); });
     for (const [how, id] of ['pbr', 'blinn', 'hand'].entries()) A(`shine-${id}`, `URP 光照函式，${id}`, draw(shine, { _How: how }, ball));
     A('shine-metal', 'UniversalFragmentPBR，金屬', draw(shine, { _How: 0, _Metallic: 0.8, _Smoothness: 0.7 }, ball));
     A('shine-dull', 'UniversalFragmentPBR，金屬，環境反射關閉', draw(SHINE_DULL, { _How: 0, _Metallic: 0.8, _Smoothness: 0.7 }, ball));
