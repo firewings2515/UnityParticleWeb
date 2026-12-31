@@ -35,6 +35,7 @@ export function spriteCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   for (const marked of [true, false]) for (const [which, name] of ['_MainTex', '_BaseMap', '_Marked', '_Map', 'TexelSize'].entries()) show(`texture-${marked ? 'marked' : 'plain'}-${which}`, `自訂 shader（${marked ? '有' : '沒有'} MainTexture 標記）的 ${name}`, sprites(PARTS, sheet(which, marked)), [1, 30]);
   show('texture-st', '自訂 shader 的 Tiling 與 Offset', sprites(PARTS, sheet(0, false, [0.8, 1.1, 0.05, 0])), [1, 30]);
   show('outside', 'Sprite 超出圖片，會被裁掉', sprites([part(100, 60, 60, 40, 0, 0), PARTS[0], part(40, 110, 48, 64)]), [1, 60, 110]);
+  show('fractions', '邊界不在整數像素上', sprites([part(8.4, 10.03, 37.95, 33.6, 0.5, 0.5), part(58.03, 9.5, 50.94, 20.2, 0.2, 0.7), PARTS[3]]));
   show('one', '只有一個 Sprite', sprites([PARTS[3]]), [1, 60]);
   for (const n of [25, 400]) show(`ppu-${n}`, `Pixels Per Unit ${n}`, sprites(PARTS, s => { s.textureSheetAnimation.pixelsPerUnit = n; }), [1, 30]);
   show('pivots', 'Pivot 各不相同', sprites(pivots));

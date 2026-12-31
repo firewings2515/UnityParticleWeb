@@ -215,6 +215,9 @@ export function registerMesh(mesh: MeshData) {
   return { ref, dispose: () => runtimeMeshes.delete(ref) };
 }
 /** Runtime meshes, built-ins and OBJ files. Unknown references have no triangles. */
+/** Every mesh of a renderer, of which each particle gets one. */
+export const meshesOf = (r: { mesh: string; moreMeshes: string[] }): string[] => [r.mesh, ...r.moreMeshes];
+
 export function getMesh(ref: string): MeshData {
   if (ref.startsWith('runtime:')) return runtimeMeshes.get(ref) ?? empty('');
   let m = cache.get(ref);

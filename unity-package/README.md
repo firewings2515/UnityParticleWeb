@@ -31,6 +31,8 @@ List<string> notes = ParticleWeb.Exporter.Export(gameObject, "C:/fire.json");
 - 自訂 shader 會連同它引用的檔案寫進 JSON（不含 Unity 自己的套件）。**檔案含有專案的 shader、貼圖和網格，請留在自己的電腦，不要放進版控。**
 - 不匯出：角色模型與動畫、腳本、Lights、World 碰撞、Material Property Block、Shader Graph、Cubemap 等 2D 以外的貼圖、第五組以後的網格 UV。
 - 網格的法線、切線、頂點色與第二到第四組 UV 存在特效檔裡。用舊版匯出的檔案沒有這些資料，要重新匯出，只重新錄製不夠。
+- 緊密外框的 Sprite 寫出它實際畫的矩形，Renderer 的每個 Mesh 與比重都會寫出，Transform 另外寫出 Quaternion。較舊的匯出工具沒有這三項，用到的特效要重新匯出。
+- 「粒子資料」記下每顆粒子用哪一個 Mesh。舊的錄製檔沒有記，網頁依粒子的 Seed 推算。
 - 檔案版本 9 以前的匯出工具只看串流清單，會把關閉的 Custom Vertex Streams 寫成開啟。網頁載入這種檔案時會提示重新匯出，不會自行更改。
 - 特效在場景裡時，位置用場景的世界座標，和錄製工具的相機對得上。
 - 專案要用 Linear Color Space 與 URP，否則會提醒，顏色不保證相同。

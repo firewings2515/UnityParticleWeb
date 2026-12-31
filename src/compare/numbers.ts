@@ -12,7 +12,7 @@ export type Verdict = 'same' | 'chance' | 'outside' | 'wrong';
 export interface Apart { verdict: Verdict; /** Largest difference where chance plays no part, else the share of values beyond what other seeds give. */ off: number; /** First step that says so. */ step: number }
 
 /** Of which group each number is, and how far it may be off: in the scene, in degrees, and of 1 for colours. */
-const PARTS: [group: number, near: number][] = [...Array(3).fill([0, 3e-3]), ...Array(3).fill([1, 8e-3]), ...Array(3).fill([2, 2e-3]), ...Array(3).fill([3, 0.15]), ...Array(4).fill([4, 0.012])];
+const PARTS: [group: number, near: number][] = [...Array(3).fill([0, 3e-3]), ...Array(3).fill([1, 8e-3]), ...Array(3).fill([2, 2e-3]), ...Array(3).fill([3, 0.15]), ...Array(4).fill([4, 0.012]), ...Array(3).fill([3, 0.01])];
 const SEEDS = 16, LOOKS = 16, BEYOND = 0.25, FEW = 0.05;
 const ORDER: Verdict[] = ['same', 'chance', 'outside', 'wrong'];
 
@@ -24,7 +24,9 @@ function table(sim: ParticleSim, cfg: ParticleSystemConfig, room: { b: InstanceB
   sim.write(b, { x: 0, y: 0, z: -10 });
   // Only meshes have a depth, and only what is not a billboard facing the camera turns about more than one axis.
   return Array.from({ length: n }, (_, i) => Float64Array.of(b.posBlend[i * 4], b.posBlend[i * 4 + 1], b.posBlend[i * 4 + 2], b.velocity[i * 3], b.velocity[i * 3 + 1], b.velocity[i * 3 + 2],
-    b.misc[i * 4], b.extra[i * 4], mesh ? b.mesh[i * 4 + 3] : 0, b.misc[i * 4 + 1] * turn, b.extra[i * 4 + 1] * turn, b.extra[i * 4 + 2] * turn, b.color[i * 4], b.color[i * 4 + 1], b.color[i * 4 + 2], b.color[i * 4 + 3]));
+    b.misc[i * 4], b.extra[i * 4], mesh ? b.mesh[i * 4 + 3] : 0, b.misc[i * 4 + 1] * turn, b.extra[i * 4 + 1] * turn, b.extra[i * 4 + 2] * turn, b.color[i * 4], b.color[i * 4 + 1], b.color[i * 4 + 2], b.color[i * 4 + 3],
+    // What a mesh turns around, which makes no difference where every axis has an angle of its own.
+    ...[0, 1, 2].map(k => (mesh && !ParticleSim.angled(cfg) ? b.mesh[i * 4 + k] : 0))));
 }
 
 /** One entry of GROUPS after the other for every system, null for those that the recording lacks or that never had a particle in it. */

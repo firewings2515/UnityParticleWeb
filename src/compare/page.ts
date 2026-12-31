@@ -175,6 +175,9 @@ function build(effect: EffectFile) {
   };
 }
 
+/** Why shaders of a layer cannot run here: what it looks like then says nothing about the simulation. */
+const broken = (s: EffectFile['systems'][number]) => !s.particles ? [] : [s.renderer.material, ...(s.trails.enabled ? [s.renderer.trailMaterial] : [])].flatMap(m => { const r = isCustom(m) ? shaderResult(m) : null; return r?.error !== undefined ? [r] : []; });
+
 /** One row for every layer; what it returns fills in the counts, null where the recording has no such layer. */
 function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], match: number[]) {
   const layers = reference?.clip.notes?.layers, size = (v: { x: number; y: number; z: number }) => [v.x, v.y, v.z].map(n => +n.toFixed(3)).join(' × ');
@@ -183,7 +186,7 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
     const on = h('input', { type: 'checkbox', checked: !excluded.has(i), ariaLabel: '顯示 ' + s.name }), web = h('td'), unity = h('td'), off = h('td'), first = h('td', {}, layers ? '計算中' : '—'), frames = h('td', {}, '—'), detail = ['', '', '', '', '', ''].map(() => h('td', {}, '—')), cause = h('td', {}, reference?.clip.tape ? '計算中' : '—'), mean = h('td', {}, '—');
     on.onchange = () => { if (on.checked) excluded.delete(i); else excluded.add(i); dirty = true; differs(); };
     const m = s.renderer.renderMode === 'Mesh' ? meshSize(getMesh(s.renderer.mesh)).half : null, other = layers?.[match[i]];
-    const line = h('tr', {}, h('td', {}, on), h('th', { scope: 'row' }, s.name), web, unity, off, first, frames, mean, ...detail, cause, h('td', {}, String(seeds[i])), h('td', {}, m ? size({ x: m.x * 2, y: m.y * 2, z: m.z * 2 }) : '—'), h('td', {}, other?.mesh ? size(other.meshSize) : '—'));
+    const line = h('tr', {}, h('td', {}, on), h('th', { scope: 'row' }, s.name, ...(broken(s).length ? [h('small', { title: broken(s).map(reason).join('\n') }, '（不支援的 shader，不比畫面）')] : [])), web, unity, off, first, frames, mean, ...detail, cause, h('td', {}, String(seeds[i])), h('td', {}, m ? size({ x: m.x * 2, y: m.y * 2, z: m.z * 2 }) : '—'), h('td', {}, other?.mesh ? size(other.meshSize) : '—'));
     return [{ i, web, unity, off, first, frames, mean, detail, cause, line }];
   });
   table.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ...['顯示', '圖層', 'Web 粒子數', 'Unity 粒子數', '差', '首次不同', '畫面影格不同', '平均差', '60 Hz 步數不同', '套用 Unity 壽命後', '最早不同的步', '最大差', '未配對的出生', '壽命超出範圍', '原因', 'Seed', 'Web 網格大小', 'Unity 網格大小'].map(t => h('th', { scope: 'col' }, t)))), h('tbody', {}, ...rows.map(r => r.line))));
@@ -191,7 +194,7 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
   const without = layers ? effect.systems.filter((s, i) => s.particles && match[i] < 0).map(s => s.name) : [], tape = reference?.clip.tape;
   const poor = tape ? effect.systems.filter((s, i) => match[i] >= 0 && wantsExtras(s) && tape.lacks(match[i])).map(s => s.name) : [];
   if (extra.length) table.append(h('p', {}, '錄製檔裡有、特效裡沒有的圖層：' + extra.join('、')));
-  const magenta = effect.systems.flatMap(s => s.particles ? [s.renderer.material, ...(s.trails.enabled ? [s.renderer.trailMaterial] : [])].flatMap(m => { const r = isCustom(m) ? shaderResult(m) : null; return r?.error !== undefined ? [`${s.name}：${reason(r)}`] : []; }) : []);
+  const magenta = effect.systems.flatMap(s => broken(s).map(r => `${s.name}：${reason(r)}`));
   if (reference?.clip.tape) table.append(h('p', {}, `Unity 的電腦：${cpu ? `${cpu === 'amd' ? 'AMD' : 'Intel'}${reference.clip.notes?.cpu ? '' : '（由錄製的壽命推算）'}` : '看不出是 Intel 或 AMD，以 Intel 計算'}。兩種 CPU 的粒子壽命可能差一個最小單位，剛好活整數步的粒子會因此多留或少留一步。`));
   if (magenta.length) table.append(h('p', {}, '以下圖層的 shader 不能用，網頁畫成洋紅色；它們的顏色差異不是模擬誤差，粒子數仍可比較：'), ...[...new Set(magenta)].map(t => h('p', {}, t)));
   if (without.length) table.append(h('p', {}, '特效裡有、錄製檔裡沒有的圖層（回放時仍由網頁模擬）：' + without.join('、')));
@@ -254,7 +257,7 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
     /** Whether other random numbers explain what differs between the particles of both sides. */
     numbers(list: (Apart[] | null)[]) {
       const round = (v: number) => +v.toPrecision(3);
-      values.replaceChildren(h('p', {}, '粒子數值，網頁自己的模擬和 Unity 比（換 16 個 Seed 重跑，看差異是不是亂數造成的）：'), ...list.flatMap((l, i) => l ? [h('p', {}, `${effect.systems[i].name}：` + l.map((a, g) => GROUPS[g] + (a.verdict === 'same' ? '相同' : a.verdict === 'chance' ? '只有亂數不同，範圍相符'
+      values.replaceChildren(h('p', {}, '粒子數值，網頁自己的模擬和 Unity 比（換 16 個 Seed 重跑，看差異是不是亂數造成的）：'), ...list.flatMap((l, i) => l ? [h('p', {}, `${effect.systems[i].name}：` + l.map((a, g) => GROUPS[g] + (a.verdict === 'same' ? '相同' : a.verdict === 'chance' ? (reference?.clip.notes?.layers[match[i]]?.seed === seeds[i] ? 'Seed 相同但數值不同，範圍相符（抽亂數的順序不同，請回報）' : '只有亂數不同，範圍相符')
         : a.verdict === 'outside' ? `超出亂數範圍（${round(a.off * 100)}% 的值，第 ${a.step} 步起），請回報` : `不受亂數影響卻不同（最多差 ${round(a.off)}，第 ${a.step} 步起），是模擬的誤差，請回報`)).join('；'))] : []));
     },
     why(list: (Judgement | null)[], steps: number) {

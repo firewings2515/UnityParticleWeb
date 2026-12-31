@@ -136,7 +136,9 @@ namespace ParticleWeb
         static void Place(GameObject go, Sys s)
         {
             go.transform.localPosition = s.transform.position;
-            go.transform.localEulerAngles = s.transform.rotation;
+            var exact = s.transform.exact;
+            if (exact != null && exact.of == s.transform.rotation && Quaternion.Dot(exact.turn, exact.turn) > 0.25f) go.transform.localRotation = exact.turn.normalized;
+            else go.transform.localEulerAngles = s.transform.rotation;
             go.transform.localScale = s.transform.scale;
         }
 
@@ -218,7 +220,17 @@ namespace ParticleWeb
             var r = go.GetComponent<ParticleSystemRenderer>();
             r.enabled = s.renderer.enabled;
             r.renderMode = Parse<ParticleSystemRenderMode>(s.renderer.renderMode);
-            if (s.renderer.renderMode == "Mesh") r.mesh = GetMesh(s.renderer.mesh, meshes);
+            if (s.renderer.renderMode == "Mesh")
+            {
+                var more = s.renderer.moreMeshes ?? new string[0]; int n = more.Length + 1;
+                if (n == 1) r.mesh = GetMesh(s.renderer.mesh, meshes);
+                else
+                {
+                    r.SetMeshes(new[] { s.renderer.mesh }.Concat(more).Select(m => GetMesh(m, meshes)).ToArray(), n);
+                    r.meshDistribution = Parse<ParticleSystemMeshDistribution>(s.renderer.meshDistribution);
+                    if (s.renderer.meshWeightings != null && s.renderer.meshWeightings.Length >= n) r.SetMeshWeightings(s.renderer.meshWeightings, n);
+                }
+            }
             r.cameraVelocityScale = s.renderer.cameraVelocityScale;
             if (Enum.TryParse(s.renderer.sortMode, out ParticleSystemSortMode sort)) r.sortMode = sort;
             else { r.sortMode = ParticleSystemSortMode.Distance; warnings.Add(s.name + "：這個 Unity 版本沒有 Sort Mode「" + s.renderer.sortMode + "」，改用 By Distance。"); }

@@ -1,4 +1,4 @@
-import { getMesh } from '../core/meshes';
+import { getMesh, meshesOf } from '../core/meshes';
 import * as THREE from 'three';
 import { VERTEX_STREAMS, type MaterialConfig, type ParticleSystemConfig, type VertexStream } from '../core/types';
 import { propertyOf, loaded, renderQueue, shaderResult, type Result } from '../shader/registry';
@@ -21,7 +21,7 @@ const PARTS: Record<VertexStream, string[]> = {
   Custom2X: four('iCustom2', 1), Custom2XY: four('iCustom2', 2), Custom2XYZ: four('iCustom2', 3), Custom2XYZW: four('iCustom2', 4),
   RotationSpeed: noted(2, 1), RotationSpeed3D: noted(0, 3), VaryingRandomX: noted(4, 1), VaryingRandomXY: noted(4, 2), VaryingRandomXYZ: noted(4, 3), VaryingRandomXYZW: noted(4, 4),
   NoiseSumX: noted(8, 1), NoiseSumXY: noted(8, 2), NoiseSumXYZ: noted(8, 3), NoiseImpulseX: noted(12, 1), NoiseImpulseXY: noted(12, 2), NoiseImpulseXYZ: noted(12, 3),
-  MeshIndex: ['0.0'], ParticleIndex: noted(3, 1), ColorPackedAsTwoFloats: ['hz_packed().x', 'hz_packed().y'], MeshAxisOfRotation: ['hz_axis().x', 'hz_axis().y', 'hz_axis().z'],
+  MeshIndex: ['float(which())'], ParticleIndex: noted(3, 1), ColorPackedAsTwoFloats: ['hz_packed().x', 'hz_packed().y'], MeshAxisOfRotation: ['hz_axis().x', 'hz_axis().y', 'hz_axis().z'],
   NextTrailCenter: ['0.0', '0.0', '0.0'], PreviousTrailCenter: ['0.0', '0.0', '0.0'], PercentageAlongTrail: ['0.0'], TrailWidth: ['0.0'],
 };
 /** What ParticleSim.records has: numbers `from` that place on. */
@@ -31,7 +31,7 @@ const TRAIL_PARTS: Record<VertexStream, string[]> = {
   ...PARTS, UV2: ['0.0', '0.0'], AnimBlend: noted(15, 1), AnimFrame: noted(11, 1), Center: ['tCenter.x', 'tCenter.y', 'tCenter.z'], SizeX: noted(16, 1), SizeXY: noted(16, 2), SizeXYZ: noted(16, 3), Rotation: noted(19, 1), Rotation3D: [...noted(20, 2), ...noted(19, 1)],
   Velocity: noted(24, 3), Speed: ['length(hz_record(6).xyz)'], AgePercent: noted(22, 1), InvStartLifetime: noted(23, 1), StableRandomX: noted(28, 1), StableRandomXY: noted(28, 2), StableRandomXYZ: noted(28, 3), StableRandomXYZW: noted(28, 4),
   Custom1X: noted(32, 1), Custom1XY: noted(32, 2), Custom1XYZ: noted(32, 3), Custom1XYZW: noted(32, 4), Custom2X: noted(36, 1), Custom2XY: noted(36, 2), Custom2XYZ: noted(36, 3), Custom2XYZW: noted(36, 4),
-  MeshAxisOfRotation: noted(40, 3), NextTrailCenter: ['tNext.x', 'tNext.y', 'tNext.z'], PreviousTrailCenter: ['tPrevious.x', 'tPrevious.y', 'tPrevious.z'], PercentageAlongTrail: ['tLine.x'], TrailWidth: ['tLine.y'],
+  MeshAxisOfRotation: noted(40, 3), MeshIndex: ['0.0'], NextTrailCenter: ['tNext.x', 'tNext.y', 'tNext.z'], PreviousTrailCenter: ['tPrevious.x', 'tPrevious.y', 'tPrevious.z'], PercentageAlongTrail: ['tLine.x'], TrailWidth: ['tLine.y'],
 };
 /** Records side by side in one row of their texture. */
 export const RECORDS_ACROSS = 100;
@@ -82,13 +82,13 @@ void main() {
   hz_object = hz_unobject = mat4(1.0);${!trail && !numbers.length ? '\n  if (uMode != 4) hz_position = vec4(0.0); // without any coordinates nothing shows (measured)' : ''}
 ${instanced ? OWN_SPACE : ''}  hz_run();
   // From Unity's depth, which counts from 1 down to 0.
-  gl_Position = vec4(hz_clip4.x, -hz_clip4.y, hz_clip4.w - 2.0 * hz_clip4.z, hz_clip4.w);
+  gl_Position = vec4(hz_clip4.x, -hz_clip4.y, hz_clip4.w - 2.0 * hz_clip4.z, hz_clip4.w);${trail ? '' : '\n  if (foreign()) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);'}
 }`;
 }
 
 /** Where a point of the mesh goes, as in particleMaterial.ts, but all in Unity's world. */
 const PLACE = `vec3 hz_place(vec3 p) {
-  vec3 mirror = vec3(mod(iExtra.w, 2.0) > 0.5 ? -1.0 : 1.0, mod(iExtra.w, 4.0) > 1.5 ? -1.0 : 1.0, iExtra.w > 3.5 ? -1.0 : 1.0);
+  vec3 mirror = vec3(mod(iExtra.w, 2.0) > 0.5 ? -1.0 : 1.0, mod(iExtra.w, 4.0) > 1.5 ? -1.0 : 1.0, mod(iExtra.w, 8.0) > 3.5 ? -1.0 : 1.0);
   vec3 at = (p + FLIP * uPivot) * mirror * vec3(iMisc.x, iExtra.x, iMesh.w);
   if (uEuler) at = turned(at, uAligned ? -1.0 : 1.0);
   else { float a = iMisc.y; at = at * cos(a) + cross(iMesh.xyz, at) * sin(a) + iMesh.xyz * dot(iMesh.xyz, at) * (1.0 - cos(a)); }
@@ -149,7 +149,7 @@ export const passCount = (m: MaterialConfig): number => { const { ok } = shaderR
 
 /** The material for one pass of a shader of the effect's own: the one there is if nothing about it has changed. */
 export function customMaterial(now: THREE.ShaderMaterial, m: MaterialConfig, cfg: ParticleSystemConfig, trail: boolean, pass = 0): THREE.ShaderMaterial {
-  const own = !trail && !cfg.renderer.customStreams && cfg.renderer.renderMode === 'Mesh' ? getMesh(cfg.renderer.mesh) : null, kept = own ? (own.uvs2 ? 2 : 0) | (own.uvs3 ? 4 : 0) | (own.uvs4 ? 8 : 0) : 0;
+  const own = !trail && !cfg.renderer.customStreams && cfg.renderer.renderMode === 'Mesh' ? meshesOf(cfg.renderer).map(getMesh) : [], kept = own.reduce((all, m) => all | (m.uvs2 ? 2 : 0) | (m.uvs3 ? 4 : 0) | (m.uvs4 ? 8 : 0), 0);
   const result = shaderResult(m), list = streamsOf(cfg, trail), instanced = !trail && cfg.renderer.enableGPUInstancing, streams = `${list.join(' ')} ${instanced} ${cfg.renderer.customStreams} ${kept}`, made = now.userData.made as Made | undefined;
   const t = result.ok?.passes[pass];
   if (made && made.result === result && made.pass === pass && made.streams === streams) return now;

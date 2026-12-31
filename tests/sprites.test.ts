@@ -60,7 +60,7 @@ describe('sprites measured in Unity', () => {
     const e = PRESETS['Particle System（預設）']();
     e.systems = [sheet(t => { Object.assign(t.sprites[0], { x: -5, width: 0, height: 9.6 }); })];
     const back = parseEffect(JSON.stringify(e)).systems[0].textureSheetAnimation;
-    expect(back.sprites[0]).toMatchObject({ x: 0, width: 1, height: 10 });
+    expect(back.sprites[0]).toMatchObject({ x: 0, width: 1, height: 9.6 });
     expect(back.sprites[1].pivot).toEqual({ x: 0, y: 1 });
     expect(sheetOf(back)).toEqual(['x'].filter(r => back.spriteSheet === r));
   });

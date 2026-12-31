@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { sheetOf } from '../core/defaults';
 import { cross } from '../core/math';
-import { getMesh, tangents } from '../core/meshes';
+import { getMesh, meshesOf, tangents } from '../core/meshes';
 import type { MaterialConfig, ParticleSystemConfig, Vec3 } from '../core/types';
 import { ribbon, type Lines, type RibbonMesh } from '../core/trails';
 import { RECORD, type InstanceBuffers, type ParticleSim } from '../core/simulation';
@@ -70,20 +70,26 @@ export class ParticleView {
     this.mesh.geometry.dispose();
     const g = new THREE.InstancedBufferGeometry();
     if (this.shape) {
-      const m = getMesh(this.shape), index: number[] = [], own = tangents(m);
-      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(m.positions), 3));
-      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(m.uvs), 2));
-      const n = m.positions.length / 3, second = m.uvs2 ?? m.uvs, third = m.uvs3 ?? m.uvs, fourth = m.uvs4 ?? m.uvs, sets = new Float32Array(n * 4), more = new Float32Array(n * 4);
-      const byte = (i: number) => (m.colors ? Math.round(Math.min(1, Math.max(0, m.colors[i])) * 255) : 255);
-      for (let i = 0; i < n; i++) {
-        sets.set([second[i * 2], second[i * 2 + 1], third[i * 2], third[i * 2 + 1]], i * 4);
-        more.set([fourth[i * 2], fourth[i * 2 + 1], byte(i * 4) * 256 + byte(i * 4 + 1), byte(i * 4 + 2) * 256 + byte(i * 4 + 3)], i * 4);
+      // Several meshes lie one after the other; the shader hides all but one.
+      const list = this.shape.split('\n').map(getMesh), index: number[] = [], total = list.reduce((sum, m) => sum + m.positions.length / 3, 0);
+      const add = (name: string, size: number, a = new Float32Array(total * size)) => { g.setAttribute(name, new THREE.BufferAttribute(a, size)); return a; };
+      const position = add('position', 3), uv = add('uv', 2), sets = add('iSets', 4), more = add('iMore', 4), normal = add('normal', 3), tangent = add('tangent', 4);
+      let from = 0;
+      for (const m of list) {
+        const own = tangents(m);
+        position.set(m.positions, from * 3); uv.set(m.uvs, from * 2);
+        const n = m.positions.length / 3, second = m.uvs2 ?? m.uvs, third = m.uvs3 ?? m.uvs, fourth = m.uvs4 ?? m.uvs;
+        const byte = (i: number) => (m.colors ? Math.round(Math.min(1, Math.max(0, m.colors[i])) * 255) : 255);
+        for (let i = 0; i < n; i++) {
+          sets.set([second[i * 2], second[i * 2 + 1], third[i * 2], third[i * 2 + 1]], (from + i) * 4);
+          more.set([fourth[i * 2], fourth[i * 2 + 1], byte(i * 4) * 256 + byte(i * 4 + 1), byte(i * 4 + 2) * 256 + byte(i * 4 + 3)], (from + i) * 4);
+        }
+        if (!m.bare) normal.set(m.normals, from * 3);
+        tangent.set(own.length ? own : Array.from({ length: n }, () => [1, 0, 0, 2]).flat(), from * 4);
+        // Unity's front faces are clockwise.
+        for (let i = 0; i < m.triangles.length; i += 3) index.push(from + m.triangles[i], from + m.triangles[i + 2], from + m.triangles[i + 1]);
+        from += n;
       }
-      g.setAttribute('iSets', new THREE.BufferAttribute(sets, 4)); g.setAttribute('iMore', new THREE.BufferAttribute(more, 4));
-      g.setAttribute('normal', new THREE.BufferAttribute(m.bare ? new Float32Array(n * 3) : new Float32Array(m.normals), 3));
-      g.setAttribute('tangent', new THREE.BufferAttribute(new Float32Array(own.length ? own : Array.from({ length: m.positions.length / 3 }, () => [1, 0, 0, 2]).flat()), 4));
-      // Unity's front faces are clockwise.
-      for (let i = 0; i < m.triangles.length; i += 3) index.push(m.triangles[i], m.triangles[i + 2], m.triangles[i + 1]);
       g.setIndex(index);
     } else {
       g.setAttribute('position', new THREE.BufferAttribute(QUAD, 3));
@@ -165,7 +171,7 @@ export class ParticleView {
     const { cfg, mesh } = this;
     mesh.visible = cfg.particles && this.sim.place.active && cfg.renderer.enabled && cfg.renderer.renderMode !== 'None' && this.sim.count > 0;
     if (!mesh.visible) return this.rest(mesh, false, cfg.renderer.material, false, 0);
-    const shape = cfg.renderer.renderMode === 'Mesh' ? cfg.renderer.mesh : '';
+    const shape = cfg.renderer.renderMode === 'Mesh' ? meshesOf(cfg.renderer).join('\n') : '';
     const m = cfg.renderer.material, custom = !!this.override || isCustom(m);
     if (this.capacity < this.sim.count || shape !== this.shape || custom !== this.streams) this.shape = shape, this.streams = custom, this.allocate(Math.max(this.sim.count, Math.min(cfg.main.maxParticles, Math.max(64, this.sim.count * 2))));
     const n = this.sim.write(this.buffers, camera, lead, forward);

@@ -99,7 +99,7 @@ npm run dev
 - 角色動畫：單一動畫，或 Animator 的狀態、過渡與 1D Blend Tree；Blend Shape 可手動調整，也會跟著動畫變
 - 運動：Velocity／Limit Velocity／Force over Lifetime、Inherit Velocity、Lifetime by Emitter Speed、Noise、External Forces、Collision（Planes）、Triggers（Kill）
 - 外觀：Color／Size／Rotation 的 over Lifetime 與 by Speed、Texture Sheet Animation（Grid 與 Sprites）、Trails、Sub Emitters
-- Renderer：四種 Billboard、Mesh（內建網格或上傳 OBJ）、Render Alignment、Pivot、Flip、Allow Roll、Normal Direction、排序、Masking（Sprite Mask）
+- Renderer：四種 Billboard、Mesh（內建網格或上傳 OBJ，最多 4 個，可設比重）、Render Alignment、Pivot、Flip、Allow Roll、Normal Direction、排序、Masking（Sprite Mask）
 - 材質：URP Particles 的 Unlit、Simple Lit、Lit；混合模式、Color Mode、Alpha Clipping、Emission（HDR）、Normal／Metallic／Specular Map、Flip-Book Blending、Soft Particles、Camera Fading、Distortion
 - 自訂 shader：上傳 `.shader`（含它引用的 `.hlsl`），欄位依 Properties 產生；多個 Pass、Shader Keywords、GPU Instancing、Custom Data、Custom Vertex Streams 與 Custom Trail Vertex Streams
 - 預覽：透視或正交相機（Size、Field of View、位置、旋轉，數值與 Unity 相同）、移動發射器、地面、方向光與環境光（只用來預覽，不會存進檔案）

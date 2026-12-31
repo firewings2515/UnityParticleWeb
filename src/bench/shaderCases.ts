@@ -176,6 +176,7 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   both('packed', '顏色壓成兩個數', ['ColorPackedAsTwoFloats'], [0.004, 0.004, 1, 1], none, s => { s.main.startColor = solid(rgba(0.8, 0.4, 0.2, 0.6)); }, [1]);
   both('packed-fine', '顏色壓成兩個數，小數部分', ['ColorPackedAsTwoFloats'], whole, [-154, -8, 0, 0], s => { s.main.startColor = solid(rgba(0.8, 0.4, 0.2, 0.6)); }, [1]);
   both('index', 'Mesh Index 與 Particle Index', ['MeshIndex', 'ParticleIndex'], [1, 0.25, 1, 1], none, () => {}, [1]);
+  both('index-several', 'Mesh Index，3 個 Mesh', ['MeshIndex', 'ParticleIndex'], [0.3, 0.25, 1, 1], none, s => { s.renderer.moreMeshes = ['builtin:Sphere', 'builtin:Quad']; }, [1, 30]);
   for (const sort of ['None', 'Distance', 'OldestInFront', 'YoungestInFront'] as const) both(`index-${sort.toLowerCase()}`, `Particle Index，Sort Mode ${sort}`, ['MeshIndex', 'ParticleIndex'], [1, 0.25, 1, 1], none, s => {
     Object.assign(s.main, { startLifetime: constant(5), startSize: constant(1) }); Object.assign(s.emission, { rateOverTime: constant(12), bursts: [] });
     s.transform.rotation = xyz(0, 60, 0); Object.assign(s.main, { startSpeed: constant(3) }); s.renderer.sortMode = sort;
@@ -202,6 +203,7 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
     add(`stream-trail-${id}${how}${last ? '-w' : ''}`, S, `拖尾的 ${list.join('、')}${note}${last ? '，第 4 個數' : ''}`, [tail(4, scale, bias, last, list, all(data, id === 'anim' ? sheet : () => {}, how === '-local' ? () => {} : s => { s.main.simulationSpace = 'World'; }, edit))], [40]);
   for (const [id, which] of [['normal', 0], ['tangent', 1]] as const) for (const last of [0, 1]) add(`stream-trail-${id}${last ? '-w' : ''}`, S, `拖尾的 ${id}${last ? '，第 4 個數' : ''}`, [tail(which, half, half, last, ['Tangent'])], [40], { camera: oblique });
   add('stream-trail-velocity-turned', S, '拖尾的 Velocity，World 空間，轉向並縮放', [tail(4, [0.25, 0.25, 0.25, 0.25], [0.5, 0.5, 0.5, 0], 0, ['Velocity'], s => { s.main.simulationSpace = 'World'; s.transform.scale = xyz(1.3, 0.9, 1.1); s.transform.rotation = xyz(-30, 60, 40); })], [40]);
+  add('stream-trail-index-of-mesh', S, '拖尾的 Mesh Index，粒子有 3 個 Mesh', [tail(4, [0.3, 1, 1, 1], none, 0, ['MeshIndex'], s => { Object.assign(s.renderer, { renderMode: 'Mesh', moreMeshes: ['builtin:Sphere', 'builtin:Quad'] }); s.main.startSize = constant(0.4); })], [40]);
   add('stream-trail-axis-of-mesh', S, '拖尾的旋轉軸，粒子是 Mesh', [tail(4, half, half, 0, ['MeshAxisOfRotation'], s => { s.renderer.renderMode = 'Mesh'; s.main.startSize = constant(0.4); Object.assign(s.shape, { enabled: true, shapeType: 'SingleSidedEdge', radius: 0.001, rotation: xyz(20, 30, 40) }); })], [40]);
   // From the first step on, as Unity takes no account of the noise before it has drawn the particles.
   for (const own of [true, false]) for (const [id, stream, scale] of [['sum', 'NoiseSumXYZ', half], ['impulse', 'NoiseImpulseXYZ', [0.3, 0.3, 0.3, 1]]] as [string, VertexStream, number[]][]) add(`stream-trail-noise-${id}${own ? '-both' : ''}`, S, `拖尾的 ${stream}${own ? '，粒子也有要求' : ''}`, [tail(4, scale, half, 0, [stream], all(crowd, noisy(), s => {

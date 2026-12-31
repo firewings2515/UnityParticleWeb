@@ -5,9 +5,9 @@ import { ReplaySim, type Tape } from './replay';
 
 // Simulated particles against those of Unity, by numbers rather than by pictures. The criteria are in docs/BENCH.md.
 
-export const COLUMNS = ['x', 'y', 'z', 'speed', 'size', 'rotation', 'r', 'g', 'b', 'a', 'age', 'lifetime'] as const;
+export const COLUMNS = ['x', 'y', 'z', 'speed', 'size', 'rotation', 'r', 'g', 'b', 'a', 'age', 'lifetime', 'axis x', 'axis y', 'axis z', 'mesh'] as const;
 /** How far apart two particles without random numbers may be: in the scene, in its parts of a second, in degrees, and of 1 for colours and ages. */
-export const NEAR: Record<(typeof COLUMNS)[number], number> = { x: 2e-3, y: 2e-3, z: 2e-3, speed: 5e-3, size: 1e-3, rotation: 0.1, r: 0.009, g: 0.009, b: 0.009, a: 0.009, age: 1e-3, lifetime: 1e-3 };
+export const NEAR: Record<(typeof COLUMNS)[number], number> = { x: 2e-3, y: 2e-3, z: 2e-3, speed: 5e-3, size: 1e-3, rotation: 0.1, r: 0.009, g: 0.009, b: 0.009, a: 0.009, age: 1e-3, lifetime: 1e-3, 'axis x': 5e-3, 'axis y': 5e-3, 'axis z': 5e-3, mesh: 0 };
 
 let room: InstanceBuffers | null = null;
 /** COLUMNS of every particle now, in world space and in the order kept. */
@@ -15,9 +15,12 @@ export function particles(sim: ParticleSim): Float64Array[] {
   const n = sim.count;
   if (!room || room.life.length < n * 3) room = { ...makeBuffers(Math.max(256, n * 2), true), bytes: true };
   const b = room;
+  // Only meshes turn around an axis of their own.
+  const mesh = sim.cfg.renderer.renderMode === 'Mesh', axis = mesh && !ParticleSim.angled(sim.cfg);
   if (n) sim.write(b, { x: 0, y: 0, z: -10 });
   return Array.from({ length: n }, (_, i) => Float64Array.of(b.posBlend[i * 4], b.posBlend[i * 4 + 1], b.posBlend[i * 4 + 2], Math.hypot(b.velocity[i * 3], b.velocity[i * 3 + 1], b.velocity[i * 3 + 2]), b.misc[i * 4],
-    b.misc[i * 4 + 1] * 180 / Math.PI, b.color[i * 4], b.color[i * 4 + 1], b.color[i * 4 + 2], b.color[i * 4 + 3], b.life[i * 3], 1 / b.life[i * 3 + 1]));
+    b.misc[i * 4 + 1] * 180 / Math.PI, b.color[i * 4], b.color[i * 4 + 1], b.color[i * 4 + 2], b.color[i * 4 + 3], b.life[i * 3], 1 / b.life[i * 3 + 1],
+    ...[0, 1, 2].map(k => (axis ? b.mesh[i * 4 + k] : 0)), mesh ? Math.floor(b.extra[i * 4 + 3] / 8) : 0));
 }
 
 export interface LayerReport { name: string; /** First step where the numbers of particles differ, -1 if none does. */ count: number; at: [web: number, unity: number]; wrong: number; /** First step where a particle is elsewhere, and in what. */ place: number; column: string; off: number }

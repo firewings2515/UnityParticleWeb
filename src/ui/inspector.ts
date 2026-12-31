@@ -1,7 +1,7 @@
 import { losesTrails } from '../render/particleView';
 import { FILTER_MODES, lookOf, withLook, WRAP_MODES, type TextureLook } from '../core/textureRef';
 import { MAX_NODES, defaultBurst, emptyNode, defaultCollider, defaultField, defaultPlane, defaultState, defaultSubEmitter, defaultSystem } from '../core/defaults';
-import { MASK_INTERACTIONS, ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
+import { MESH_DISTRIBUTIONS, MASK_INTERACTIONS, ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
 import type { EffectFile, MaterialConfig, MinMaxCurve, ParticleSystemConfig, Range } from '../core/types';
 import { BUILTIN_MESHES, meshName, parseObj } from '../core/meshes';
 import { addModel } from '../render/modelStore';
@@ -274,7 +274,7 @@ export class Inspector {
       this.section('customData', 'Custom Data', () => customDataRows(x, s), s.customData),
       this.section('renderer', 'Renderer', () => [
         select(x, 'Render Mode', r, 'renderMode', RENDER_MODES, { Stretch: 'Stretched Billboard' }, true),
-        r.renderMode === 'Mesh' ? this.mesh('Mesh', r) : null,
+        ...(r.renderMode === 'Mesh' ? this.meshes(r) : []),
         stretch ? num(x, 'Camera Scale', r, 'cameraVelocityScale', { step: 0.01 }, '相機移動時也拉長粒子；只在 Unity 播放時有作用，網頁只會匯出這個設定') : null,
         stretch ? num(x, 'Speed Scale', r, 'velocityScale', { step: 0.002 }) : null,
         stretch ? num(x, 'Length Scale', r, 'lengthScale') : null,
@@ -525,6 +525,17 @@ export class Inspector {
         num(x, 'Time', b, 'time', { min: 0 }), minMax(x, 'Count', b.count, { min: 0, step: 1 }),
         num(x, 'Cycles', b, 'cycleCount', { min: 0, int: true }, '0 = 無限次'), num(x, 'Interval', b, 'repeatInterval', { min: 0.01 }),
         slider(x, 'Probability', b, 'probability', 0, 1))));
+  }
+
+  /** The meshes of the Renderer: up to four, of which every particle gets one. */
+  private meshes(r: ParticleSystemConfig['renderer']): HTMLElement[] {
+    const x = this.ctx, more = r.moreMeshes, n = more.length + 1, done = () => { this.changed(); this.render(); };
+    const other = (k: number) => { const obj = { get mesh() { return more[k]; }, set mesh(v: string) { more[k] = v; } }; return this.mesh(`Mesh ${k + 2}`, obj); };
+    return [this.mesh(n > 1 ? 'Mesh 1' : 'Mesh', r), ...more.map((_, k) => other(k)),
+      row('Meshes', h('div', { className: 'control' }, h('button', { title: '新增 Mesh', ariaLabel: '新增 Mesh', disabled: n > 3, onclick: () => { more.push('builtin:Cube'); done(); } }, '＋'),
+        h('button', { title: '移除最後一個 Mesh', ariaLabel: '移除最後一個 Mesh', disabled: n < 2, onclick: () => { more.pop(); done(); } }, '−')), '最多 4 個，每顆粒子用其中一個'),
+      ...(n > 1 ? [select(x, 'Mesh Distribution', r, 'meshDistribution', MESH_DISTRIBUTIONS, { UniformRandom: 'Uniform Random', NonUniformRandom: 'Non-uniform Random' }, true)] : []),
+      ...(n > 1 && r.meshDistribution === 'NonUniformRandom' ? Array.from({ length: n }, (_, k) => { const obj = { get meshWeighting() { return r.meshWeightings[k]; }, set meshWeighting(v: number) { r.meshWeightings[k] = v; } }; return num(x, `Weight ${k + 1}`, obj, 'meshWeighting', { min: 0 }); }) : [])];
   }
 
   private mesh(label: string, obj: { mesh: string }): HTMLElement {

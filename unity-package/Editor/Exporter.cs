@@ -140,6 +140,7 @@ namespace ParticleWeb
             // The first one takes in all that is above it, so that it stands where it does in the scene.
             bool first = depth == 0;
             var s = new Sys { name = names[t], path = Where(top.transform, t), depth = depth, active = t.gameObject.activeSelf, transform = new Tr { position = first ? t.position : t.localPosition, rotation = Turn(first ? t.eulerAngles : t.localEulerAngles), scale = first ? t.lossyScale : t.localScale } };
+            s.transform.exact = new Exact { of = s.transform.rotation, turn = first ? t.rotation : t.localRotation };
             var ps = t.GetComponent<ParticleSystem>();
             s.particles = ps;
             if (ps)
@@ -386,7 +387,7 @@ namespace ParticleWeb
             if (all.Any(x => x.texture != sheet)) { Note("Texture Sheet Animation 的 Sprite 在不同貼圖上，網頁只能用同一張；沒有匯出其他貼圖的 Sprite。"); all.RemoveAll(x => x.texture != sheet); }
             if (all.Any(x => x.pixelsPerUnit != all[0].pixelsPerUnit)) Note("Texture Sheet Animation 的 Sprite 有不同的 Pixels Per Unit，網頁用第一個的數值。");
             s.spriteSheet = Picture(sheet, ""); s.pixelsPerUnit = all[0].pixelsPerUnit;
-            s.sprites = all.Select(x => { var part = Part(x); return new SheetSprite { name = x.name, x = part.x, y = part.y, width = part.width, height = part.height, pivot = Pivot(x) }; }).ToArray();
+            s.sprites = all.Select(x => { var part = Drawn(x); return new SheetSprite { name = x.name, x = part.x, y = part.y, width = part.width, height = part.height, pivot = Pivot(x) }; }).ToArray();
             return s;
         }
 
@@ -408,9 +409,10 @@ namespace ParticleWeb
             };
             if (r.renderMode == ParticleSystemRenderMode.Mesh)
             {
-                var list = new Mesh[Mathf.Max(1, r.meshCount)]; r.GetMeshes(list);
-                if (list.Count(x => x) > 1) Note("Renderer 有 " + list.Count(x => x) + " 個 Mesh，網頁只用第一個。");
-                if (r.mesh) o.mesh = Model(r.mesh); else { Note("Renderer 沒有指定 Mesh，Unity 不會畫出粒子；網頁的 Render Mode 改為 None。"); o.renderMode = "None"; }
+                var list = new Mesh[Mathf.Max(1, r.meshCount)]; r.GetMeshes(list); list = list.Where(x => x).ToArray();
+                var weights = new float[4]; r.GetMeshWeightings(weights);
+                o.moreMeshes = list.Skip(1).Select(Model).ToArray(); o.meshDistribution = r.meshDistribution.ToString(); o.meshWeightings = weights;
+                if (list.Length > 0) o.mesh = Model(list[0]); else { Note("Renderer 沒有指定 Mesh，Unity 不會畫出粒子；網頁的 Render Mode 改為 None。"); o.renderMode = "None"; }
             }
             if (r.renderMode == ParticleSystemRenderMode.Stretch && r.freeformStretching) Note("Freeform Stretching 網頁不支援。");
             var block = new MaterialPropertyBlock(); r.GetPropertyBlock(block);
@@ -622,6 +624,8 @@ namespace ParticleWeb
             Note("Sprite「" + s.name + "」在 Sprite Atlas 裡以 Tight 排列，旁邊的圖可能會一起出現。");
             return s.textureRect;
         }
+        /// <summary>What particles show of a sprite. Measured: with a tight outline only the rectangle around it, as wide as the particle, and the pivot is the same share of that.</summary>
+        Rect Drawn(Sprite s) { return s.packed ? Part(s) : s.textureRect; }
         /// <summary>The picture of one sprite, cut out if it shares its texture.</summary>
         string Whole(Sprite s)
         {

@@ -44,7 +44,7 @@ export function along(mode: ParticleSystemConfig['shape']['arcMode'], spread: nu
 }
 const ONE: Turn = { index: 0, of: 1, arc: 0, radius: 0 };
 
-export interface Sample { pos: Vec3; dir: Vec3; /** What the shape's texture and the mesh say, 0..1. */ color?: [number, number, number, number] }
+export interface Sample { pos: Vec3; dir: Vec3; /** How long the direction was before it was brought to 1. */ reach?: number; /** What the shape's texture and the mesh say, 0..1. */ color?: [number, number, number, number] }
 
 /** Somewhere on a mesh: [position, normal, texture coordinates]. */
 function onMesh(s: ParticleSystemConfig['shape'], rng: Draws, turn: Turn, on: Surface | undefined): { pos: Vec3; dir: Vec3; u: number; v: number; color?: Sample['color'] } {
@@ -181,10 +181,11 @@ export function sampleShape(s: ParticleSystemConfig['shape'], rng: Draws, turn =
   }
   if (s.sphericalDirectionAmount > 0) mixed(normalize(straight), s.sphericalDirectionAmount);
   const q = quatEuler(s.rotation);
+  const way = { x: dir.x * s.scale.x, y: dir.y * s.scale.y, z: dir.z * s.scale.z };
   const rp = rotate(q, { x: pos.x * s.scale.x, y: pos.y * s.scale.y, z: pos.z * s.scale.z });
   return {
     pos: { x: rp.x + s.position.x, y: rp.y + s.position.y, z: rp.z + s.position.z },
     // Measured: the scale turns the direction, but does not change the speed.
-    dir: rotate(q, normalize({ x: dir.x * s.scale.x, y: dir.y * s.scale.y, z: dir.z * s.scale.z })), color,
+    dir: rotate(q, normalize(way)), color, reach: Math.hypot(way.x, way.y, way.z),
   };
 }

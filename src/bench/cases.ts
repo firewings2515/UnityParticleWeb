@@ -371,6 +371,23 @@ export function buildCases(): BenchCase[] {
   add('align-direction-rotation', A, 'Align To Direction 加上 3D Start Rotation', [quad(s => { axes3(s, 10, 20, 30); Object.assign(s.shape, { enabled: true, shapeType: 'Box', alignToDirection: true, rotation: xyz(40, 20, 0), scale: xyz(0.001, 0.001, 0.001) }); })], [1], slanted);
 
   const K = '網格', mesh = (edit: (s: ParticleSystemConfig) => void) => quad(s => { s.renderer.renderMode = 'Mesh'; s.renderer.material.renderFace = 'Front'; s.renderer.material.surfaceType = 'Opaque'; s.main.startSize = constant(1.2); edit(s); });
+  // Several meshes, of which every particle gets one.
+  const several = (more: string[], weights?: number[], edit: (s: ParticleSystemConfig) => void = () => {}) => (s: ParticleSystemConfig) => { Object.assign(s.renderer, { mesh: 'builtin:Cube', moreMeshes: more, meshDistribution: weights ? 'NonUniformRandom' : 'UniformRandom', meshWeightings: weights ?? [1, 1, 1, 1] }); edit(s); };
+  const [ball, card, can] = ['builtin:Sphere', 'builtin:Quad', 'builtin:Cylinder'];
+  add('mesh-several-2', K, '2 個 Mesh', [mesh(several([ball]))], [30, 60, 90]);
+  add('mesh-several-4', K, '4 個 Mesh', [mesh(several([ball, card, can]))], [30, 60, 90]);
+  add('mesh-several-weights', K, '3 個 Mesh，比重不同', [mesh(several([ball, can], [0.3, 1, 2, 1]))], [30, 60, 90]);
+  add('mesh-several-weight-none', K, '3 個 Mesh，其中一個比重 0', [mesh(several([ball, can], [1, 0, 2, 0]))], [30, 60, 90]);
+  add('mesh-several-pivot', K, '2 個 Mesh 與 Pivot', [mesh(several([can], undefined, s => { s.renderer.pivot = xyz(0.4, 0.5, -0.2); }))], [30, 60, 90]);
+  // One that lies beside its own middle: around all of them is more than the largest is.
+  const beside = `data:model/obj;name=Beside;base64,${btoa('v 0.5 -0.3 -0.2\nv 1.5 -0.3 -0.2\nv 1.5 -0.3 1\nv 0.5 -0.3 1\nv 1 0.1 0.4\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvt 0.5 1\nf 1/1 2/2 3/3 4/4\nf 2/1 1/2 5/5\nf 3/1 2/2 5/5\nf 4/1 3/2 5/5\nf 1/1 4/2 5/5\n')}`;
+  const pin = xyz(0.3, -0.3, 0.3);
+  add('mesh-pivot-beside', K, '一個不置中的 Mesh 與 Pivot', [mesh(s => { s.renderer.mesh = beside; s.renderer.pivot = pin; })], [30, 60, 90]);
+  add('mesh-several-pivot-beside', K, '2 個 Mesh 與 Pivot，其中一個不置中', [mesh(several([beside], undefined, s => { s.renderer.pivot = pin; }))], [30, 60, 90]);
+  add('mesh-several-pivot-own', K, '3 個 Mesh 與 Pivot，其中一個不置中', [mesh(several([OBJ, can], undefined, s => { s.renderer.pivot = pin; }))], [30, 60, 90]);
+  add('mesh-several-flip', K, '3 個 Mesh 與 Flip', [mesh(several([ball, can], undefined, s => { s.renderer.flip = xyz(0.5, 0.5, 0.5); s.renderer.material.baseMap = LETTER; }))], [30, 60, 90]);
+  add('mesh-several-sheet', K, '3 個 Mesh，翻頁貼圖', [mesh(several([ball, card], undefined, s => { s.renderer.material.baseMap = TILES; Object.assign(s.textureSheetAnimation, { enabled: true, numTilesX: 4, numTilesY: 4 }); }))], [30, 60, 90]);
+  for (const on of [true, false]) add(`mesh-several-clear${on ? '' : '-off'}`, K, `3 個半透明 Mesh，GPU Instancing ${on ? '開' : '關'}`, [mesh(several([ball, can], undefined, s => { s.renderer.enableGPUInstancing = on; Object.assign(s.renderer.material, { surfaceType: 'Transparent', blendingMode: 'Alpha' }); s.renderer.material.baseColor.a = 0.5; }))], [30, 60, 90]);
   for (const name of BUILTIN_MESHES) add(`mesh-${name.toLowerCase()}`, K, `內建網格 ${name}`, [mesh(s => { s.renderer.mesh = `builtin:${name}`; axes3(s, 20, 35, 50); if (name === 'Plane') s.main.startSize = constant(0.3); if (name === 'Capsule' || name === 'Cylinder') s.main.startSize = constant(1); })], [1], name === 'Sphere' ? { ...slanted, slack: 0.06 } : slanted);
   for (const a of ALIGNMENTS) {
     const id = a.toLowerCase();

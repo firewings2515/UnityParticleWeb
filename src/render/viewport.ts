@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { ParticleSystemConfig, Vec3 } from '../core/types';
 import type { ParticleSim } from '../core/simulation';
+import { turnOf } from '../core/hierarchy';
 import { onSurface } from '../core/surface';
 import { quatEuler, rotate, toEuler } from '../core/math';
 import { ScenePass, sceneUniforms, type AnyCamera } from './scenePass';
@@ -243,7 +244,7 @@ export class Viewport {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     // Shape TRS, then that of the system by its Scaling Mode, then the Unity -> three.js Z flip.
     const trs = (t: { position: Vec3; rotation: Vec3; scale?: Vec3 }) => new THREE.Matrix4().compose(
-      new THREE.Vector3(t.position.x, t.position.y, t.position.z), new THREE.Quaternion(...quatEuler(t.rotation)),
+      new THREE.Vector3(t.position.x, t.position.y, t.position.z), new THREE.Quaternion(...turnOf(t)),
       t.scale ? new THREE.Vector3(t.scale.x, t.scale.y, t.scale.z) : new THREE.Vector3(1, 1, 1));
     const system = new THREE.Matrix4().set(m[0], m[1], m[2], p.x, m[3], m[4], m[5], p.y, m[6], m[7], m[8], p.z, 0, 0, 0, 1);
     g.applyMatrix4(new THREE.Matrix4().makeScale(1, 1, -1).multiply(system).scale(new THREE.Vector3(k.x, k.y, k.z)).multiply(trs(s)));

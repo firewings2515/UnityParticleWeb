@@ -1,5 +1,5 @@
 import type { MeshData } from '../core/meshes';
-import { getMesh, meshSize, registerMesh } from '../core/meshes';
+import { getMesh, meshesOf, meshSize, registerMesh } from '../core/meshes';
 import type { ParticleSim } from '../core/simulation';
 import type { ParticleSystemConfig } from '../core/types';
 import { createParticleMaterial } from '../render/particleMaterial';
@@ -78,10 +78,10 @@ export function boundsMesh(of: MeshData): MeshData {
 /** Draws the bounds of the mesh on every particle of a system, on top of everything. Null when it does not draw meshes. */
 export function boundsView(cfg: ParticleSystemConfig, sim: ParticleSim) {
   if (!cfg.particles || cfg.renderer.renderMode !== 'Mesh') return null;
-  const made = registerMesh(boundsMesh(getMesh(cfg.renderer.mesh))), material = createParticleMaterial();
+  const made = meshesOf(cfg.renderer).map(m => registerMesh(boundsMesh(getMesh(m)))), material = createParticleMaterial();
   material.fragmentShader = 'out vec4 fragColor; void main() { fragColor = vec4(1.0, 0.62, 0.05, 1.0); }';
   Object.assign(material, { transparent: true, depthTest: false, depthWrite: false });
-  const like = { ...cfg, trails: { ...cfg.trails, enabled: false }, renderer: { ...cfg.renderer, mesh: made.ref, customStreams: false, maskInteraction: 'None' as const } };
+  const like = { ...cfg, trails: { ...cfg.trails, enabled: false }, renderer: { ...cfg.renderer, mesh: made[0].ref, moreMeshes: made.slice(1).map(m => m.ref), customStreams: false, maskInteraction: 'None' as const } };
   const view = new ParticleView(like, sim, material);
-  return { view, dispose() { view.dispose(); made.dispose(); } };
+  return { view, dispose() { view.dispose(); for (const m of made) m.dispose(); } };
 }

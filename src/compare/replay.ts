@@ -113,6 +113,8 @@ export class ReplaySim extends ParticleSim {
   private extra(i: number, k: number): number { return this.moment.extras ? this.tape.f[this.moment.extras + i * EXTRA + k] : 0; }
   protected override custom(which: 0 | 1, i: number, t: number, out: Float32Array, at: number) { if (!this.moment.extras) return super.custom(which, i, t, out, at); for (let k = 0; k < 4; k++) out[at + k] = this.extra(i, 4 + which * 4 + k); }
   protected override stable(i: number, k: number): number { return this.moment.extras ? this.extra(i, k) : super.stable(i, k); }
+  /** Tapes from before it was written down leave it at 0; the seed of the particle tells as well. */
+  protected override meshOf(i: number): number { return (this.tape.u[this.moment.rows + i * ROW + 19] || super.meshOf(i) + 1) - 1; }
   protected override mirrored(i: number, flip: Vec3): number {
     // Of meshes this is not known, unless it is all of them or none.
     return !this.moment.extras || this.cfg.renderer.renderMode === 'Mesh' ? super.mirrored(i, flip) : Math.floor(this.extra(i, 27) / 1024);

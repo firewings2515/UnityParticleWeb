@@ -4,7 +4,7 @@ import type { MaterialConfig, ParticleSystemConfig } from '../core/types';
 import { sheetOf } from '../core/defaults';
 import type { Space } from '../core/hierarchy';
 import { turnScale, type Quat } from '../core/math';
-import { getMesh, meshSize } from '../core/meshes';
+import { getMesh, meshesOf, meshSize } from '../core/meshes';
 import { sceneUniforms } from './scenePass';
 import { getTexture } from './textures';
 import { sheetSize, spriteTable } from './spriteTable';
@@ -24,6 +24,10 @@ uniform bool uRaw;           // colours reach the shader as they are
 uniform int uAlign;
 uniform bool uRoll, uLocal, uEuler, uAligned;
 uniform vec3 uPivot;         // of a mesh: already times its size
+uniform vec4 uEnds;          // where the vertices of each of them end
+// Every particle carries all the meshes, and only its own shows.
+int which() { return int(iExtra.w / 8.0); }
+bool foreign() { int k = which(); return uMode == 4 && (float(gl_VertexID) >= uEnds[k] || k > 0 && float(gl_VertexID) < uEnds[k - 1]); }
 uniform bool uWhole;         // aligned to a system whose parents scale it: all of uMatrix counts, which may shear
 uniform mat3 uMatrix;
 uniform mat3 uTurn;      // rotation of the system, in Unity's axes
@@ -145,7 +149,7 @@ void main() {
     vec3 off = to * at;
     mv = viewMatrix * vec4(world + FLIP * off, 1.0);
   } else if (uMode == 4) {
-    vec3 mirror = vec3(mod(iExtra.w, 2.0) > 0.5 ? -1.0 : 1.0, mod(iExtra.w, 4.0) > 1.5 ? -1.0 : 1.0, iExtra.w > 3.5 ? -1.0 : 1.0);
+    vec3 mirror = vec3(mod(iExtra.w, 2.0) > 0.5 ? -1.0 : 1.0, mod(iExtra.w, 4.0) > 1.5 ? -1.0 : 1.0, mod(iExtra.w, 8.0) > 3.5 ? -1.0 : 1.0);
     vec3 at = (position + FLIP * uPivot) * mirror * vec3(size, iMesh.w);
     // With one angle per axis as a billboard, else about an axis of its own.
     if (uEuler) at = turned(at, uAligned ? -1.0 : 1.0);
@@ -209,7 +213,7 @@ void main() {
   vWorld = FLIP * (inverse(viewMatrix) * mv).xyz;
   vLook = parallel() ? FLIP * vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]) : normalize(FLIP * cameraPosition - vWorld);
   vDepth = -mv.z;
-  gl_Position = projectionMatrix * mv;
+  gl_Position = foreign() ? vec4(0.0, 0.0, 2.0, 1.0) : projectionMatrix * mv;
   vUv = tileUv(uv, iMisc.z);
   vUvNext = tileUv(uMode == 4 ? iSets.xy : uv, iMisc.w);
   vBlend = iPosBlend.w;
@@ -385,7 +389,7 @@ export function createParticleMaterial(trail = false): THREE.ShaderMaterial {
     glslVersion: THREE.GLSL3,
     vertexShader: trail ? trailShader : vertexShader, fragmentShader,
     uniforms: {
-      uMode: { value: 0 }, uRaw: { value: false }, uTiles: { value: new THREE.Vector2(1, 1) }, uInstanced: { value: true }, uCut: { value: false }, uSprites: { value: null },
+      uMode: { value: 0 }, uEnds: { value: new THREE.Vector4() }, uRaw: { value: false }, uTiles: { value: new THREE.Vector2(1, 1) }, uInstanced: { value: true }, uCut: { value: false }, uSprites: { value: null },
       uStretch: { value: new THREE.Vector2() }, uSizeLimit: { value: new THREE.Vector2(0, 0.5) }, uScale: { value: new THREE.Vector3(1, 1, 1) },
       uAlign: { value: 0 }, uRoll: { value: true }, uLocal: { value: true }, uEuler: { value: false }, uAligned: { value: false }, uPivot: { value: new THREE.Vector3() }, uTurn: { value: new THREE.Matrix3() }, uWhole: { value: false }, uMatrix: { value: new THREE.Matrix3() },
       uBaseMap: { value: null }, uEmissionMap: { value: null }, uBaseColor: { value: new THREE.Vector4(1, 1, 1, 1) },
@@ -402,7 +406,7 @@ export function createParticleMaterial(trail = false): THREE.ShaderMaterial {
   });
 }
 
-const color = new THREE.Color(), HALF = { x: 0.5, y: 0.5, z: 0.5 };
+const color = new THREE.Color();
 /** How the vertices are laid out. */
 export function syncLayout(mat: THREE.ShaderMaterial, cfg: ParticleSystemConfig, space: Space, turn: Quat) {
   const r = cfg.renderer, u = mat.uniforms, sheet = cfg.textureSheetAnimation;
@@ -419,9 +423,15 @@ export function syncLayout(mat: THREE.ShaderMaterial, cfg: ParticleSystemConfig,
   u.uAligned.value = cfg.shape.enabled && cfg.shape.alignToDirection;
   u.uEuler.value = u.uAligned.value || cfg.main.startRotation3D || (cfg.rotationOverLifetime.enabled && cfg.rotationOverLifetime.separateAxes) || (cfg.rotationBySpeed.enabled && cfg.rotationBySpeed.separateAxes);
   u.uFlat.value = r.normalDirection;
+  u.uPivot.value.set(r.pivot.x, r.pivot.y, r.pivot.z);
   // Measured: a share of the mesh's own size, wherever its middle is.
-  const { half } = r.renderMode === 'Mesh' ? meshSize(getMesh(r.mesh)) : { half: HALF };
-  u.uPivot.value.set(r.pivot.x * half.x * 2, r.pivot.y * half.y * 2, r.pivot.z * half.z * 2);
+  if (r.renderMode === 'Mesh') {
+    // Measured: with several meshes it is the box around all of them.
+    const list = meshesOf(r).map(getMesh), sizes = list.map(meshSize), size = (k: 'x' | 'y' | 'z') => Math.max(...sizes.map(s => s.center[k] + s.half[k])) - Math.min(...sizes.map(s => s.center[k] - s.half[k]));
+    let end = 0;
+    u.uPivot.value.set(r.pivot.x * size('x'), r.pivot.y * size('y'), r.pivot.z * size('z'));
+    list.forEach((m, k) => { u.uEnds.value.setComponent(k, end += m.positions.length / 3); });
+  }
   u.uTurn.value.set(...turnScale(turn, { x: 1, y: 1, z: 1 }));
   const cut = spriteTable(sheet, sheetSize(sheet.spriteSheet)), tiles = sheet.enabled && sheet.sheetMode === 'Grid';
   u.uCut.value = !!cut; u.uSprites.value = cut;

@@ -28,6 +28,13 @@ export function subtreeEnd(nodes: readonly Pick<Node, 'depth'>[], i: number): nu
   return end;
 }
 
+/** The rotation of a transform: as Unity has it, as long as nobody changed the angles that came with it. */
+export function turnOf({ rotation: r, exact }: Pick<ParticleSystemConfig['transform'], 'rotation' | 'exact'>): Quat {
+  if (!exact) return quatEuler(r);
+  const { of, turn: q } = exact, long = Math.hypot(q.x, q.y, q.z, q.w);
+  return long > 0.5 && r.x === of.x && r.y === of.y && r.z === of.z ? [q.x / long, q.y / long, q.z / long, q.w / long] : quatEuler(r);
+}
+
 /** Index of the node that a sub-emitter of node `i` names, or -1. */
 export function subTarget(nodes: readonly Pick<ParticleSystemConfig, 'depth' | 'name' | 'particles'>[], i: number, name: string): number {
   for (let k = i + 1, end = subtreeEnd(nodes, i); k < end; k++) if (nodes[k].particles && nodes[k].name === name) return k;
@@ -35,7 +42,7 @@ export function subTarget(nodes: readonly Pick<ParticleSystemConfig, 'depth' | '
 }
 
 function placeUnder(p: Placement, n: Pick<Node, 'active' | 'transform'>): Placement {
-  const { position, rotation, scale } = n.transform, q = quatEuler(rotation), r = mul(p.rotation, q), matrix = matMul(p.matrix, turnScale(q, scale));
+  const { position, scale } = n.transform, q = turnOf(n.transform), r = mul(p.rotation, q), matrix = matMul(p.matrix, turnScale(q, scale));
   const flat = matMul(turnScale(conj(r), ORIGIN.scale), matrix);
   return { matrix, rotation: r, position: add(p.position, apply(p.matrix, position)), scale: { x: flat[0], y: flat[4], z: flat[8] }, active: p.active && n.active };
 }

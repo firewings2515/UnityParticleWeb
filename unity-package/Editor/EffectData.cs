@@ -48,7 +48,9 @@ namespace ParticleWeb
     [Serializable] public class Grad { public string mode; public CKey[] colorKeys; public AKey[] alphaKeys; }
     [Serializable] public class MGrad { public string mode; public Color colorMin, colorMax; public Grad gradientMin, gradientMax; }
     [Serializable] public class Burst { public float time, repeatInterval, probability; public Curve count; public int cycleCount; }
-    [Serializable] public class Tr { public Vector3 position, rotation, scale = Vector3.one; }
+    [Serializable] public class Tr { public Vector3 position, rotation, scale = Vector3.one; public Exact exact; }
+    /// <summary>The rotation itself, which angles only come close to. It holds as long as the angles are still those that came with it.</summary>
+    [Serializable] public class Exact { public Vector3 of; public Quaternion turn; }
     [Serializable] public class Main
     {
         public float duration, flipRotation, simulationSpeed; public bool loop, prewarm; public int maxParticles; public uint randomSeed; public bool useAutoRandomSeed; public string simulationSpace, scalingMode = "Local", ringBufferMode = "Disabled", stopAction = "None"; public Range ringBufferLoop; public bool useUnscaledTime;
@@ -111,7 +113,7 @@ namespace ParticleWeb
         public string normalMap, specularMap; public float normalScale = 1, metallic, smoothness = 0.5f, softNear, softFar = 1, cameraNear = 1, cameraFar = 2, distortionStrength = 1, distortionBlend = 0.5f; public Color specularColor = Color.white;
         public float threshold, emissionIntensity, hueShift, intensity; public int queueOffset; public Color baseColor, emissionColor; public Prop[] properties; public string[] keywords;
     }
-    [Serializable] public class Rend { public bool enabled, enableGPUInstancing = true, applyActiveColorSpace = true; public string renderMode, sortMode, mesh = "builtin:Cube"; public float normalDirection = 1, cameraVelocityScale, velocityScale, lengthScale, minParticleSize, maxParticleSize; public int sortingOrder; public string sortingLayer = "Default"; public float sortingFudge; public string maskInteraction = "None"; public string alignment = "View"; public bool allowRoll = true; public Vector3 pivot, flip; public Mat material, trailMaterial; public bool customStreams, customTrailStreams; public string[] vertexStreams, trailVertexStreams; }
+    [Serializable] public class Rend { public bool enabled, enableGPUInstancing = true, applyActiveColorSpace = true; public string renderMode, sortMode, mesh = "builtin:Cube", meshDistribution = "UniformRandom"; public string[] moreMeshes; public float[] meshWeightings; public float normalDirection = 1, cameraVelocityScale, velocityScale, lengthScale, minParticleSize, maxParticleSize; public int sortingOrder; public string sortingLayer = "Default"; public float sortingFudge; public string maskInteraction = "None"; public string alignment = "View"; public bool allowRoll = true; public Vector3 pivot, flip; public Mat material, trailMaterial; public bool customStreams, customTrailStreams; public string[] vertexStreams, trailVertexStreams; }
     [Serializable] public class Sys
     {
         public string name, path = ""; public int depth; public bool particles = true; public bool active; public Tr transform; public Source source; public Main main; public Emission emission; public Shape shape; public ColorMod colorOverLifetime;

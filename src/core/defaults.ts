@@ -1,6 +1,6 @@
 import { IMAGE_REF } from './textureRef';
 import {
-  ALIGNMENTS, CUSTOM_MODES, DEFAULT_STREAMS, VERTEX_STREAMS, BLEND_MODES, CLIP_CHANNELS, COLOR_MODES, CURVE_MODES, FIELD_SHAPES, FILE_VERSION, GRADIENT_MODES, MESH_SHAPE_TYPES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, MASK_INTERACTIONS, PLAYBACKS, MOTIONS, STOP_ACTIONS, SUB_EMITTER_TYPES, TRIGGER_SHAPES, TRAIL_TEXTURE_MODES,
+  ALIGNMENTS, CUSTOM_MODES, DEFAULT_STREAMS, VERTEX_STREAMS, BLEND_MODES, CLIP_CHANNELS, COLOR_MODES, CURVE_MODES, FIELD_SHAPES, FILE_VERSION, GRADIENT_MODES, MESH_SHAPE_TYPES, NOISE_QUALITIES, MESH_DISTRIBUTIONS, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, MASK_INTERACTIONS, PLAYBACKS, MOTIONS, STOP_ACTIONS, SUB_EMITTER_TYPES, TRIGGER_SHAPES, TRAIL_TEXTURE_MODES,
 } from './types';
 import { BUILTIN_MESHES, OBJ_REF } from './meshes';
 import { getModel, MODEL_REF } from './model';
@@ -137,7 +137,7 @@ export function defaultSystem(name = 'Particle System'): ParticleSystemConfig {
       timeMode: 'Lifetime', fps: 30, speedRange: unit(), frameOverTime: curve(linearKeys(0, 1)), startFrame: constant(0), cycleCount: 1,
     },
     renderer: {
-      enabled: true, renderMode: 'Billboard', mesh: 'builtin:Cube', cameraVelocityScale: 0, velocityScale: 0, lengthScale: 2, sortMode: 'None', sortingLayer: 'Default', sortingOrder: 0, sortingFudge: 0, maskInteraction: 'None',
+      enabled: true, renderMode: 'Billboard', mesh: 'builtin:Cube', moreMeshes: [], meshDistribution: 'UniformRandom', meshWeightings: [1, 1, 1, 1], cameraVelocityScale: 0, velocityScale: 0, lengthScale: 2, sortMode: 'None', sortingLayer: 'Default', sortingOrder: 0, sortingFudge: 0, maskInteraction: 'None',
       alignment: 'View', allowRoll: true, normalDirection: 1, pivot: { x: 0, y: 0, z: 0 }, flip: { x: 0, y: 0, z: 0 }, minParticleSize: 0, maxParticleSize: 0.5,
       enableGPUInstancing: true, applyActiveColorSpace: true, customStreams: false, vertexStreams: [...DEFAULT_STREAMS], customTrailStreams: false, trailVertexStreams: [...DEFAULT_STREAMS], trailMaterial: defaultMaterial(''),
       material: defaultMaterial('builtin:Default-Particle'),
@@ -161,7 +161,7 @@ export function emptyNode(name = 'GameObject'): ParticleSystemConfig {
 
 const KILL = ['Ignore', 'Kill'];
 const ENUMS: Record<string, readonly string[]> = {
-  shapeType: SHAPE_TYPES, renderMode: RENDER_MODES, sortMode: SORT_MODES, blendingMode: BLEND_MODES, colorMode: COLOR_MODES,
+  shapeType: SHAPE_TYPES, renderMode: RENDER_MODES, meshDistribution: MESH_DISTRIBUTIONS, sortMode: SORT_MODES, blendingMode: BLEND_MODES, colorMode: COLOR_MODES,
   simulationSpace: ['Local', 'World'], coneEmitFrom: ['Base', 'Volume'], boxEmitFrom: ['Volume', 'Shell', 'Edge'],
   sheetMode: ['Grid', 'Sprites'], maskInteraction: MASK_INTERACTIONS, animation: ['WholeSheet', 'SingleRow'], rowMode: ['Custom', 'Random'], timeMode: ['Lifetime', 'Speed', 'FPS'], space: ['Local', 'World'], quality: NOISE_QUALITIES, ringBufferMode: RING_BUFFER_MODES, stopAction: STOP_ACTIONS, textureMode: TRAIL_TEXTURE_MODES,
   surfaceType: ['Opaque', 'Transparent'], renderFace: ['Front', 'Back', 'Both'],
@@ -235,7 +235,7 @@ function merge(def: unknown, src: unknown, name = ''): unknown {
   if (name === 'properties') return Array.isArray(src) ? src.filter(isObj).filter(p => typeof p.name === 'string' && /^\w{1,200}$/.test(p.name)).slice(0, 1000).map((p): MaterialProperty => ({
     name: p.name as string, value: Array.isArray(p.value) && p.value.length ? p.value.slice(0, 4).map(v => num(v, 0)) : [0], texture: merge('', p.texture, 'baseMap') as string, linear: p.linear === true })) : def;
   if (name === 'bursts') return Array.isArray(src) ? src.slice(0, 64).map((b) => merge(defaultBurst(), b)) : def;
-  if (name === 'sprites') return Array.isArray(src) ? src.slice(0, 256).map((p, i) => { const s = merge(defaultSprite(`Sprite ${i + 1}`), p) as SheetSprite, whole = (v: number, least: number) => Math.min(16384, Math.max(least, Math.round(v))); return { ...s, name: s.name.slice(0, 80), x: whole(s.x, 0), y: whole(s.y, 0), width: whole(s.width, 1), height: whole(s.height, 1) }; }) : def;
+  if (name === 'sprites') return Array.isArray(src) ? src.slice(0, 256).map((p, i) => { const s = merge(defaultSprite(`Sprite ${i + 1}`), p) as SheetSprite, within = (v: number, least: number) => Math.min(16384, Math.max(least, v)); return { ...s, name: s.name.slice(0, 80), x: within(s.x, 0), y: within(s.y, 0), width: within(s.width, 1), height: within(s.height, 1) }; }) : def;
   if (name === 'planes') return Array.isArray(src) ? src.slice(0, 6).map((p) => merge(defaultPlane(), p)) : def;
   // Its shapes are not those of a force field.
   if (name === 'colliders') return Array.isArray(src) ? src.slice(0, 6).map((p) => { const own = isObj(p) ? p : {}, c = merge(defaultCollider(), { ...own, shape: 'Sphere' }) as TriggerCollider; c.shape = choice(TRIGGER_SHAPES, own.shape, 'Sphere', 'Trigger 的 Collider'); return c; }) : def;
@@ -245,6 +245,8 @@ function merge(def: unknown, src: unknown, name = ''): unknown {
   if (name === 'motions') return Array.isArray(src) ? src.slice(0, 32).map(p => merge({ clip: '', threshold: 0 }, p, 'motionItem')).map((p, i) => ({ ...(p as Obj), threshold: num((src[i] as Obj | null)?.threshold, 0) })) : def;
   if (name === 'shapeWeights') return Array.isArray(src) ? src.filter(isObj).filter(p => typeof p.name === 'string').slice(0, 1000).map(p => ({ name: p.name, weight: Math.min(1000, Math.max(-1000, num(p.weight, 0))) })) : def;
   if (name === 'mesh') return typeof src === 'string' && (OBJ_REF.test(src) || BUILTIN_MESHES.some((n) => src === `builtin:${n}`)) ? src : (src && problem(`Mesh 無法讀取（${String(src).slice(0, 40)}…），改用 ${String(def)}`), def);
+  if (name === 'moreMeshes') return Array.isArray(src) ? src.slice(0, 3).map(m => merge('builtin:Cube', m, 'mesh')) : def;
+  if (name === 'meshWeightings') return (def as number[]).map((d, i) => Math.min(1e6, Math.max(0, num(Array.isArray(src) ? src[i] : d, d))));
   if (name === 'model') return typeof src === 'string' && MODEL_REF.test(src) ? src : def;
   if (name === 'baseMap' || name === 'sprite' || name === 'spriteSheet' || name === 'emissionMap' || name === 'texture' || name === 'normalMap' || name === 'specularMap') {
     const ok = typeof src === 'string' && (/^(|builtin:[\w -]+|pixelfx:[\w-]+\/[\w-]+)$/.test(src) || IMAGE_REF.test(src));
@@ -255,6 +257,7 @@ function merge(def: unknown, src: unknown, name = ''): unknown {
     const out: Obj = {};
     if (name === 'flip') { const f = isObj(src) ? src : {}; return { x: clampField('probability', num(f.x, 0)), y: clampField('probability', num(f.y, 0)), z: clampField('probability', num(f.z, 0)) }; }
     for (const k of Object.keys(def)) out[k] = isObj(src) && k in src ? merge(def[k], src[k], k) : def[k];
+    if (name === 'transform' && isObj(src) && isObj(src.exact)) { const { of, turn } = merge({ of: { x: 0, y: 0, z: 0 }, turn: { x: 0, y: 0, z: 0, w: 0 } }, src.exact) as NonNullable<ParticleSystemConfig['transform']['exact']>; if (Math.hypot(turn.x, turn.y, turn.z, turn.w) > 0.5) out.exact = { of, turn }; }
     const given = isObj(src) ? src.mode : undefined;
     if ('constantMax' in def) out.mode = choice(CURVE_MODES, given, 'Constant', `${name} 的曲線模式`);
     if (name === 'inheritVelocity') out.mode = choice(['Initial', 'Current'], given, 'Initial', 'Inherit Velocity 的 Mode');
@@ -329,4 +332,4 @@ const spriteOf = (o: SourceConfig) => ((o.kind === 'SpriteRenderer' || o.kind ==
 /** The pictures that the simulation itself has to read: of the place where particles are born. */
 export const shapeMap = ({ particles, source, shape: s, textureSheetAnimation: t }: ParticleSystemConfig): string[] => (!particles ? spriteOf(source) : [...sheetOf(t), ...(s.enabled ? [s.texture, s.shapeType === 'Sprite' ? s.sprite : ''].filter(Boolean) : [])]);
 /** Every mesh a system draws or emits from. */
-export const meshes = ({ particles, source: o, shape: s, renderer: r }: ParticleSystemConfig): string[] => !particles ? (o.kind === 'MeshRenderer' ? [o.mesh] : []) : [...(r.renderMode === 'Mesh' ? [r.mesh] : []), ...(s.enabled && s.shapeType === 'Mesh' ? [s.mesh] : [])];
+export const meshes = ({ particles, source: o, shape: s, renderer: r }: ParticleSystemConfig): string[] => !particles ? (o.kind === 'MeshRenderer' ? [o.mesh] : []) : [...(r.renderMode === 'Mesh' ? [r.mesh, ...r.moreMeshes] : []), ...(s.enabled && s.shapeType === 'Mesh' ? [s.mesh] : [])];

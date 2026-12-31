@@ -9,7 +9,7 @@ namespace ParticleWeb
     /// <summary>
     /// What all particles of some systems are like, step after step. Little endian, 4 bytes for each number. For every step and system:
     /// where the space of its particles is (position 3, rotation 4, lossy scale 3, matrix 9 by rows), middle of its bounds 3, active, number of particles, of extras, of trail points, of trails;
-    /// 20 for each particle, see Add; 31 of extras for each, see Extras; where each trail ends; 9 for each point of the trails.
+    /// 20 for each particle, see Add, the last of them which mesh it is + 1, or 0 if there is only one; 31 of extras for each, see Extras; where each trail ends; 9 for each point of the trails.
     /// </summary>
     class ParticleTape : IDisposable
     {
@@ -51,13 +51,13 @@ namespace ParticleWeb
             Put(t.position); to.Write(q.x); to.Write(q.y); to.Write(q.z); to.Write(q.w); Put(t.lossyScale);
             for (int i = 0; i < 3; i++) for (int k = 0; k < 3; k++) to.Write(m[i, k]);
             Put(r.bounds.center); to.Write(on ? 1 : 0); to.Write(n); to.Write(extras == null ? 0 : n); to.Write(points.Count / 9); to.Write(ends.Count);
-            var over = p.velocityOverLifetime; bool changes = over.enabled;
+            var over = p.velocityOverLifetime; bool changes = over.enabled, several = r.renderMode == ParticleSystemRenderMode.Mesh && r.meshCount > 1;
             for (int i = 0; i < n; i++)
             {
                 var a = list[i]; Color32 c = a.GetCurrentColor(p);
                 Put(a.position); Put(a.totalVelocity * (changes ? over.speedModifier.Evaluate(1 - a.remainingLifetime / a.startLifetime, 0.5f) : 1));
                 Put(a.rotation3D); Put(a.axisOfRotation); Put(a.GetCurrentSize3D(p));
-                to.Write(c.r | (uint)c.g << 8 | (uint)c.b << 16 | (uint)c.a << 24); to.Write(a.remainingLifetime); to.Write(a.startLifetime); to.Write(a.randomSeed); to.Write(0);
+                to.Write(c.r | (uint)c.g << 8 | (uint)c.b << 16 | (uint)c.a << 24); to.Write(a.remainingLifetime); to.Write(a.startLifetime); to.Write(a.randomSeed); to.Write(several ? a.GetMeshIndex(p) + 1 : 0);
             }
             if (extras != null) foreach (var v in extras) to.Write(v);
             foreach (var e in ends) to.Write(e);

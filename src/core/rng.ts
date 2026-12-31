@@ -52,6 +52,17 @@ export function particleRandom(seed: number, salt: number): number {
   return from.next();
 }
 
+/** Measured: which of `n` meshes a particle gets. By turns of one number of 32 bits, or by weight with that number as a share. */
+export function meshIndex(seed: number, n: number, weights: readonly number[] | null): number {
+  if (n < 2) return 0;
+  const bits = new Xorshift(seed + 0xbc524e5f).bits();
+  if (!weights) return bits % n;
+  let all = 0, upTo = 0, k = 0;
+  for (let i = 0; i < n; i++) all += weights[i];
+  while (k < n - 1 && share(bits) * all > (upTo += weights[k])) k++;
+  return k;
+}
+
 export const newSeed = () => (Math.random() * 0xffffffff) >>> 0;
 
 // Salts keep each module's per-particle random independent.

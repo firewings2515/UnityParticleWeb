@@ -2,12 +2,12 @@ import type { Color, MinMaxCurve, ParticleSystemConfig, Range, SimSpace, SubEmit
 import { evalMinMax, evalMinMaxGradient, maxOf } from './curve';
 import { predictable, predictedBounds } from './bounds';
 import { meshSize } from './meshes';
-import { placeAlone, spaceOf, subTarget, type Placement, type Space } from './hierarchy';
+import { placeAlone, spaceOf, subTarget, turnOf, type Placement, type Space } from './hierarchy';
 import { FROM_RENDERER, noOutlet, outletOf, ownSurface, sourceIndex, spriteMesh, type Outlet, type Surface } from './surface';
 import { apply, conj, lookRotation, matMul, mul, normalize, quatEuler, rotate, turnScale, type Mat3 } from './math';
 import { push } from './forceField';
 import { curl } from './noise';
-import { Lanes, particleRandom, Salt, Xorshift, type Draws } from './rng';
+import { Lanes, meshIndex, particleRandom, Salt, Xorshift, type Draws } from './rng';
 import { addLine, extend, shorten, startTrail, trailLifetime, trailPoints, travelledBy, type Head, type Lines, type Trail } from './trails';
 import { sampleShape, type Sample, type Turn } from './shape';
 import { touches } from './trigger';
@@ -52,7 +52,7 @@ export interface InstanceBuffers {
   /** size, rotation (radians), frame, next frame */
   misc: Float32Array;
   color: Float32Array;
-  /** height, rotation about x and y (radians), mirrored: 1 along x + 2 along y + 4 along z */
+  /** height, rotation about x and y (radians), mirrored: 1 along x + 2 along y + 4 along z, + 8 times which mesh */
   extra: Float32Array;
   /** Only for meshes: axis of rotation, depth */
   mesh: Float32Array;
@@ -299,6 +299,7 @@ export class ParticleSim {
           this.opening = false;
         }
         this.exact = false;
+        this.shapeLanes.level();
         this.lost = 0;
         // Measured: next to nothing is dropped, and ages come from the time since birth, not from adding up steps.
         this.rest = left[steps] < LEAST ? 0 : left[steps];
@@ -539,6 +540,15 @@ export class ParticleSim {
 
   /** What its shader gets as StableRandom, one of four. */
   protected stable(i: number, k: number): number { return particleRandom(this.seeds[i], Salt.Stable + k); }
+  /** Whether every axis has an angle of its own; a mesh without turns around one axis. */
+  static angled({ main, shape, rotationOverLifetime: over, rotationBySpeed: by }: ParticleSystemConfig): boolean {
+    return shape.enabled && shape.alignToDirection || main.startRotation3D || over.enabled && over.separateAxes || by.enabled && by.separateAxes;
+  }
+  /** Which of the meshes it is. */
+  protected meshOf(i: number): number {
+    const r = this.cfg.renderer;
+    return r.renderMode === 'Mesh' && r.moreMeshes.length ? meshIndex(this.seeds[i], r.moreMeshes.length + 1, r.meshDistribution === 'NonUniformRandom' ? r.meshWeightings : null) : 0;
+  }
   /** 1 if it is mirrored along x + 2 along y + 4 along z. */
   protected mirrored(i: number, flip: Vec3): number {
     const seed = this.seeds[i];
@@ -836,12 +846,21 @@ export class ParticleSim {
     this.accumulator = left;
     births.push(...along.slice(0, this.birthLimit - births.length));
     let tail = past + length;
+    const rates = births.length;
     spans.forEach(([a, b], k) => {
       tail = Math.max(past, tail - (b - a));
       for (const x of e.bursts) this.burst(births, x, a, b, tail, dt, end, cycle + k > 0);
     });
 
-    const n = births.length;
+    // Measured: prewarming draws each burst on its own, before what the rates give.
+    // Measured: all bursts of a step count as born with the last of them.
+    for (let k = rates; k < births.length; k++) births[k].late = births[births.length - 1].late;
+    if (this.exact && births.length > rates && rates) { this.add(births.splice(rates), end, dt, rate); this.add(births, end, dt, rate); } else this.add(births, end, dt, rate);
+  }
+
+  /** Has everything in `births` be born at once. */
+  private add(births: Birth[], end: number, dt: number, rate: number) {
+    const n = births.length, duration = f32(this.cfg.main.duration);
     // Measured: vertices go by the order of birth in the step, not by the place that a particle gets.
     const places = this.places(n), drawn = this.draw(births, places.length, end / duration, j => {
       // Along an arc, a burst is spaced like Rate over Time, as far as the step reaches back.
@@ -924,7 +943,7 @@ export class ParticleSim {
       const { matrix: m } = this.space, v = normalize(source.velocity), s = Math.abs(m[2] * v.x + m[5] * v.y + m[8] * v.z);
       const up = { x: m[2] + (m[1] - m[2]) * s, y: m[5] + (m[4] - m[5]) * s, z: m[8] + (m[7] - m[8]) * s };
       const scale = matMul(turnScale(conj(this.home.rotation), { x: 1, y: 1, z: 1 }), m);
-      this.origin = { source, pace: source.velocity, cfg, matrix: turnScale(mul(lookRotation(source.velocity, up), quatEuler(c.transform.rotation)), { x: scale[0], y: scale[4], z: scale[8] }) };
+      this.origin = { source, pace: source.velocity, cfg, matrix: turnScale(mul(lookRotation(source.velocity, up), turnOf(c.transform)), { x: scale[0], y: scale[4], z: scale[8] }) };
       const places = this.places(births.length), drawn = this.draw(births, places.length, source.t, j => ({ index: j, of: births.length, arc: this.arc, radius: this.edge }));
       for (const j of places) {
         const count = this.count;
@@ -1012,10 +1031,10 @@ export class ParticleSim {
       const size = l.next(), sizeY = m.startSize3D ? l.next() : none, sizeZ = m.startSize3D ? l.next() : none, rot = l.next(), rotX = m.startRotation3D ? l.next() : none, rotY = m.startRotation3D ? l.next() : none, color = l.next();
       // Measured: the ones left out make room for those that only fill up a later four.
       for (let k = 0; k < 4 && born < n; k++, born++) {
-        const at = turn(g + k), place = sampleShape(c.shape, this.shapeLanes.each[k], { ...at, vertex: this.vertex + at.index }, this.surface);
+        const at = turn(g + k), place = sampleShape(c.shape, this.shapeLanes.each[this.exact ? this.count + born & 3 : k], { ...at, vertex: this.vertex + at.index }, this.surface);
         out.push(place && { seed: seeds[k], life: life[k], size: [size[k], sizeY[k], sizeZ[k]], rot: [rotX[k], rotY[k], rot[k]], color: color[k], place });
       }
-      this.shapeLanes.level();
+      if (!this.exact) this.shapeLanes.level();
     }
     if (this.exact) this.lost += n - born;
     return out;
@@ -1061,8 +1080,9 @@ export class ParticleSim {
 
     const { inverse, shape: k } = this.space, matrix = from ? from.matrix : this.space.matrix, e = from ? from.source.position : this.emitter;
     let p: Vec3 = { x: pos.x * k.x, y: pos.y * k.y, z: pos.z * k.z }, v: Vec3 = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };
+    let spot = p;
     if (m.simulationSpace === 'World') {
-      p = apply(matrix, p);
+      spot = p = apply(matrix, p);
       v = apply(matrix, v);
       // Measured: without a shape the scale only changes the direction.
       if (!c.shape.enabled) { const n = Math.hypot(v.x, v.y, v.z); if (n > 0) { const s = Math.abs(speed) / n; v = { x: v.x * s, y: v.y * s, z: v.z * s }; } }
@@ -1096,9 +1116,9 @@ export class ParticleSim {
     d[o + SIZEY] = height; d[o + ROTX] = rx * flip + ax; d[o + ROTY] = ry * flip + ay;
     d[o + SIZEZ] = depth; d[o + GROWX] = d[o + GROWY] = 1;
     d[o + OUT] = d[o + WITHIN] = 0;
-    // What a mesh turns around: across its way, and never the way itself.
-    const across = c.shape.enabled ? Math.hypot(dir.x, dir.y) : 0;
-    if (across > 0.003) { d[o + KX] = -dir.y / across; d[o + KY] = dir.x / across; d[o + KZ] = 0; } else { d[o + KX] = 0; d[o + KY] = c.shape.enabled ? 1 : 0; d[o + KZ] = c.shape.enabled ? 0 : 1; }
+    // What a mesh turns around, measured: across its way as seen from ahead; across the way to it from the emitter if that is too short, and up if both are. Without a shape, and from a rectangle, it is always the way ahead.
+    const ahead = Math.hypot(dir.x, dir.y) * (place.reach ?? 1) >= 0.1, side = ahead ? dir : spot, turns = c.shape.enabled && c.shape.shapeType !== 'Rectangle', across = turns ? Math.hypot(side.x, side.y) : 0;
+    if (across >= (ahead ? 1e-9 : 0.1)) { d[o + KX] = -side.y / across; d[o + KY] = side.x / across; d[o + KZ] = 0; } else { d[o + KX] = 0; d[o + KY] = turns ? 1 : 0; d[o + KZ] = turns ? 0 : 1; }
     d[o + EX] = pace.x; d[o + EY] = pace.y; d[o + EZ] = pace.z;
     if (c.trails.enabled && c.trails.mode === 'Particles' && particleRandom(this.seeds[i], Salt.TrailRatio) < c.trails.ratio) this.trails.set(this.seeds[i], startTrail(this.trailSpace(m.simulationSpace === 'World' ? { x: p.x + pace.x * late, y: p.y + pace.y * late, z: p.z + pace.z * late } : p), this.now));
     this.integrate(i, late, true);
@@ -1162,7 +1182,7 @@ export class ParticleSim {
       out.velocity[k3] = v.x; out.velocity[k3 + 1] = v.y; out.velocity[k3 + 2] = v.z;
       out.misc[k4] = Math.max(0, size); out.misc[k4 + 1] = d[o + ROT]; out.misc[k4 + 2] = f[0]; out.misc[k4 + 3] = f[1];
       out.extra[k4] = Math.max(0, height); out.extra[k4 + 1] = d[o + ROTX]; out.extra[k4 + 2] = d[o + ROTY];
-      out.extra[k4 + 3] = this.mirrored(i, flip);
+      out.extra[k4 + 3] = this.mirrored(i, flip) + 8 * this.meshOf(i);
       out.mesh[k4] = axes ? d[o + KX] : 0; out.mesh[k4 + 1] = axes ? d[o + KY] : 0; out.mesh[k4 + 2] = axes ? d[o + KZ] : 1; out.mesh[k4 + 3] = Math.max(0, depth);
       if (out.life.length) {
         const past = d[o + DEAD] ? 1 : Math.min(1, Math.max(0, t - this.lag / d[o + LIFE]));

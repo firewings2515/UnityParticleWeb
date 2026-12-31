@@ -18,6 +18,7 @@ export const FIELD_SHAPES = ['Sphere', 'Hemisphere', 'Cylinder', 'Box'] as const
 /** How places along an arc or an edge follow each other. */
 export const SPREAD_MODES = ['Random', 'Loop', 'PingPong', 'BurstSpread'] as const;
 export const ALIGNMENTS = ['View', 'World', 'Local', 'Facing', 'Velocity'] as const;
+export const MESH_DISTRIBUTIONS = ['UniformRandom', 'NonUniformRandom'] as const;
 export const RENDER_MODES = ['Billboard', 'Stretch', 'HorizontalBillboard', 'VerticalBillboard', 'Mesh', 'None'] as const;
 export const SORT_MODES = ['None', 'Distance', 'OldestInFront', 'YoungestInFront', 'Depth'] as const;
 export const BLEND_MODES = ['Alpha', 'Premultiply', 'Additive', 'Multiply'] as const;
@@ -175,7 +176,7 @@ export interface ParticleSystemConfig {
   particles: boolean;
   active: boolean;
   /** Relative to the parent. */
-  transform: { position: Vec3; rotation: Vec3; scale: Vec3 };
+  transform: { position: Vec3; rotation: Vec3; scale: Vec3; /** The rotation as Unity keeps it, which angles only come close to (0.02° next to 90°). It holds as long as `rotation` is still `of`. */ exact?: { of: Vec3; turn: { x: number; y: number; z: number; w: number } } };
   /** What a node without a particle system shows. */
   source: SourceConfig;
   main: {
@@ -328,6 +329,11 @@ export interface ParticleSystemConfig {
     renderMode: (typeof RENDER_MODES)[number];
     /** "builtin:<name>", see meshes.ts. */
     mesh: string;
+    /** Up to three more, of which every particle gets one. */
+    moreMeshes: string[];
+    meshDistribution: (typeof MESH_DISTRIBUTIONS)[number];
+    /** How likely each of the meshes is with NonUniformRandom. */
+    meshWeightings: number[];
     /** Of the camera, for stretched billboards. Only Unity moves its camera while an effect plays. */
     cameraVelocityScale: number;
     velocityScale: number;
