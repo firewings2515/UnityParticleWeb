@@ -15,7 +15,7 @@ namespace ParticleWeb
     public static class Importer
     {
         public const string Format = "unity-particle-web";
-        public const int Version = 9;
+        public const int Version = 10;
         const string Root = "Assets/ParticleWeb";
         const string Title = "Particle Web";
 

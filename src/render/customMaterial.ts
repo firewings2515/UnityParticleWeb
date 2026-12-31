@@ -57,8 +57,8 @@ function vertexOf(t: Translated, streams: readonly VertexStream[], trail: boolea
   const has = (s: VertexStream) => streams.includes(s), numbers = streams.flatMap(s => (trail ? TRAIL_PARTS : PARTS)[s]), sets: string[] = [];
   // What is missing in a set of numbers is 0, 0, 0, 1; a set that is missing altogether is the one before it. With none at all everything is 0.
   for (let i = 0; i < 8; i++) sets.push(`hz_uv[${i}] = ${i * 4 < numbers.length ? `vec4(${[0, 1, 2, 3].map(k => numbers[i * 4 + k] ?? (k === 3 ? '1.0' : '0.0')).join(', ')})` : i ? `hz_uv[${i - 1}]` : 'vec4(0.0)'};`);
-  // Of a system that does not name what it sends, a mesh brings its further sets along all the same (measured).
-  if (kept) for (let i = 1; i < 4; i++) if (kept & 1 << i) sets[i] = `hz_uv[${i}] = uMode == 4 ? vec4(tileUv(${['', 'iSets.xy', 'iSets.zw', 'iMore.xy'][i]}, iMisc.w), 0.0, 1.0) : hz_uv[${i - 1}];`;
+  // Of a system that does not name what it sends, a mesh brings its further sets along all the same, and behind the second how far the sheet is (measured).
+  if (kept) for (let i = 1; i < 4; i++) if (kept & 1 << i) sets[i] = `hz_uv[${i}] = uMode == 4 ? vec4(tileUv(${['', 'iSets.xy', 'iSets.zw', 'iMore.xy'][i]}, iMisc.w), ${i === 1 ? 'vBlend, iLife.z' : '0.0, 1.0'}) : hz_uv[${i - 1}];`;
   const own = (trail ? trailShader : vertexShader).replace(/^out /gm, '').replace('void main()', 'void hz_particle()');
   return `${trail ? '' : `#define OWN_SHADER true\n#define BYTES ${!instanced}\n`}${own}
 ${trail ? 'in vec3 tCenter, tNext, tPrevious, tLine, tAlong;' : 'in vec4 iCustom1, iCustom2, iRandom;\nin vec3 iLife;\nvec3 hz_axis() { return iMesh.xyz; }'}

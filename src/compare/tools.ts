@@ -30,15 +30,18 @@ const leaf = (path: string) => path.replace(/^.*(?<!\\)\//, '').replace(/#\d+$/,
 
 export interface Heat { /** Share of all pixels that differ by more than LIMIT. */ over: number; mean: number;
   /** The same as a share of those that show anything on either side, without which a small effect always looks right. Null without a plain background. */ drawn: number | null;
-  /** How many show anything, as shares of all: in `a` and in `b`. */ areaA: number; areaB: number }
+  /** How many show anything, as shares of all: in `a` and in `b`. */ areaA: number; areaB: number;
+  /** By how much `b` is redder, greener and bluer than `a` on average where both show something, and how much of all that shows does so on one side only. */ shift: [number, number, number] | null; alone: number }
 /** Turns `a` into a map of how far it is from `b`: black where equal, blue up to LIMIT, then green, yellow and red. */
 export function heatMap(a: Uint8ClampedArray, b: Uint8ClampedArray, background = ''): Heat {
   const bg = background && [1, 3, 5].map(i => parseInt(background.slice(i, i + 2), 16));
-  let over = 0, sum = 0, areaA = 0, areaB = 0, either = 0;
+  let over = 0, sum = 0, areaA = 0, areaB = 0, either = 0, both = 0;
+  const shift: [number, number, number] = [0, 0, 0];
   const shows = (p: Uint8ClampedArray, i: number) => +(bg !== '' && Math.max(Math.abs(p[i] - bg[0]), Math.abs(p[i + 1] - bg[1]), Math.abs(p[i + 2] - bg[2])) > LIMIT);
   for (let i = 0; i < a.length; i += 4) {
     const r = Math.abs(a[i] - b[i]), g = Math.abs(a[i + 1] - b[i + 1]), l = Math.abs(a[i + 2] - b[i + 2]), d = Math.max(r, g, l);
     const inA = shows(a, i), inB = shows(b, i);
+    if (inA && inB) { both++; for (let k = 0; k < 3; k++) shift[k] += b[i + k] - a[i + k]; }
     areaA += inA; areaB += inB; either += inA | inB || +(d > LIMIT);
     sum += r + g + l;
     if (d <= LIMIT) { a[i] = a[i + 1] = 0; a[i + 2] = d * 12; }
@@ -50,7 +53,7 @@ export function heatMap(a: Uint8ClampedArray, b: Uint8ClampedArray, background =
     a[i + 3] = 255;
   }
   const pixels = Math.max(1, a.length / 4);
-  return { over: over / pixels, mean: sum / pixels / 3, drawn: bg === '' ? null : either ? over / either : 0, areaA: areaA / pixels, areaB: areaB / pixels };
+  return { over: over / pixels, mean: sum / pixels / 3, drawn: bg === '' ? null : either ? over / either : 0, areaA: areaA / pixels, areaB: areaB / pixels, shift: both ? shift.map(v => v / both) as [number, number, number] : null, alone: either ? (areaA + areaB - 2 * both) / either : 0 };
 }
 
 /** The edges of a mesh's bounds, as thin bars that stay inside: it has the same bounds, so a pivot moves it as it does the mesh. */

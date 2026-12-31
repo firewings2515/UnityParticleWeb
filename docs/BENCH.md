@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**2185 個案例中 2174 個一致**，其餘 11 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過（網格頂點資料與邊緣光的五百多個案例另用 `UNITY_ARGS=-force-d3d11` 比對過 D3D11），2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**2473 個案例中 2462 個一致**，其餘 11 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過（網格頂點資料與邊緣光的八百多個案例另用 `UNITY_ARGS=-force-d3d11` 比對過 D3D11），2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -226,6 +226,7 @@ Unity 的 Tight 外框由內部演算法產生，沒有公開規則。網頁用�
 | 預設資料 | Position、Normal、Color、UV；拖尾也一樣 |
 | TEXCOORD 沒填滿 | 缺的 z 是 0、w 是 1。整組都沒有時，讀到的是前一組的內容 |
 | 沒有加入的資料 | Normal 是 (0,0,1)、Tangent 是 (1,0,0,1)、Color 是白色。一個 TEXCOORD 都沒加時，所有 UV 都是 0，而且 Billboard 不會畫出來。Mesh 粒子只有在 Custom Vertex Streams 關閉時才帶網格自己的切線；開啟而沒加 Tangent 時，一律是 (1,0,0,1) |
+| Custom Vertex Streams 關閉 | Unity 仍留著之前的清單，`GetActiveVertexStreams()` 也會回傳，但完全不使用：照樣送法線與網格自己的切線。真正的開關只在序列化資料的 `m_UseCustomVertexStreams` |
 | 網格沒有法線 | shader 讀到世界空間的 (0,0,1)，不隨粒子旋轉，Unity 不會補算平滑法線 |
 | 網格沒有切線 | Custom Vertex Streams 關閉時是 (1,0,0,1)；開啟並加了 Tangent 時是 (0,0,0,0) |
 | 網格的頂點色 | 乘上粒子顏色。沒有使用 GPU Instancing 時，相乘後變成 8 位元：Linear 顏色無條件捨去，關閉 Apply Active Color Space 時四捨五入。浮點數格式的頂點色會被 Unity 當成位元組誤讀，網頁不模擬 |
@@ -234,7 +235,7 @@ Unity 的 Tight 外框由內部演算法產生，沒有公開規則。網頁用�
 | GPU Instancing | Pass 寫了 `#pragma instancing_options procedural:…`、用 Mesh 模式、Renderer 的 Enable Mesh GPU Instancing 開啟（預設）時，頂點、法線、切線是網格自己的，物件空間是每顆粒子的，含大小、旋轉與 Pivot |
 | Center、Size | Center 是世界座標；Size 是粒子自己的大小，不含物件縮放 |
 | AnimFrame | 影格編號加上混合比例，例如 1.9998 |
-| Mesh 的第二到第四組 UV | 沒有時用第一組。Texture Sheet 的格子也會套用。Billboard 的第三、四組 Unity 沒有填值，網頁給 0，不比對。內建 Cube、Sphere、Capsule、Cylinder 有光照貼圖用的第二組 |
+| Mesh 的第二到第四組 UV | 沒有時用第一組。Texture Sheet 的格子也會套用。Custom Vertex Streams 關閉而網格有第二組 UV 時，UV2 的第 3 個數是兩格之間的混合比例，第 4 個數是目前的格數（含小數）。Billboard 的第三、四組 Unity 沒有填值，網頁給 0，不比對。內建 Cube、Sphere、Capsule、Cylinder 有光照貼圖用的第二組 |
 | Frame over Time、Start Frame | 數值最多是 0.9999，所以剛好在交界時還是前一格 |
 | 粒子顏色 | 漸層與 sRGB 轉 Linear 都只有 8 位元精度，捨入方式也照著做；腳本讀到的 `GetCurrentColor` 會差 1～2 |
 | 材質的 Color | 轉成 Linear；大於 1 的部分用 2.2 次方。標記 `[HDR]` 的顏色與 Vector 不轉換 |
