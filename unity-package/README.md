@@ -27,7 +27,7 @@ List<string> notes = ParticleWeb.Exporter.Export(gameObject, "C:/fire.json");
 ```
 
 - 傳回值和 Console 會列出網頁做不到的設定，檔案裡也有一份，網頁開啟時會顯示。
-- 貼圖讀的是 Unity 匯入後的結果，不是原始檔案，所以 Alpha From Gray Scale、壓縮、Max Size、sRGB、Normal Map 都和 Unity 畫面用的相同；Wrap、Filter 與 Mipmap 一起帶過去。
+- 貼圖讀的是 Unity 匯入後的結果，不是原始檔案，所以 Alpha From Gray Scale、壓縮、Max Size、sRGB、Normal Map 都和 Unity 畫面用的相同；Wrap、Filter、Mipmap 與 Aniso Level 一起帶過去，壓縮貼圖也帶每一層 Mipmap。Aniso Level 會算進匯出當下的畫質等級，所以匯出與錄製請用同一個畫質等級。
 - 自訂 shader 會連同它引用的檔案寫進 JSON（不含 Unity 自己的套件）。**檔案含有專案的 shader、貼圖和網格，請留在自己的電腦，不要放進版控。**
 - 不匯出：角色模型與動畫、腳本、Lights、World 碰撞、Material Property Block、Shader Graph、Cubemap 等 2D 以外的貼圖、第五組以後的網格 UV。
 - 網格的法線、切線、頂點色與第二到第四組 UV 存在特效檔裡。用舊版匯出的檔案沒有這些資料，要重新匯出，只重新錄製不夠。

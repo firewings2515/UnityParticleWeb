@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**2473 個案例中 2462 個一致**，其餘 11 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過（網格頂點資料與邊緣光的八百多個案例另用 `UNITY_ARGS=-force-d3d11` 比對過 D3D11），2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**2515 個案例中 2504 個一致**，其餘 11 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過（網格頂點資料與邊緣光的八百多個案例另用 `UNITY_ARGS=-force-d3d11` 比對過 D3D11），2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -54,6 +54,8 @@ npm run bench:tapes
 沒有亂數的粒子數也存在 `tests/fixtures/unityCounts.json`，單元測試每次都會比，不需要 Unity。
 
 「改用 Unity 的壽命」依出生時刻配對，誤差在 1/240 秒內才算同一顆，作法見 `src/compare/births.ts`。這證明發射時機、Prewarm 與死亡時機都和 Unity 相同，剩下的差別只有亂數序列。比對頁使用同一套方法，每層列出：60 Hz 模擬步中原本不同幾步、套用 Unity 的壽命後還不同幾步、最早不同的步、最大差、哪一邊有幾次出生配不到對、幾個壽命超出設定範圍。畫面影格是另一欄：影格只是抽樣，兩格之間的差異不會顯示在那裡。
+
+比對頁的「粒子數值」另外判斷位置、速度、大小、旋轉、顏色：網頁換 16 個 Seed 重跑，換了也不變、卻和 Unity 不同的，就是模擬的誤差；會變的，看 Unity 的值是否落在範圍內。`node scripts/check-numbers.mjs <案例>` 用答案已知的錄製檔檢查這個判斷，約 52,000 項裡誤報 1 項。
 
 ### 比較速度
 
@@ -122,7 +124,9 @@ npm run bench:speed -- d5207f9
 | Randomize Position | 各軸獨立，範圍是方塊不是球 |
 | Cone Volume | 長度沿發射方向計算 |
 | Apply Active Color Space | 開啟（預設）時，粒子顏色先從 sRGB 轉成 Linear 再交給 shader；關閉時原樣交給 shader，所以較亮。粒子、Mesh 與拖尾都受影響，Custom Data 的 Color 不受影響 |
-| 貼圖 | 匯入預設值是 Repeat、Bilinear（mipmap 之間不內插）。Wrap U／V、Filter、Mipmap 可以改，寫在貼圖的 `data:` 網址裡，例如 `data:image/png;wrapu=clamp;filter=point;mips=0;base64,…` |
+| 貼圖 | 匯入預設值是 Repeat、Bilinear（mipmap 之間不內插）。Wrap U／V、Filter、Mipmap、Aniso Level 可以改，寫在貼圖的 `data:` 網址裡，例如 `data:image/png;wrapu=clamp;filter=point;mips=0;base64,…` |
+| 各向異性過濾 | 專案畫質（Quality > Anisotropic Textures）設為 Forced On 時，每張貼圖至少是 9，更高的保留；Point 不受影響（`shader-aniso-*`）。這是新專案最高畫質等級的預設，匯出工具寫出實際生效的等級，例如 `;aniso=9` |
+| 縮小版（Mipmap） | 壓縮貼圖的每一層各自壓縮，和拿最大的一層再縮小不同。匯出工具把每一層都帶過來，放在 PNG 檔頭後的 `miPs` 區塊，其他程式會略過。沒有壓縮、而且用預設方式產生的貼圖不帶（`shader-packing-*`） |
 
 ### 運動模組
 
@@ -362,7 +366,8 @@ Trails 的 Die with Particles 關閉時：
 - **`weather/storm`（未通過）**：原特效 300 格，單張 4096 貼圖放不下，做成粒子系統時只保留 144 格。用同一張貼圖時，Unity 與網頁一致。
 - **Alpha Clipping 的邊緣**：最大差 83/255，約 1.6% 像素。推測是 Unity 在 MSAA 下使用 alpha-to-coverage，網頁沒有做，未證實。
 - **爆炸類 prefab**：平均差 < 0.2/255，但約 0.2% 像素差異較大，和貼圖重排、抽格有關。
-- **各向異性過濾**：測試固定用貼圖自己的設定。專案畫質若強制開啟，極斜的角度會比網頁清楚。
+- **各向異性過濾加上壓縮貼圖**：顯示卡對 BC 格式的層與層之間有自己的捷徑，網頁用的是解開後的貼圖，所以可能用到不同的混合。刻意畫滿細紋的測試圖，正面看時有 26% 像素超過 8/255（`shader-packing-near-forced-dxt`，只在 `?trip` 比對），斜看與縮小時不到 2%；沒有壓縮時最多差 10/255。結果可能隨顯示卡不同，只在一張 AMD 上測過。
+- **貼圖的 mipMapBias、Mipmap Streaming 與畫質的 Global Mipmap Limit**：匯出工具沒有處理。
 - **Prewarm 加 Start Delay**：用腳本同時設定時，Unity 6 在實測的 300 格內完全不發射。網頁忽略 Start Delay 並正常預熱，匯入工具也把它設成 0，所以結果一致。
 - **錄製「粒子資料」會改變 Unity 的一個值**：錄製要用 `GetParticles`，Unity 之後會把非 Mesh 粒子的 MeshAxisOfRotation 從 (0,0,1) 改成 (0,1,0)。只影響讀取這個值的 shader；回放使用錄下的值，畫面仍然一致，但模擬模式會不同（`stream-axis` 差 13%）。要比對這種 shader 的模擬模式，錄製時請取消「粒子資料」。
 - **拖尾的點距剛好等於 Min Vertex Distance**：受浮點捨入影響，偶爾會早一步或晚一步加點（`sub-trails`）。粒子死亡時若剛好少加或多加最後一點，拖尾會早或晚一個點距的時間消失；例如速度 1、點距 0.2 時是 12 步，這段時間粒子數差 1。

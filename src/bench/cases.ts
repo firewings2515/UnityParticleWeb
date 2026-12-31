@@ -81,6 +81,8 @@ function png(w: number, h: number, pixel: (x: number, y: number) => number[]) {
   return ref;
 }
 /** An F on four differently coloured quarters, so any turn or mirroring shows. */
+/** Fine coloured detail in every size, which packing cannot keep. */
+const BUSY = png(512, 512, (x, y) => { const w = (a: number, b: number, c: number) => Math.sin(x * a + y * b + c + 2 * Math.sin((x - y) * 0.02)); return [128 + 60 * w(0.11, 0.03, 0) + 60 * w(0.5, -0.4, 1), 128 + 60 * w(-0.05, 0.13, 2) + 60 * w(0.3, 0.7, 3), 128 + 60 * w(0.02, 0.02, 4) + 60 * w(0.9, 0.2, 5), 255].map(Math.round) as [number, number, number, number]; });
 const LETTER = png(64, 64, (x, y) => (x >= 18 && x < 26 && y >= 10 && y < 54) || (x >= 18 && x < 46 && y >= 10 && y < 18) || (x >= 18 && x < 40 && y >= 28 && y < 36)
   ? [20, 20, 20, 255] : [x < 32 ? 230 : 90, y < 32 ? 210 : 100, x < 32 ? 90 : 220, 255]);
 /** 16 tiles of different colours: the tile on show can be told from the picture. */
@@ -479,7 +481,7 @@ export function buildCases(): BenchCase[] {
   {
     const lattice = Array.from({ length: 81 }, (_, i) => ((i * 7919 + 13) * 104729 % 1009) / 1009), smooth = (t: number) => t * t * (3 - 2 * t), at = (x: number, y: number) => lattice[(y & 7) * 8 + (x & 7)];
     const NOISE = png(64, 64, (x, y) => { const X = x >> 3, Y = y >> 3, u = smooth((x & 7) / 8), v = smooth((y & 7) / 8), n = Math.round(255 * ((at(X, Y) * (1 - u) + at(X + 1, Y) * u) * (1 - v) + (at(X, Y + 1) * (1 - u) + at(X + 1, Y + 1) * u) * v)); return [n, n, n, 255]; });
-    const own = shaderCases(add, one, () => one(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube' }); axes3(s, 20, 35, 10); s.main.startSize = constant(1.6); Object.assign(s.renderer.material, { surfaceType: 'Opaque', baseMap: LETTER }); }), { LETTER, RAMP, BUMPS, NOISE, SIX }, oblique, views.roll);
+    const own = shaderCases(add, one, () => one(s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube' }); axes3(s, 20, 35, 10); s.main.startSize = constant(1.6); Object.assign(s.renderer.material, { surfaceType: 'Opaque', baseMap: LETTER }); }), { LETTER, BUSY, RAMP, BUMPS, NOISE, SIX }, oblique, views.roll);
     spriteCases(add, one, png, { LETTER, RAMP, RING, TILES, BUMPS, OBJ }, oblique, own);
     viewCases(add, one, { LETTER, RAMP, BUMPS, OBJ }, own);
   }
