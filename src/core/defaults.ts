@@ -139,7 +139,7 @@ export function defaultSystem(name = 'Particle System'): ParticleSystemConfig {
     renderer: {
       enabled: true, renderMode: 'Billboard', mesh: 'builtin:Cube', cameraVelocityScale: 0, velocityScale: 0, lengthScale: 2, sortMode: 'None', sortingLayer: 'Default', sortingOrder: 0, sortingFudge: 0, maskInteraction: 'None',
       alignment: 'View', allowRoll: true, normalDirection: 1, pivot: { x: 0, y: 0, z: 0 }, flip: { x: 0, y: 0, z: 0 }, minParticleSize: 0, maxParticleSize: 0.5,
-      enableGPUInstancing: true, customStreams: false, vertexStreams: [...DEFAULT_STREAMS], customTrailStreams: false, trailVertexStreams: [...DEFAULT_STREAMS], trailMaterial: defaultMaterial(''),
+      enableGPUInstancing: true, applyActiveColorSpace: true, customStreams: false, vertexStreams: [...DEFAULT_STREAMS], customTrailStreams: false, trailVertexStreams: [...DEFAULT_STREAMS], trailMaterial: defaultMaterial(''),
       material: defaultMaterial('builtin:Default-Particle'),
     },
   };

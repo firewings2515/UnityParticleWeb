@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1443 個案例中 1439 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1456 個案例中 1452 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -111,6 +111,7 @@ npm run bench:speed -- d5207f9
 | Randomize Direction | Cone 在自己的角度內隨機，其他形狀在整個球面 |
 | Randomize Position | 各軸獨立，範圍是方塊不是球 |
 | Cone Volume | 長度沿發射方向計算 |
+| Apply Active Color Space | 開啟（預設）時，粒子顏色先從 sRGB 轉成 Linear 再交給 shader；關閉時原樣交給 shader，所以較亮。粒子、Mesh 與拖尾都受影響，Custom Data 的 Color 不受影響 |
 | 貼圖 | 匯入預設值是 Repeat、Bilinear（mipmap 之間不內插）。Wrap U／V、Filter、Mipmap 可以改，寫在貼圖的 `data:` 網址裡，例如 `data:image/png;wrapu=clamp;filter=point;mips=0;base64,…` |
 
 ### 運動模組

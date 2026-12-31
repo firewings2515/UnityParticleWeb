@@ -80,7 +80,7 @@ npm run dev
 
 ## Unity 一致性測試
 
-`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 1439/1443 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
+`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 1452/1456 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
 
 ## 目前支援
 

@@ -351,6 +351,8 @@ export interface ParticleSystemConfig {
     /** Custom Vertex Streams: which ones, in this order. */
     /** "Enable Mesh GPU Instancing". Only shaders made for it notice. */
     enableGPUInstancing: boolean;
+    /** Turns the colours of the particles from sRGB to linear numbers before a shader gets them. */
+    applyActiveColorSpace: boolean;
     customStreams: boolean;
     vertexStreams: VertexStream[];
     /** The same for the trails. */

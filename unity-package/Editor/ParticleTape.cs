@@ -117,7 +117,7 @@ namespace ParticleWeb
         {
             var points = new List<float>();
             r.BakeTrailsMesh(mesh, cam, ParticleSystemBakeMeshOptions.BakePosition | ParticleSystemBakeMeshOptions.BakeRotationAndScale);
-            bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
+            bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear && Builder.ColorSpaceOf(r);
             var at = mesh.vertices; var uv = mesh.uv; var colors = mesh.colors; var tied = new bool[at.Length / 2 + 1];
             foreach (var tri in mesh.triangles.Select((v, i) => (v, i)).GroupBy(x => x.i / 3, x => x.v / 2)) tied[tri.Max()] = true;
             for (int i = 0; i + 1 < at.Length; i += 2)

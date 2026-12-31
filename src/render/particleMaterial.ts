@@ -20,6 +20,7 @@ in vec4 iColor;
 in vec4 iExtra;
 in vec4 iMesh;
 uniform int uMode;
+uniform bool uRaw;           // colours reach the shader as they are
 uniform int uAlign;
 uniform bool uRoll, uLocal, uEuler, uAligned;
 uniform vec3 uPivot;         // of a mesh: already times its size
@@ -200,11 +201,13 @@ void main() {
   vBlend = iPosBlend.w;
   // Unity multiplies particle colours in gamma space, then converts to linear. Both times it keeps 8 bits (measured, docs/BENCH.md).
   vec4 c8 = clamp(iColor, 0.0, 1.0);
-  vColor = vec4(floor(mix(c8.rgb / 12.92, pow((c8.rgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, c8.rgb)) * 255.0 + 0.5) / 255.0, c8.a);
+  if (uRaw) vColor = vec4(floor(c8.rgb * 255.0 + 0.5) / 255.0, c8.a);
+  else vColor = vec4(floor(mix(c8.rgb / 12.92, pow((c8.rgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, c8.rgb)) * 255.0 + 0.5) / 255.0, c8.a);
 }`;
 
 export const trailShader = /* glsl */ `
 in vec4 color;
+uniform bool uRaw;
 out vec2 vUv;
 out vec2 vUvNext;
 out float vBlend;
@@ -220,7 +223,8 @@ void main() {
   vNormal = vec3(viewMatrix[0][2], viewMatrix[1][2], -viewMatrix[2][2]);
   vUv = vUvNext = uv;
   vBlend = 0.0;
-  vColor = vec4(mix(color.rgb / 12.92, pow((max(color.rgb, 0.0) + 0.055) / 1.055, vec3(2.4)), step(0.04045, color.rgb)), color.a);
+  if (uRaw) vColor = color;
+  else vColor = vec4(mix(color.rgb / 12.92, pow((max(color.rgb, 0.0) + 0.055) / 1.055, vec3(2.4)), step(0.04045, color.rgb)), color.a);
 }`;
 
 const fragmentShader = /* glsl */ `
@@ -350,7 +354,7 @@ export function createParticleMaterial(trail = false): THREE.ShaderMaterial {
     glslVersion: THREE.GLSL3,
     vertexShader: trail ? trailShader : vertexShader, fragmentShader,
     uniforms: {
-      uMode: { value: 0 }, uTiles: { value: new THREE.Vector2(1, 1) }, uCut: { value: false }, uSprites: { value: null },
+      uMode: { value: 0 }, uRaw: { value: false }, uTiles: { value: new THREE.Vector2(1, 1) }, uCut: { value: false }, uSprites: { value: null },
       uStretch: { value: new THREE.Vector2() }, uSizeLimit: { value: new THREE.Vector2(0, 0.5) }, uScale: { value: new THREE.Vector3(1, 1, 1) },
       uAlign: { value: 0 }, uRoll: { value: true }, uLocal: { value: true }, uEuler: { value: false }, uAligned: { value: false }, uPivot: { value: new THREE.Vector3() }, uTurn: { value: new THREE.Matrix3() }, uWhole: { value: false }, uMatrix: { value: new THREE.Matrix3() },
       uBaseMap: { value: null }, uEmissionMap: { value: null }, uBaseColor: { value: new THREE.Vector4(1, 1, 1, 1) },

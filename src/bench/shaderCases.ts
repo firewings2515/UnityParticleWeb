@@ -74,6 +74,16 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
     add(`shader-look-${id}-small`, G, `貼圖 ${title}，縮小`, [draw(sheetShader, { _MainTex: { map: withLook(LETTER, how), st: [11, 11, -5, -5] } })], [1]);
     add(`shader-look-${id}-urp`, G, `貼圖 ${title}，URP Unlit`, [one(s => { s.renderer.material.baseMap = withLook(LETTER, how); })], [1]);
   }
+  // Apply Active Color Space, switched off: whatever a colour goes through on its way to the shader.
+  const raw: Edit = s => { s.renderer.applyActiveColorSpace = false; }, hued: Edit = s => { Object.assign(s.main.startColor, { mode: 'Color', colorMax: { r: 0.5, g: 0.2, b: 0.8, a: 0.7 } }); };
+  const fades: Edit = s => { Object.assign(s.colorOverLifetime, { enabled: true, color: over(gradient([[0, 1, 0.4, 0.7], [1, 0.3, 1, 0.5]], [[0, 1], [1, 0.5]])) }); };
+  const cube: Edit = s => { s.renderer.renderMode = 'Mesh'; s.renderer.mesh = 'builtin:Cube'; };
+  for (const [id, title, make] of [
+    ['urp', 'URP Unlit', (e: Edit) => one(e)], ['shader', '自訂 shader', (e: Edit) => draw(streams, { _Which: 2 }, e)],
+    ['mesh-off', 'Mesh，GPU Instancing 關閉', (e: Edit) => one(all(cube, s => { s.renderer.enableGPUInstancing = false; }, e))], ['mesh', 'Mesh', (e: Edit) => one(all(cube, e))],
+    ['lit', 'URP Lit', (e: Edit) => one(all(s => { s.renderer.material.shader = 'Universal Render Pipeline/Particles/Lit'; }, e))],
+  ] as [string, string, (e: Edit) => ParticleSystemConfig][]) for (const on of [false, true]) add(`shader-space-${id}${on ? '-on' : ''}`, G, `Apply Active Color Space ${on ? '開' : '關'}，${title}`, [make(all(hued, fades, on ? () => {} : raw))], [1, 30]);
+  for (const on of [false, true]) add(`shader-space-trail${on ? '-on' : ''}`, G, `Apply Active Color Space ${on ? '開' : '關'}，拖尾`, [one(all(hued, fades, on ? () => {} : raw, s => { s.main.startSpeed = constant(2); s.trails.enabled = true; s.trails.lifetime = constant(0.5); }))], [30]);
   add('shader-block', G, 'CBUFFER 裡宣告的 struct', [draw(blockShader, { _Wave: 4 })], [1]);
   for (const fixed of [0, 1]) add(`shader-ramp${fixed ? '-fixed' : ''}`, G, `shader 裡的 Gradient${fixed ? '，Fixed' : ''}`, [draw(rampShader, { _Fixed: fixed })], [1]);
 
@@ -179,6 +189,7 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   add('shader-custom-speed', G, 'Custom Data，Simulation Speed 3', [show(4, all(custom(1, curve(linearKeys(0, 1)), constant(0), curve(linearKeys(1, 0))), s => { s.main.simulationSpeed = 3; }))], [10, 30]);
   const tint: Edit = s => { s.customData.enabled = true; s.customData.custom2 = { ...s.customData.custom2, customMode: 'Color', color: over(gradient([[0, 1, 0.5, 0.1], [1, 0.1, 0.3, 0.9]], [[0, 1], [1, 0.2]])) }; };
   add('shader-custom-color', G, 'Custom Data，Color 漸層', [show(5, tint)], [1, 60]);
+  add('shader-custom-color-raw', G, 'Custom Data，Color 漸層，Apply Active Color Space 關', [show(5, all(tint, raw))], [1, 60]);
   add('shader-custom-off', G, 'Custom Data，模組關閉', [show(4, all(ramp, s => { s.customData.enabled = false; }))], [1]);
   add('shader-custom-partial', G, 'Custom1.xy 接在 UV 後面', [draw(streams, { _Which: 3 }, all(ramp, s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Color', 'UV', 'Custom1XY']; }))], [30]);
 

@@ -288,6 +288,7 @@ export class Inspector {
         r.renderMode === 'Billboard' ? num(x, 'Max Particle Size', r, 'maxParticleSize', { min: 0, step: 0.01 }, '佔畫面高度的比例') : null,
         r.renderMode !== 'Mesh' && r.renderMode !== 'None' ? slider(x, 'Normal Direction', r, 'normalDirection', 0, 1, '受光材質用：1 當成平面，0 當成圓球') : null,
         r.renderMode === 'Mesh' ? check(x, 'Enable Mesh GPU Instancing', r, 'enableGPUInstancing', '只影響支援 GPU Instancing 的自訂 shader：開啟時，物件空間是每顆粒子自己的空間') : null,
+        r.renderMode !== 'None' || s.trails.enabled ? check(x, 'Apply Active Color Space', r, 'applyActiveColorSpace', '開啟時，粒子顏色先從 sRGB 轉成 Linear 再交給 shader；關閉時原樣交給 shader，顏色會變亮') : null,
         ...streamRows(x, r),
         ...(s.trails.enabled ? streamRows(x, r, true) : []),
       ], r),

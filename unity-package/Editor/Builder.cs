@@ -224,6 +224,7 @@ namespace ParticleWeb
             else { r.sortMode = ParticleSystemSortMode.Distance; warnings.Add(s.name + "：這個 Unity 版本沒有 Sort Mode「" + s.renderer.sortMode + "」，改用 By Distance。"); }
             r.velocityScale = s.renderer.velocityScale; r.lengthScale = s.renderer.lengthScale; r.minParticleSize = s.renderer.minParticleSize; r.maxParticleSize = s.renderer.maxParticleSize;
             r.alignment = Parse<ParticleSystemRenderSpace>(s.renderer.alignment); r.allowRoll = s.renderer.allowRoll; r.pivot = s.renderer.pivot; r.normalDirection = s.renderer.normalDirection; r.enableGPUInstancing = s.renderer.enableGPUInstancing; r.flip = s.renderer.flip;
+            ColorSpaceOf(r, s.renderer.applyActiveColorSpace);
             r.sortingOrder = s.renderer.sortingOrder; r.sortingFudge = s.renderer.sortingFudge; r.maskInteraction = Parse<SpriteMaskInteraction>(s.renderer.maskInteraction);
             if (SortingLayer.layers.Any(l => l.name == s.renderer.sortingLayer)) r.sortingLayerName = s.renderer.sortingLayer;
             else warnings.Add(s.name + "：專案沒有 Sorting Layer「" + s.renderer.sortingLayer + "」，改用 Default。請在 Project Settings > Tags and Layers 建立後重新匯入。");
@@ -409,6 +410,17 @@ namespace ParticleWeb
             mat.SetFloat("_DistortionEnabled", clear && m.distortion ? 1 : 0); mat.SetFloat("_DistortionStrength", m.distortionStrength); mat.SetFloat("_DistortionBlend", m.distortionBlend);
             Validate(mat, simple, lit);
             return mat;
+        }
+        // Not every version of Unity lets scripts ask for it.
+        const string Converts = "m_ApplyActiveColorSpace";
+        /// <summary>Whether a renderer turns the colours of its particles into linear ones (Apply Active Color Space).</summary>
+        internal static bool ColorSpaceOf(ParticleSystemRenderer r)
+        {
+            using (var o = new SerializedObject(r)) { var p = o.FindProperty(Converts); return p == null || p.boolValue; }
+        }
+        static void ColorSpaceOf(ParticleSystemRenderer r, bool on)
+        {
+            using (var o = new SerializedObject(r)) { var p = o.FindProperty(Converts); if (p == null || p.boolValue == on) return; p.boolValue = on; o.ApplyModifiedPropertiesWithoutUndo(); }
         }
         internal static void Validate(Material mat, bool simple, bool lit)
         {

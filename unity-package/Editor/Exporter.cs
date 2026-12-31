@@ -400,7 +400,7 @@ namespace ParticleWeb
 #endif
             var o = new Rend
             {
-                enabled = r.enabled, enableGPUInstancing = r.enableGPUInstancing, renderMode = r.renderMode.ToString(), sortMode = r.sortMode.ToString(), normalDirection = r.normalDirection, cameraVelocityScale = r.cameraVelocityScale, velocityScale = r.velocityScale, lengthScale = r.lengthScale,
+                enabled = r.enabled, enableGPUInstancing = r.enableGPUInstancing, applyActiveColorSpace = Builder.ColorSpaceOf(r), renderMode = r.renderMode.ToString(), sortMode = r.sortMode.ToString(), normalDirection = r.normalDirection, cameraVelocityScale = r.cameraVelocityScale, velocityScale = r.velocityScale, lengthScale = r.lengthScale,
                 minParticleSize = r.minParticleSize, maxParticleSize = r.maxParticleSize, sortingOrder = r.sortingOrder, sortingLayer = r.sortingLayerName, sortingFudge = r.sortingFudge, maskInteraction = r.maskInteraction.ToString(), alignment = r.alignment.ToString(), allowRoll = r.allowRoll, pivot = r.pivot, flip = r.flip,
                 customStreams = !own.SequenceEqual(Usual), vertexStreams = own.Select(v => v.ToString()).ToArray(), customTrailStreams = !trail.SequenceEqual(Usual), trailVertexStreams = trail.Select(v => v.ToString()).ToArray(),
             };
