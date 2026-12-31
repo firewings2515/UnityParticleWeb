@@ -7,7 +7,7 @@ import { getMesh, meshSize } from '../core/meshes';
 import { isCustom } from '../shader/registry';
 import { clock as shaderClock } from '../render/customMaterial';
 import { fetchModels, readModels } from '../render/modelStore';
-import { ParticleView, updateViews } from '../render/particleView';
+import { ParticleView, tiedGroups, updateViews } from '../render/particleView';
 import { keepTextures, readPixels, texturesReady } from '../render/textures';
 import { DEFAULT_LIGHT, setLighting } from '../render/scenePass';
 import { Viewport } from '../render/viewport';
@@ -34,6 +34,8 @@ const scratch = document.createElement('canvas').getContext('2d', { willReadFreq
 /** Layers left out, by their place in the effect. */
 const excluded = new Set<number>();
 let heat = false, boxes = false;
+/** Put in order by hand where nothing tells which layer is drawn first, by their place in the effect. */
+const byHand = new Map<number, number>();
 /** Whether Unity's own particles are drawn instead of simulated ones; and how far off each way was, for one `view`. */
 let replay = false;
 const scores = { view: '', simulated: '', replayed: '' };
@@ -90,7 +92,8 @@ function build(effect: EffectFile) {
     layer.add(new Option((i + 1) + ' · ' + cfg.name, String(i)));
     const box = boundsView(cfg, sim);
     if (box) viewport.scene.add(box.view.object);
-    return { cfg, sim, view, box };
+    const l = notes?.layers[match[i]];
+    return { cfg, sim, view, box, rank: [l?.tie ?? -1, l?.trailTie ?? -1] as const, get by() { return byHand.get(i); } };
   });
   const clock = new Playback(running.map(r => r.sim));
   if (!replay) ParticleSim.link(effect.systems, clock.sims);
@@ -118,6 +121,7 @@ function build(effect: EffectFile) {
       if (at) { viewport.orthographic = notes!.orthographic; viewport.size = at.size; viewport.fov = at.fov; viewport.cameraPose = at; }
       const eye = viewport.cameraPosition, forward = viewport.cameraForward, up = viewport.cameraUp;
       updateViews(running, eye, forward, up, 0, effect.sortingLayers, viewport.orthographic);
+      if (!table.hidden) cells.ties(tiedGroups(running, eye, effect.sortingLayers, viewport.orthographic ? forward : undefined), !!notes && running.some(r => r.rank[0] >= 0));
       cells.now(notes ? match.map(k => k < 0 ? null : notes.counts[frame * notes.layers.length + k]) : []);
       const solo = Number(layer.value);
       const render = (all: boolean) => {
@@ -175,14 +179,27 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
   if (magenta.length) table.append(h('p', {}, '以下圖層的 shader 不能用，網頁畫成洋紅色；它們的顏色差異不是模擬誤差，粒子數仍可比較：'), ...[...new Set(magenta)].map(t => h('p', {}, t)));
   if (without.length) table.append(h('p', {}, '特效裡有、錄製檔裡沒有的圖層（回放時仍由網頁模擬）：' + without.join('、')));
   if (poor.length) table.append(h('p', {}, 'Unity 沒有給出 Custom Data 等頂點資料的圖層（回放時由網頁計算）：' + poor.join('、')));
-  const note = h('p');
-  table.append(note);
+  const note = h('p'), ties = h('div');
+  table.append(note, ties);
+  let shownTies = '';
   function differs() {
     const odd = layers ? effect.systems.filter((_, i) => match[i] >= 0 && layers[match[i]].shown === excluded.has(i)).map(s => s.name) : [];
     note.textContent = odd.length ? '兩邊顯示的圖層不同：' + odd.join('、') : '';
   }
   differs();
   return {
+    /** What this frame leaves to the materials, with a way to try another order. */
+    ties(groups: number[][], known: boolean) {
+      const now = JSON.stringify([groups, known]);
+      if (now === shownTies) return;
+      shownTies = now;
+      ties.replaceChildren(...groups.length ? [h('p', {}, `這一格有圖層的排序值完全相同，先後由 Unity 依材質決定${known ? '，已採用錄製檔記下的順序' : '；這裡沒有這項資料，先依清單順序畫，可能和 Unity 不同'}。要固定先後，請在 Unity 設定 Order in Layer。填數字可以試排，小的先畫，留空則自動：`)] : [],
+        ...groups.map(g => h('p', {}, ...g.flatMap((i, k) => {
+          const box = h('input', { type: 'number', step: '1', value: String(byHand.get(i) ?? ''), ariaLabel: `${effect.systems[i].name} 的試排順序` });
+          box.onchange = () => { if (box.value === '' || !Number.isFinite(box.valueAsNumber)) byHand.delete(i); else byHand.set(i, box.valueAsNumber); dirty = true; };
+          return [(k ? '　' : '') + effect.systems[i].name + ' ', box];
+        }))));
+    },
     /** Over the whole recording. */
     whole(list: (Tally | null)[]) {
       for (const r of rows) {
@@ -286,7 +303,7 @@ function rebuild() { const { effect } = player, n = frame, only = layer.value; p
 function press(id: string, on: boolean) { el(id).ariaPressed = String(on); dirty = true; }
 el('heat').onclick = () => press('heat', heat = !heat);
 el('boxes').onclick = () => press('boxes', boxes = !boxes);
-el('table').onclick = () => { table.hidden = !table.hidden; el('table').ariaExpanded = String(!table.hidden); };
+el('table').onclick = () => { table.hidden = !table.hidden; dirty = true; el('table').ariaExpanded = String(!table.hidden); };
 el('camera').onclick = () => { popup(el('camera'), cameraPanel(viewport, () => { follow.checked = false; dirty = true; })); };
 follow.onchange = () => { dirty = true; };
 el('replay').onchange = () => { replay = el<HTMLInputElement>('replay').checked; rebuild(); };
@@ -302,7 +319,7 @@ async function load(task: () => Promise<void>) {
 }
 function replace(effect: EffectFile) {
   player.dispose();
-  excluded.clear();
+  excluded.clear(); byHand.clear();
   player = build(effect);
   keepTextures(new Set(effect.systems.flatMap(s => materialMaps(s))));
   message.textContent = '';

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { constant, curve, defaultBurst, defaultSystem, key } from '../src/core/defaults';
 import { predictedBounds } from '../src/core/bounds';
 import { makeBuffers, ParticleSim } from '../src/core/simulation';
-import { drawOrder } from '../src/render/particleView';
+import { drawList, drawOrder, losesTrails, tiedGroups } from '../src/render/particleView';
 import type { ParticleSystemConfig } from '../src/core/types';
 
 // Expected values were captured from Unity 2022.3.62f1, and are the same in 6000.3.31f1, with unity-bench; see docs/BENCH.md.
@@ -96,6 +96,27 @@ describe('sorting measured in Unity', () => {
     const r = (z: number, edit: (r: ParticleSystemConfig['renderer']) => void) => at(z, 0, s => edit(s.renderer));
     expect(drawn([r(1, x => { x.sortingLayer = 'Front'; }), at(0, 5), r(0, x => { x.sortingLayer = 'Behind'; x.sortingOrder = 9; }), r(0, x => { x.sortingLayer = 'gone'; })])).toEqual([2, 3, 1, 0]);
     expect(drawn([r(5, x => { x.material.queueOffset = 1; }), r(0, x => { x.sortingFudge = 2; }), at(1)])).toEqual([1, 2, 0]);
+  });
+  describe('of what is at one distance', () => {
+    type Rank = readonly [number, number];
+    const made = (e: (s: ParticleSystemConfig) => void = () => {}, rank?: Rank, by?: number) => { const cfg = at(0, 0, s => { s.emission.bursts = [{ ...defaultBurst(), count: constant(1) }]; s.trails.enabled = true; s.renderer.trailMaterial.baseColor.a = 0.5; e(s); }), sim = new ParticleSim(cfg, 1); sim.step(); return { cfg, sim, rank, by }; };
+    const list = (...all: ReturnType<typeof made>[]) => drawList(all, eye, ['Default']).join(' '), shared = (s: ParticleSystemConfig) => { s.renderer.trailMaterial = structuredClone(s.renderer.material); };
+    it('draws all particles, then all trails', () => { expect(list(made(), made())).toBe('0 1 0t 1t'); });
+    it('goes by the materials where they are known, or by hand', () => {
+      expect(list(made(undefined, [2, 4]), made(undefined, [1, 5]), made(undefined, [2, 3]))).toBe('1 0 2 2t 0t 1t');
+      expect(list(made(undefined, [1, 3], 5), made(undefined, [2, 4], 1))).toBe('1 0 1t 0t');
+    });
+    it('draws trails first in what goes in one go', () => {
+      expect(list(made(shared), made(shared))).toBe('0t 1t 0 1');
+      expect(list(made(undefined, [0, 1]), made(undefined, [1, 2]))).toBe('0 0t 1 1t');
+      expect(list(made(shared), made(s => { shared(s); s.renderer.renderMode = 'Mesh'; s.renderer.enableGPUInstancing = false; }))).toBe('0 1 0t 1t');
+    });
+    it('gives trails the queue of their own material', () => { expect(list(made(s => { s.renderer.trailMaterial.queueOffset = -1; }), made())).toBe('0t 0 1 1t'); });
+    it('has no trails where both shaders are repeated by the graphics card', () => {
+      const mesh = (on: boolean) => made(s => { s.renderer.renderMode = 'Mesh'; s.renderer.enableGPUInstancing = on; });
+      expect([losesTrails(mesh(true).cfg), losesTrails(mesh(false).cfg), losesTrails(made().cfg)]).toEqual([true, false, false]);
+    });
+    it('tells which systems are tied', () => { expect(tiedGroups([made(), made(s => { s.renderer.sortingOrder = 1; }), made()], eye, ['Default'])).toEqual([[0, 2]]); });
   });
   it('measures a Local system by where its particles could go, a World system by where they are', () => {
     const one = (space: 'Local' | 'World') => at(0, 0, s => { s.main.simulationSpace = space; s.emission.bursts = [{ ...defaultBurst(), count: constant(1) }]; });

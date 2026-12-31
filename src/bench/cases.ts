@@ -308,6 +308,28 @@ export function buildCases(): BenchCase[] {
     under(1, child(s => { s.main.scalingMode = mode; s.main.startLifetime = constant(1.5); s.main.gravityModifier = constant(0); s.transform.scale = xyz(1, 1, 1.2); s.main.startColor = RED; })), one(s => { s.transform.position = xyz(0.6, 1.6, 0.9); s.main.startColor = BLUE; s.main.startSize = constant(1.2); })], [1, 40]);
   add('node-tie', N, '完全相同時，清單下方的在上面，與層級深淺無關', [group(() => {}), under(1, one(s => { s.main.startColor = RED; s.main.startSize = constant(1.5); })), one(s => { s.main.startColor = BLUE; s.main.startSize = constant(1.5); })], [1], { play: true });
   add('node-tie-child', N, '完全相同時，子物件在父物件上面', [one(s => { s.transform.position.y = 0; s.main.startColor = RED; s.main.startSize = constant(1.5); }), under(1, one(s => { s.transform.position.y = 0; s.main.startColor = BLUE; s.main.startSize = constant(1); }))], [1], { play: true, camera: { position: xyz(0, 0, -5), target: xyz(0, 0, 0) } });
+  // Where only the materials and the list are left to decide, and what is drawn in one go.
+  {
+    const G = '排序值相同', tie = (id: string, title: string, systems: ParticleSystemConfig[], steps = [40]) => add(`tie-${id}`, G, title, systems, steps, { play: true });
+    const flying = (color: ReturnType<typeof solid>, trail: ReturnType<typeof solid>, e: (s: ParticleSystemConfig) => void = () => {}) => one(s => {
+      s.main.startSpeed = constant(2); s.main.startSize = constant(1.2); s.main.startColor = color; s.transform.rotation = xyz(-60, 90, 0); s.transform.position.x = -0.6;
+      s.trails.enabled = true; s.trails.inheritParticleColor = false; s.trails.colorOverLifetime = trail; s.renderer.material.baseMap = ''; e(s);
+    });
+    const GREEN = solid(rgba(0.3, 0.9, 0.4)), GOLD = solid(rgba(1, 0.8, 0.2)), like = (s: ParticleSystemConfig) => { s.renderer.trailMaterial = { ...s.renderer.material }; };
+    const other = (blendingMode: 'Alpha' | 'Additive' | 'Multiply' | 'Premultiply', opacity = 0.7) => (s: ParticleSystemConfig) => { Object.assign(s.renderer.material, { blendingMode, baseColor: rgba(1, 1, 1, opacity) }); };
+    tie('trail-own', '拖尾和粒子用同一個材質', [flying(BLUE, GOLD, like)]);
+    tie('trail-other', '拖尾和粒子的材質不同', [flying(BLUE, GOLD, s => { s.renderer.trailMaterial.baseColor = rgba(1, 1, 1, 0.9); })]);
+    tie('trail-two', '兩個系統，拖尾都在粒子後面畫', [flying(BLUE, GOLD, s => { s.renderer.trailMaterial.baseColor = rgba(1, 1, 1, 0.9); }), flying(RED, GREEN, s => { s.renderer.trailMaterial.baseColor = rgba(1, 1, 1, 0.9); s.main.startSize = constant(0.8); })]);
+    tie('trail-two-same', '兩個系統，全部同一個材質', [flying(BLUE, GOLD, like), flying(RED, GREEN, s => { like(s); s.main.startSize = constant(0.8); })]);
+    for (const on of [true, false]) tie(`trail-mesh${on ? '' : '-off'}`, `Mesh，拖尾同一個材質，GPU Instancing ${on ? '開' : '關'}`, [flying(BLUE, GOLD, s => { like(s); s.renderer.renderMode = 'Mesh'; s.renderer.mesh = 'builtin:Cube'; s.renderer.enableGPUInstancing = on; })]);
+    tie('trail-queue', '拖尾的 Render Queue 較小', [flying(BLUE, GOLD, s => { s.renderer.trailMaterial.queueOffset = -5; })]);
+    tie('trail-apart', '兩個系統遠近不同，各有拖尾', [flying(BLUE, GOLD, s => { s.transform.position.z = -0.2; like(s); }), flying(RED, GREEN, s => { like(s); s.main.startSize = constant(0.8); })]);
+    const stack = (list: ((s: ParticleSystemConfig) => void)[]) => list.map((e, i) => one(s => { s.main.startSize = constant(2.6 - i * 0.5); s.main.startColor = [BLUE, GOLD, RED, GREEN][i]; s.renderer.material.baseMap = ''; e(s); }));
+    tie('materials', '不同混合模式，材質決定先後', stack([other('Alpha'), other('Additive'), other('Alpha', 0.5), other('Premultiply')]), [1]);
+    tie('materials-back', '同上，清單順序相反', stack([other('Premultiply'), other('Alpha', 0.5), other('Additive'), other('Alpha')]), [1]);
+    tie('materials-shared', '兩個材質交錯使用', stack([other('Alpha'), other('Additive'), other('Alpha'), other('Additive')]), [1]);
+    tie('materials-mesh', '混合模式不同，Billboard 與 Mesh', stack([other('Alpha'), s => { other('Additive')(s); s.renderer.renderMode = 'Mesh'; s.renderer.mesh = 'builtin:Quad'; }, other('Multiply'), s => { other('Alpha', 0.5)(s); s.renderer.renderMode = 'Mesh'; s.renderer.mesh = 'builtin:Quad'; }]), [1]);
+  }
   for (const face of ['Front', 'Back', 'Both'] as const) add(`horizontal-below-${face.toLowerCase()}`, N, `從下方看 Horizontal Billboard，Render Face ${face}`, [one(s => { s.renderer.renderMode = 'HorizontalBillboard'; s.renderer.material.renderFace = face; })], [1], { camera: { position: xyz(1, -1.5, -4), target: xyz(0, 1.5, 0) } });
 
   const A = '粒子的軸', axes3 = (s: ParticleSystemConfig, x: number, y: number, z: number) => { s.main.startRotation3D = true; s.main.startRotationX = constant(x); s.main.startRotationY = constant(y); s.main.startRotation = constant(z); };

@@ -1,3 +1,4 @@
+import { losesTrails } from '../render/particleView';
 import { FILTER_MODES, lookOf, withLook, WRAP_MODES, type TextureLook } from '../core/textureRef';
 import { MAX_NODES, defaultBurst, emptyNode, defaultCollider, defaultField, defaultPlane, defaultState, defaultSubEmitter, defaultSystem } from '../core/defaults';
 import { MASK_INTERACTIONS, ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
@@ -246,7 +247,8 @@ export class Inspector {
       }, s.trigger),
       this.section('trails', 'Trails', () => {
         const z = s.trails, each = z.mode === 'Particles';
-        return [select(x, 'Mode', z, 'mode', ['Particles', 'Ribbon'], {}, true), slider(x, 'Ratio', z, 'ratio', 0, 1, '有拖尾的粒子比例'),
+        return [losesTrails(s) ? h('p', { className: 'hint' }, '看不到拖尾：Renderer 是 Mesh 並開啟 GPU Instancing，而且粒子和拖尾的 shader 都支援 Instancing 時，Unity 不會畫拖尾。關閉 GPU Instancing 就會出現。') : null,
+          select(x, 'Mode', z, 'mode', ['Particles', 'Ribbon'], {}, true), slider(x, 'Ratio', z, 'ratio', 0, 1, '有拖尾的粒子比例'),
           each ? minMax(x, 'Lifetime', z.lifetime, { min: 0, step: 0.01 }, '以粒子壽命的比例計算') : num(x, 'Ribbon Count', z, 'ribbonCount', { min: 1, int: true }),
           each ? num(x, 'Minimum Vertex Distance', z, 'minVertexDistance', { min: 0.001, step: 0.01 }, '粒子移動這麼遠才加一個點') : null, each ? check(x, 'World Space', z, 'worldSpace', '發射器移動時，拖尾留在原地') : null,
           each ? check(x, 'Die with Particles', z, 'dieWithParticles') : check(x, 'Attach Ribbons to Transform', z, 'attachRibbonsToTransform'),

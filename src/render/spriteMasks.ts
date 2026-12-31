@@ -9,10 +9,12 @@ type Node = { cfg: ParticleSystemConfig; sim: ParticleSim };
 export type MaskInteraction = ParticleSystemConfig['renderer']['maskInteraction'];
 
 /** Where something stands in the drawing order: what is smaller comes first. */
-export interface Place { layer: number; order: number; queue: number; far: number; kind: number; index: number }
+export interface Place { layer: number; order: number; queue: number; far: number; kind: number; index: number; /** Whether it is the trails of a system. */ trail?: boolean; /** Of its material, see TieOrder.cs of unity-package. */ tie?: number }
 /** Among what is equal otherwise: Sprite Renderers, particles, Sprite Masks (measured, docs/BENCH.md). */
 export const Kind = { Sprite: 0, Particles: 1, Mask: 2 };
-export const comparePlaces = (a: Place, b: Place) => a.layer - b.layer || a.order - b.order || a.queue - b.queue || b.far - a.far || a.kind - b.kind || a.index - b.index;
+export const comparePlaces = (a: Place, b: Place) => a.layer - b.layer || a.order - b.order || a.queue - b.queue || b.far - a.far || a.kind - b.kind || +!!a.trail - +!!b.trail || (a.tie ?? 0) - (b.tie ?? 0) || a.index - b.index;
+/** Whether only the materials and the list decide between two. */
+export const tied = (a: Place, b: Place) => comparePlaces({ ...a, trail: false, tie: 0, index: 0 }, { ...b, trail: false, tie: 0, index: 0 }) === 0;
 
 /** The Sprite Masks that count for something at a place. With a Custom Range a mask starts and ends like something drawn at its back and at its front. */
 export function maskFinder<T extends Node>(nodes: readonly T[], layerOf: (name: string) => number, far: (sim: ParticleSim) => number): (at: Place) => T[] {

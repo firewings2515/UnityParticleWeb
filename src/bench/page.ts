@@ -9,7 +9,7 @@ import { setShaders } from '../shader/registry';
 import { setProcessor, type Processor } from '../core/reciprocal';
 import { renderCase, type Shot } from './render';
 
-interface UnityReport { /** Of the computer that Unity ran on. */ cpu?: Processor; unity: string; pipeline: string; colorSpace: string; graphics: string; results: { id: string; error: string; shots: { step: number; systems: { count: number; data: number[]; center: { x: number; y: number; z: number } }[] }[] }[] }
+interface UnityReport { /** Of the computer that Unity ran on. */ cpu?: Processor; unity: string; pipeline: string; colorSpace: string; graphics: string; results: { id: string; error: string; ranks?: number[]; shots: { step: number; systems: { count: number; data: number[]; center: { x: number; y: number; z: number } }[] }[] }[] }
 interface Row { c: BenchCase; ok: boolean; notes: string[]; worst: number; shots: { step: number; web: Shot; unity: ImageData; bad: number; max: number; mean: number }[] }
 const DIR = '/unity-bench/Bench/unity/';
 const app = document.querySelector<HTMLElement>('#app')!;
@@ -23,7 +23,7 @@ async function unityImage(name: string) {
 }
 
 async function check(c: BenchCase, unity: UnityReport['results'][number]): Promise<Row> {
-  const notes: string[] = [], shots = await renderCase(c), bg = [1, 3, 5].map(i => parseInt(c.background.slice(i, i + 2), 16));
+  const notes: string[] = [], shots = await renderCase(c, unity.ranks), bg = [1, 3, 5].map(i => parseInt(c.background.slice(i, i + 2), 16));
   if (unity.error) notes.push(`Unity 端錯誤：${unity.error.split('\n')[0]}`);
   const out: Row['shots'] = [];
   for (const [i, web] of shots.entries()) {

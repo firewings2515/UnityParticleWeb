@@ -46,6 +46,8 @@ export const BUILTINS = new Set(LIBRARY.split('\n').filter(l => /^(?:float|sampl
 /** Which keywords are on, given those the material asks for. */
 export function variant(code: string, wanted: readonly string[]): string[] {
   const on = new Set<string>();
+  // Measured: with these Unity lets the light around in, though URP has no such pass.
+  if (/^[ \t]*#[ \t]*pragma[ \t]+multi_compile_fwdbase\b/m.test(code)) { on.add('DIRECTIONAL'); on.add('LIGHTPROBE_SH'); }
   for (const m of code.matchAll(/^[ \t]*#[ \t]*pragma[ \t]+(multi_compile|shader_feature)(?:_local)?(?:_vertex|_fragment)?[ \t]+([^\n]+)$/gm)) {
     const names = m[2].trim().split(/\s+/), pick = names.find(n => wanted.includes(n));
     if (pick) on.add(pick);
@@ -91,7 +93,7 @@ function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<strin
   try { return written(pass, keywords, lost, shaderName, instanced, pre); } catch (e) {
     const partly = [...pre.found].filter(n => isPartly(n) && !files.has(n));
     // What is unknown may come from a file of which only a part is here.
-    throw e instanceof ShaderError && partly.length && /不認得|找不到|不支援函式/.test(e.message) ? new ShaderError(`${e.message}。它可能在 Unity 自己的檔案裡（${partly.join('、')}），網頁只收錄了其中一部分`, e.blame) : e;
+    throw e instanceof ShaderError && partly.length && /不認得|找不到|不支援函式/.test(e.message) ? new ShaderError(`${e.message}。這個 shader 引用的 Unity 檔案中，網頁只收錄了一部分的有 ${partly.join('、')}；缺的不一定就定義在這些檔案裡`, e.blame) : e;
   }
 }
 

@@ -30,7 +30,7 @@ namespace ParticleWeb
             /// <summary>Layers that are simulated and counted, but not drawn.</summary>
             public List<string> exclude = new List<string>();
         }
-        [Serializable] class Layer { public string name, path; public uint seed; public bool shown; public string mesh; public Vector3 meshCenter, meshSize; }
+        [Serializable] class Layer { public string name, path; public uint seed; public bool shown; public string mesh; public Vector3 meshCenter, meshSize; /** See TieOrder. */ public int tie, trailTie; }
         [Serializable] class View { public Vector3 position, rotation; public float size, fov; }
         /// <summary>What Lit materials of the web version know of: one directional light and a flat ambient colour.</summary>
         [Serializable] class Sun { public Vector3 rotation; public string color, ambient; public float intensity; public bool simple; }
@@ -175,10 +175,11 @@ namespace ParticleWeb
 
         void Finish()
         {
-            var layers = systems.Select(p =>
+            var ties = TieOrder.Of(systems);
+            var layers = systems.Select((p, i) =>
             {
                 var r = p.GetComponent<ParticleSystemRenderer>(); var mesh = r.renderMode == ParticleSystemRenderMode.Mesh ? r.mesh : null;
-                return new Layer { name = p.name, path = Exporter.Where(top, p.transform), seed = p.randomSeed, shown = r.enabled && p.gameObject.activeInHierarchy, mesh = mesh ? mesh.name : "", meshCenter = mesh ? mesh.bounds.center : Vector3.zero, meshSize = mesh ? mesh.bounds.size : Vector3.zero };
+                return new Layer { name = p.name, path = Exporter.Where(top, p.transform), seed = p.randomSeed, shown = r.enabled && p.gameObject.activeInHierarchy, mesh = mesh ? mesh.name : "", meshCenter = mesh ? mesh.bounds.center : Vector3.zero, meshSize = mesh ? mesh.bounds.size : Vector3.zero, tie = ties[i * 2], trailTie = ties[i * 2 + 1] };
             }).ToArray();
             var json = Encoding.UTF8.GetBytes(JsonUtility.ToJson(new Notes
             {
