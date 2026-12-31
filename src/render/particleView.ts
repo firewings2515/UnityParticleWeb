@@ -5,11 +5,11 @@ import { getMesh, tangents } from '../core/meshes';
 import type { MaterialConfig, ParticleSystemConfig, Vec3 } from '../core/types';
 import { ribbon, type Lines, type RibbonMesh } from '../core/trails';
 import { RECORD, type InstanceBuffers, type ParticleSim } from '../core/simulation';
-import { isCustom, renderQueue } from '../shader/registry';
+import { isCustom, renderQueue, shaderResult } from '../shader/registry';
 import { customMaterial, needsRecords, passCount, RECORDS_ACROSS, syncCamera, syncCustom, wasCustom } from './customMaterial';
 import { SourceView } from './sourceView';
 import type { AnyCamera } from './scenePass';
-import { comparePlaces, Kind, maskFinder, MaskView, syncStencil, type Place } from './spriteMasks';
+import { comparePlaces, Kind, maskFinder, MaskView, syncStencil, tied, type Place } from './spriteMasks';
 import { createParticleMaterial, syncLayout, syncMaterial, syncParticleMaterial } from './particleMaterial';
 
 const QUAD = new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]);
@@ -48,7 +48,8 @@ export class ParticleView {
   private spots: { center: Float32Array; next: Float32Array; previous: Float32Array; line: Float32Array; along: Float32Array } | null = null;
   private capacity = 0;
   private source: SourceView;
-  private masks = new MaskView();
+  /** For the particles and for the trails, which need not be drawn one right after the other. */
+  private masks = [new MaskView(), new MaskView()];
   /** What the geometry was made for: a mesh, or '' for a billboard. */
   private shape = '';
   /** Whether the geometry carries what shaders of the effect's own may ask for. */
@@ -61,7 +62,7 @@ export class ParticleView {
     this.mesh.frustumCulled = false;
     this.mesh.onBeforeRender = (_r, _s, camera) => syncCamera(this.mesh.material, camera as AnyCamera);
     this.source = new SourceView(cfg, sim);
-    this.object.add(this.mesh, this.source.object, this.masks.object);
+    this.object.add(this.mesh, this.source.object, ...this.masks.map(m => m.object));
   }
 
   private allocate(n: number) {
@@ -136,12 +137,13 @@ export class ParticleView {
   }
 
   /** `place` counts the systems drawn before this one. */
-  update(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number, masks: Drawn[] = []) {
+  update(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number, masks: Drawn[] = [], after = place + 0.5) {
     const { cfg } = this, how = cfg.particles ? cfg.renderer.maskInteraction : cfg.source.kind === 'SpriteRenderer' ? cfg.source.maskInteraction : 'None';
-    const any = this.masks.update(how, masks, place * 2 + 9.95), inside = any === null ? null : how === 'VisibleInsideMask';
+    const any = this.masks[0].update(how, masks, place * 2 + 9.95), inside = any === null ? null : how === 'VisibleInsideMask';
     this.source.update(place * 2 + 10, inside);
     if (!cfg.particles && any === false) this.source.object.visible = false;
-    this.draw(camera, forward, up, lead, place);
+    this.masks[1].update(cfg.trails.enabled ? how : 'None', masks, after * 2 + 9.95);
+    this.draw(camera, forward, up, lead, place, after);
     // Materials handed to a view may do without.
     for (const m of [this.mesh, this.trail, ...this.more.flat()]) if (m?.material.uniforms.uRaw) m.material.uniforms.uRaw.value = !this.cfg.renderer.applyActiveColorSpace;
     if (!cfg.particles) return;
@@ -152,8 +154,8 @@ export class ParticleView {
       if (how === 'VisibleInsideMask' && (early || any === false)) m.visible = false;
     }
   }
-  private draw(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number) {
-    this.updateTrail(camera, forward, up, lead, place);
+  private draw(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number, after: number) {
+    this.updateTrail(camera, forward, up, lead, after);
     const { cfg, mesh } = this;
     mesh.visible = cfg.particles && this.sim.place.active && cfg.renderer.enabled && cfg.renderer.renderMode !== 'None' && this.sim.count > 0;
     if (!mesh.visible) return this.rest(mesh, false, cfg.renderer.material, false, 0);
@@ -187,7 +189,7 @@ export class ParticleView {
   }
 
   private updateTrail(camera: Vec3, forward: Vec3, up: Vec3, lead: number, place: number) {
-    const { cfg, sim } = this, on = cfg.particles && cfg.trails.enabled && sim.place.active && cfg.renderer.enabled;
+    const { cfg, sim } = this, on = cfg.particles && cfg.trails.enabled && sim.place.active && cfg.renderer.enabled && !losesTrails(cfg);
     if (!on) { if (this.trail) { this.trail.visible = false; this.rest(this.trail, true, cfg.renderer.trailMaterial, false, 0); } return; }
     if (!this.trail) {
       this.trail = new THREE.Mesh(new THREE.BufferGeometry(), createParticleMaterial(true));
@@ -217,7 +219,7 @@ export class ParticleView {
     trail.geometry.setDrawRange(0, ribbon(lines, { at: camera, right: cross(up, forward), up }, cfg.trails.textureScale.y, this.strip));
     if (this.spots) spot(lines, this.strip, forward, this.spots);
     for (const a of [...Object.values(trail.geometry.attributes), trail.geometry.index!] as THREE.BufferAttribute[]) a.needsUpdate = true;
-    trail.renderOrder = place * 2 + 11;
+    trail.renderOrder = place * 2 + 10;
     if (isCustom(m)) { trail.material = customMaterial(trail.material, m, cfg, true); this.note(trail.material, true, lead); syncCustom(trail.material, m, sim.time + lead); return this.rest(trail, true, m, true, sim.time + lead); }
     this.rest(trail, true, m, false, 0);
     if (wasCustom(trail.material)) { trail.material.dispose(); trail.material = createParticleMaterial(true); }
@@ -234,7 +236,7 @@ export class ParticleView {
   dispose() {
     this.object.removeFromParent();
     this.source.dispose();
-    this.masks.dispose();
+    for (const m of this.masks) m.dispose();
     for (const x of this.more.flat()) x.material.dispose();
     for (const t of this.records) t?.dispose();
     this.trail?.geometry.dispose();
@@ -244,27 +246,70 @@ export class ParticleView {
   }
 }
 
-/**
- * Indices of the systems from the first drawn to the last, as Unity picks them: Sorting Layer, Order in Layer, render
- * queue, then the furthest first. In a tie the one higher in the list is drawn first.
- */
-type Drawn = { cfg: ParticleSystemConfig; sim: ParticleSim };
+/** `rank`: of the materials of the particles and of the trails, from a recording; -1 where it is not known. `by`: put in its place by hand. */
+type Drawn = { cfg: ParticleSystemConfig; sim: ParticleSim; rank?: readonly [number, number]; by?: number };
 const layerIn = (layers: readonly string[]) => (name: string) => { const i = layers.indexOf(name); return i < 0 ? layers.indexOf('Default') : i; };
 /** Under an orthographic camera, along its `ahead`. */
 const farFrom = (camera: Vec3, ahead?: Vec3) => (sim: ParticleSim, fudge = 0) => {
   const p = sim.center(), x = p.x - camera.x, y = p.y - camera.y, z = p.z - camera.z;
   return Math.fround((ahead ? x * ahead.x + y * ahead.y + z * ahead.z : Math.hypot(x, y, z)) + fudge);
 };
+const queueOf = (m: MaterialConfig) => m.shader === 'PixelFX/Sprite' ? 0 : renderQueue(m) - 3000;
+/** The particles of every system, or its sprite, and the trails that there are. */
 function places(systems: readonly Drawn[], camera: Vec3, layers: readonly string[], ahead?: Vec3): Place[] {
   const layerOf = layerIn(layers), far = farFrom(camera, ahead);
-  return systems.map(({ cfg: { particles, renderer: r, source }, sim }, index) => {
-    const by = particles ? r : source, m = r.material;
-    return { layer: layerOf(by.sortingLayer), order: by.sortingOrder, queue: !particles || m.shader === 'PixelFX/Sprite' ? 0 : renderQueue(m) - 3000, far: far(sim, particles ? r.sortingFudge : 0), kind: particles ? Kind.Particles : Kind.Sprite, index };
+  return systems.flatMap(({ cfg: { particles, renderer: r, source, trails }, sim, rank, by }, index) => {
+    const how = particles ? r : source, tie = (k: number) => by ?? Math.max(0, rank?.[k] ?? 0);
+    const one: Place = { layer: layerOf(how.sortingLayer), order: how.sortingOrder, queue: particles ? queueOf(r.material) : 0, far: far(sim, particles ? r.sortingFudge : 0), kind: particles ? Kind.Particles : Kind.Sprite, index, trail: false, tie: tie(0) };
+    return particles && trails.enabled ? [one, { ...one, queue: queueOf(r.trailMaterial), trail: true, tie: tie(1) }] : [one];
   });
 }
-export const drawOrder = (systems: readonly Drawn[], camera: Vec3, layers: readonly string[]): number[] => places(systems, camera, layers).sort(comparePlaces).map(p => p.index);
+const equal = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  const x = a as Record<string, unknown>, y = b as Record<string, unknown>, keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every(k => equal(x[k], y[k]));
+};
+const instances = (m: MaterialConfig) => isCustom(m) ? !!shaderResult(m).ok?.passes.some(p => p.instanced) : m.shader.startsWith('Universal');
+/** Mesh particles that the graphics card repeats by itself. */
+const repeats = ({ renderer: r }: ParticleSystemConfig) => r.renderMode === 'Mesh' && r.enableGPUInstancing && instances(r.material);
+/** Unity does not draw the trails of such particles if the shader of the trails could be repeated as well (measured, docs/BENCH.md). */
+export const losesTrails = (cfg: ParticleSystemConfig) => repeats(cfg) && instances(cfg.renderer.trailMaterial);
+/** Whether Unity draws two that follow one another in one go: one material, and vertices made alike. The trails count as their system does. */
+function together(a: Place, b: Place, systems: readonly Drawn[]): boolean {
+  if (a.kind !== Kind.Particles || b.kind !== Kind.Particles) return false;
+  const [s, t] = [systems[a.index], systems[b.index]], [r, q] = [s.cfg.renderer, t.cfg.renderer], i = s.rank?.[+!!a.trail] ?? -1, j = t.rank?.[+!!b.trail] ?? -1;
+  return (r.renderMode === 'Mesh') === (q.renderMode === 'Mesh') && r.maskInteraction === q.maskInteraction && r.customStreams === q.customStreams && (!r.customStreams || equal(r.vertexStreams, q.vertexStreams))
+    && (i >= 0 && j >= 0 ? i === j : equal(a.trail ? r.trailMaterial : r.material, b.trail ? q.trailMaterial : q.material)) && (!!a.trail || !repeats(s.cfg)) && (!!b.trail || !repeats(t.cfg));
+}
+/**
+ * What is drawn, from the first to the last, as Unity does (docs/BENCH.md): Sorting Layer, Order in Layer, render queue, the furthest first;
+ * in a tie all particles before all trails, then by material, then the one higher in the list. Of what it draws in one go the trails come first.
+ */
+function sorted(systems: readonly Drawn[], camera: Vec3, layers: readonly string[], ahead?: Vec3): Place[] {
+  // What is not there does not come between two others.
+  const there = ({ index, kind, trail }: Place) => { const { cfg: { renderer: r }, sim } = systems[index]; return kind !== Kind.Particles || (r.enabled && sim.place.active && (trail ? !losesTrails(systems[index].cfg) : (sim.count > 0 && r.renderMode !== 'None'))); };
+  const all = places(systems, camera, layers, ahead).sort(comparePlaces), list = all.filter(there), out: Place[] = [];
+  for (let i = 0, j; i < list.length; i = j) {
+    for (j = i + 1; j < list.length && together(list[j - 1], list[j], systems);) j++;
+    const run = list.slice(i, j);
+    out.push(...run.filter(p => p.trail), ...run.filter(p => !p.trail));
+  }
+  return [...out, ...all.filter(p => !there(p))];
+}
+export const drawOrder = (systems: readonly Drawn[], camera: Vec3, layers: readonly string[]): number[] => places(systems, camera, layers).sort(comparePlaces).filter(p => !p.trail).map(p => p.index);
+/** The same with the trails: '0' for the particles of the first system, '0t' for its trails. */
+export const drawList = (systems: readonly Drawn[], camera: Vec3, layers: readonly string[]): string[] => sorted(systems, camera, layers).map(p => p.index + (p.trail ? 't' : ''));
+
+/** Groups of systems that only their materials and the list put in order. */
+export function tiedGroups(systems: readonly Drawn[], camera: Vec3, layers: readonly string[], ahead?: Vec3): number[][] {
+  const all = places(systems, camera, layers, ahead).filter(p => p.kind === Kind.Particles && systems[p.index].cfg.renderer.enabled).sort(comparePlaces), out: Place[][] = [];
+  for (const p of all) { const g = out.at(-1); if (g && tied(g[0], p)) g.push(p); else out.push([p]); }
+  return out.map(g => [...new Set(g.map(p => p.index))].sort((a, b) => a - b)).filter(g => g.length > 1);
+}
 
 export function updateViews(systems: (Drawn & { view: ParticleView })[], camera: Vec3, forward: Vec3, up: Vec3, lead: number, layers: readonly string[], parallel = false) {
-  const ahead = parallel ? forward : undefined, masks = maskFinder(systems, layerIn(layers), farFrom(camera, ahead));
-  places(systems, camera, layers, ahead).sort(comparePlaces).forEach((at, place) => systems[at.index].view.update(camera, forward, up, lead, place, masks(at)));
+  const ahead = parallel ? forward : undefined, masks = maskFinder(systems, layerIn(layers), farFrom(camera, ahead)), list = sorted(systems, camera, layers, ahead);
+  const trails = new Map(list.flatMap((p, place) => p.trail ? [[p.index, place] as const] : []));
+  list.forEach((at, place) => { if (!at.trail) systems[at.index].view.update(camera, forward, up, lead, place, masks(at), trails.get(at.index)); });
 }

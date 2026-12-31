@@ -4,7 +4,7 @@ import { Tape } from './replay';
 import type { Vec3 } from '../core/types';
 import type { Lighting } from '../render/scenePass';
 
-export interface Layer { name: string; /** See ParticleSystemConfig; missing in older recordings. */ path?: string; seed: number; shown: boolean; /** '' unless it draws meshes. */ mesh: string; meshCenter: Vec3; meshSize: Vec3 }
+export interface Layer { name: string; /** See ParticleSystemConfig; missing in older recordings. */ path?: string; seed: number; shown: boolean; /** '' unless it draws meshes. */ /** Places of the materials of its particles and of its trails where nothing else tells what is drawn first, -1 if not known; missing in older recordings. */ tie?: number; trailTie?: number; mesh: string; meshCenter: Vec3; meshSize: Vec3 }
 /** What the recorder of unity-package says of a recording. */
 export interface Notes {
   /** Version of what comes after these notes: all particles, see replay.ts. Missing or 0: nothing does. */ particles?: number;
@@ -20,7 +20,7 @@ function readNotes(text: string, frames: number): Notes {
   try { n = JSON.parse(text); } catch { throw Error('錄製資訊不是有效的 JSON'); }
   const num = (...v: unknown[]) => v.every(x => typeof x === 'number' && Number.isFinite(x)), vec = (v?: Vec3) => !!v && num(v.x, v.y, v.z), list = Array.isArray;
   if (!n || !list(n.layers) || !list(n.cameras) || !list(n.counts) || n.cameras.length !== frames || n.counts.length !== frames * n.layers.length || !num(n.time, n.near, n.far) || !n.counts.every(x => num(x)) || !(n.near < n.far) ||
-    !n.layers.every(l => l && typeof l.name === 'string' && (l.path === undefined || typeof l.path === 'string') && num(l.seed) && vec(l.meshCenter) && vec(l.meshSize)) || !n.cameras.every(c => c && vec(c.position) && vec(c.rotation) && num(c.size, c.fov)) ||
+    !n.layers.every(l => l && typeof l.name === 'string' && (l.path === undefined || typeof l.path === 'string') && num(l.seed) && vec(l.meshCenter) && vec(l.meshSize) && [l.tie, l.trailTie].every(t => t === undefined || Number.isInteger(t))) || !n.cameras.every(c => c && vec(c.position) && vec(c.rotation) && num(c.size, c.fov)) ||
     ![undefined, '', 'intel', 'amd'].includes(n.cpu) || !(n.background === '' || HEX.test(n.background)) || !n.light || !HEX.test(n.light.color) || !HEX.test(n.light.ambient) || !vec(n.light.rotation as Vec3) || !num(n.light.intensity)) throw Error('錄製資訊不完整');
   return n;
 }

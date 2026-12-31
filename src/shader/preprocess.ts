@@ -67,7 +67,10 @@ export class Preprocessor {
   }
 
   private test(text: string): boolean {
-    const s = this.expand(text.replace(/\bdefined\s*(?:\(\s*(\w+)\s*\)|(\w+))/g, (_, a, b) => (this.macros.has(a ?? b) ? '1' : '0')));
+    const asked = (s: string) => s.replace(/\bdefined\s*(?:\(\s*(\w+)\s*\)|(\w+))/g, (_, a, b) => (this.macros.has(a ?? b) ? '1' : '0'));
+    // A macro may ask in its turn, about names that are not to be expanded first.
+    const opened = (s: string, depth = 0): string => asked(s).replace(/[A-Za-z_]\w*/g, n => { const m = this.macros.get(n); return m && !m.args && depth < 16 && /\bdefined\b/.test(m.body) ? `(${opened(m.body, depth + 1)})` : n; });
+    const s = this.expand(opened(text));
     const t = s.match(/\d+(?:\.\d+)?|[A-Za-z_]\w*|&&|\|\||[=!<>]=|[-+*/%<>!()&|]/g) ?? [];
     let i = 0;
     const RANK: Record<string, number> = { '||': 1, '&&': 2, '|': 3, '&': 4, '==': 5, '!=': 5, '<': 6, '>': 6, '<=': 6, '>=': 6, '+': 7, '-': 7, '*': 8, '/': 8, '%': 8 };

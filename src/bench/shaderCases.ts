@@ -6,6 +6,7 @@ import { loaded } from '../shader/registry';
 import type { BenchCase } from './cases';
 import classic from './shaders/Classic.shader?raw';
 import builtins from './shaders/Builtins.shader?raw';
+import expanded from './shaders/Expanded.shader?raw';
 import coords from './shaders/Coords.shader?raw';
 import cubeShader from './shaders/Cube.shader?raw';
 import dissolve from './shaders/Dissolve.shader?raw';
@@ -62,7 +63,8 @@ const UNMARKED = sheetShader.replace('[MainTexture] ', '').replace('Bench/Sheet'
 /** One that asks for another picture where none is given. */
 const PLAINS = ['white', 'black', 'gray', 'bump', 'red'], cubeFor = (plain: string) => cubeShader.replace('Cube) = ""', `Cube) = "${plain}"`).replace('Bench/Cube', `Bench/Cube-${plain}`);
 const BUILTINS_3 = builtins.replace('Bench/Builtins', 'Bench/Builtins-3').replace('#pragma vertex', '#pragma target 3.0\n            #pragma vertex');
-export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
+const EXPANDED_3 = expanded.replace('Bench/Expanded', 'Bench/Expanded-3').replace('#pragma vertex', '#pragma target 3.0\n            #pragma vertex');
+export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, expanded, EXPANDED_3, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
 
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
@@ -238,6 +240,7 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   for (const k of ['PLAIN', 'GRAY', 'NORMAL', 'LIGHT', 'SCREEN', 'MATH']) add(`shader-classic-${k.toLowerCase()}`, G, `CG 寫法，MODE_${k}`, [draw(classic, { _MainTex: k === 'PLAIN' || k === 'GRAY' ? LETTER : '', _TintColor: [0.8, 0.5, 0.3, 0.45] }, all(k === 'NORMAL' || k === 'LIGHT' ? ball : () => {}, s => { s.renderer.material.keywords = [`MODE_${k}`]; }))], [1]);
   for (const k of ['SHADE', 'CODE', 'LIGHTS']) add(`shader-builtins-${k.toLowerCase()}`, G, `Built-in 的函式，MODE_${k}`, [draw(builtins, {}, s => { s.renderer.material.keywords = [`MODE_${k}`]; })], [1]);
   add('shader-builtins-3', G, 'Built-in 的函式，target 3.0', [draw(BUILTINS_3, {}, s => { s.renderer.material.keywords = ['MODE_SHADE']; })], [1]);
+  for (const k of ['LAMBERT', 'BLINN', 'STANDARD', 'SPECULAR']) for (const on of [false, true]) add(`shader-expanded-${k.toLowerCase()}${on ? '-3' : ''}`, G, `展開後的光照 shader，${k}${on ? '，target 3.0，自己帶光' : ''}`, [draw(on ? EXPANDED_3 : expanded, { _Own: +on }, all(ball, s => { s.renderer.material.keywords = [`MODE_${k}`]; }))], [1]);
   add('shader-classic-rim', G, 'CG 寫法，兩個關鍵字', [draw(classic, { _TintColor: [0.5, 0.2, 0.2, 0.5], _Cull: 2 }, all(ball, s => { s.renderer.material.keywords = ['RIM_ON', 'MODE_GRAY']; }))], [1]);
   for (const [how, id] of ['pbr', 'blinn', 'hand', 'unlit'].entries()) add(`shader-shine-${id}`, G, `URP 光照函式，${id}`, [draw(shine, { _How: how }, ball)], [1], { camera: oblique });
   // Cube maps: every side, the seams between them, what a surface mirrors.

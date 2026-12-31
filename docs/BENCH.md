@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1483 個案例中 1479 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1503 個案例中 1499 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -30,7 +30,7 @@ npm run bench:unity -- --trip .
 npm run bench:trip
 ```
 
-第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 1382 個案例有 1379 個一致；另外 3 個是 `src-mr-center` 與 Mirror Once 的兩個，直接用原設定畫也不一致。
+第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 1402 個案例有 1399 個一致；另外 3 個是 `src-mr-center` 與 Mirror Once 的兩個，直接用原設定畫也不一致。
 
 ### 逐步比對粒子數
 
@@ -92,6 +92,10 @@ npm run bench:speed -- d5207f9
 | Oldest／Youngest in Front | 比較剩餘壽命，不是出生先後 |
 | By Distance／By Depth | 前者比較到相機的直線距離，後者比較沿相機前方向的深度 |
 | 系統之間的先後 | 先畫 Opaque；其餘依序比較 Sorting Layer、Order in Layer、材質 Render Queue，最後比較「相機到包圍盒中心的直線距離＋Sorting Fudge」，遠的先畫 |
+| 排序值完全相同 | 先畫所有粒子，再畫所有拖尾（拖尾用自己材質的 Render Queue）；兩組各自先依 shader、再依材質，同一個材質才依清單順序。與建立、啟用的先後及 Renderer 種類無關 |
+| 材質之間的先後 | 由 Unity 內部的編號決定，腳本讀不到，和 Instance ID、GUID、使用先後都不完全相符，重新匯入或重開後也可能改變。`TieOrder.cs` 讓 Unity 自己排一次再讀出結果，錄製檔會記下它 |
+| 一次畫完的 | 排好後相鄰、材質相同的系統會合成一次畫，這時**拖尾先畫、粒子後畫**，單一系統共用材質時也是。Billboard 與 Mesh 不合併，自訂的頂點資料不同也不合併；拖尾依它的系統的種類計算；用 GPU Instancing 畫的粒子不合併 |
+| Mesh 的拖尾 | Mesh 開啟 GPU Instancing，而且粒子與拖尾的 shader 都支援時，Unity 不畫拖尾 |
 | 縮放（Scaling Mode） | Hierarchy 用完整的父子矩陣；Local 只用自己的 Scale，但位置仍受父物件影響；Shape 只縮放出生位置。Local 空間的重力會除以縮放，所以落下的實際速度不變 |
 | 不等比縮放的 Billboard | 粒子先旋轉，再沿**世界座標軸**縮放，與相機方向無關。Min／Max Particle Size 只看 X 縮放。Stretch 的長度乘 X 縮放，速度部分不乘 |
 | 拉伸粒子的寬度方向 | 永遠與畫面平行 |
@@ -296,6 +300,7 @@ Trails 的 Die with Particles 關閉時：
 
 | 項目 | Unity（URP）的行為 |
 |---|---|
+| 展開後的光照 shader | 沒有 `#pragma surface`，只是用到 `SurfaceOutput`、`UnityGI`、`LightingStandard` 等的 vertex／fragment shader 可以用。URP 不給它們燈光，只有寫了 `multi_compile_fwdbase` 時會有環境光；反射是 0（場景沒有天空盒時量的）。低於 target 3.0 的 Standard 高光用到一張沒收錄的貼圖，只在 shader 自己帶光時有差別 |
 | 畫哪些 Pass | 每個物件最多畫三個，順序固定，與檔案裡的先後無關：沒有 LightMode 或 `SRPDefaultUnlit`、`UniversalForward`、`UniversalForwardOnly`，各取檔案裡的第一個 |
 | 不畫的 Pass | `LightweightForward`、`ForwardAdd`、`Universal2D`、`UniversalGBuffer` 與自訂名稱 |
 | 變成洋紅色 | 有 `Always`、`ForwardBase`、`Vertex`、`PrepassBase`、`VertexLMRGBM`、`VertexLM` 的 Pass 時，即使另有正常的 Pass 也一樣（前三個實測，後三個依原始碼）；Surface Shader 也是 |
@@ -346,7 +351,7 @@ Trails 的 Die with Particles 關閉時：
 - **Prewarm 加 Start Delay**：用腳本同時設定時，Unity 6 在實測的 300 格內完全不發射。網頁忽略 Start Delay 並正常預熱，匯入工具也把它設成 0，所以結果一致。
 - **錄製「粒子資料」會改變 Unity 的一個值**：錄製要用 `GetParticles`，Unity 之後會把非 Mesh 粒子的 MeshAxisOfRotation 從 (0,0,1) 改成 (0,1,0)。只影響讀取這個值的 shader；回放使用錄下的值，畫面仍然一致，但模擬模式會不同（`stream-axis` 差 13%）。要比對這種 shader 的模擬模式，錄製時請取消「粒子資料」。
 - **拖尾的點距剛好等於 Min Vertex Distance**：受浮點捨入影響，偶爾會早一步或晚一步加點（`sub-trails`）。粒子死亡時若剛好少加或多加最後一點，拖尾會早或晚一個點距的時間消失；例如速度 1、點距 0.2 時是 12 步，這段時間粒子數差 1。
-- **系統的 Order 與距離都完全相同**：網頁讓清單下方的在上面；由匯入工具產生、同材質的 prefab 在 Unity 執行時也是如此。但這不是 Unity 保證的規則：不同材質時由材質決定，手動重新啟用某個物件也會改變先後。要固定先後請設 Order in Layer。
+- **排序值完全相同、材質不同的系統**：錄製檔有記下材質的先後，比對時會採用；只有特效檔時無從得知，網頁依清單順序畫。比對頁的「圖層」會列出這些圖層，可以手動試排。要固定先後請設 Order in Layer。Sprite Renderer、遮罩與粒子之間仍依種類排，沒有依材質。
 - **沒有測的排序**：排序值完全相同的粒子。
 - **Lit 的環境反射**：網頁沒有，只有一盞方向光與單色環境光；測試時 Unity 端的反射貼圖是空的。實際場景的 Reflection Probe、天空盒、陰影和其他光源會讓 Lit 粒子看起來不同。
 - **內建網格**：Cube、Quad、Plane、Cylinder 的形狀與 Unity 相同，Sphere 和 Capsule 只是很接近。Cylinder 端面在 Unity 的切線不規則，貼 Normal Map 時會不同。

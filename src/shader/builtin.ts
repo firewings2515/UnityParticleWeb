@@ -38,6 +38,17 @@ const CG = /* hlsl */ `
 #define SCALED_NORMAL v.normal
 #define UnityStereoScreenSpaceUVAdjust(uv, st) uv
 #define UnityStereoClamp(uv, st) uv
+#define UNITY_SHOULD_SAMPLE_SH (defined(LIGHTPROBE_SH) && !defined(UNITY_PASS_FORWARDADD))
+#define UNITY_SAMPLE_FULL_SH_PER_PIXEL 0
+#define UNITY_TRANSFER_FOG_COMBINED_WITH_TSPACE(o, p)
+#define UNITY_TRANSFER_FOG_COMBINED_WITH_WORLD_POS(o, p)
+#define UNITY_EXTRACT_FOG(i)
+#define UNITY_POSITION(p) float4 p : SV_POSITION
+#define UNITY_VPOS_TYPE float4
+#define UNITY_EXTRACT_FOG_FROM_TSPACE(i)
+#define UNITY_EXTRACT_FOG_FROM_WORLD_POS(i)
+#define UNITY_EXTRACT_FOG_FROM_EYE_VEC(i)
+static const float4 unity_SpecCube0_HDR = { 1, 1, 0, 0 }, unity_SpecCube1_HDR = { 1, 1, 0, 0 };
 static const float4 _LightColor0 = { 0, 0, 0, 0 };
 static const float4 _WorldSpaceLightPos0 = { 0, 0, 0, 0 };
 struct appdata_tan { float4 vertex : POSITION; float4 tangent : TANGENT; float3 normal : NORMAL; float4 texcoord : TEXCOORD0; };
@@ -135,6 +146,99 @@ float3x3 CreateTangentToWorldPerVertex(float3 n, float3 t, float s) { return flo
 #endif
 `;
 
+/** What a lit shader calls once its surface function is written out: the names and fields are Unity's, which such code spells out. */
+const SURFACES = /* hlsl */ `
+#ifndef HZ_SURFACES
+#define HZ_SURFACES
+#ifdef DIRECTIONAL
+#define USING_DIRECTIONAL_LIGHT
+#endif
+float4 _SpecColor;
+struct UnityLight { float3 color; float3 dir; float ndotl; };
+struct UnityIndirect { float3 diffuse; float3 specular; };
+struct UnityGI { UnityLight light; UnityIndirect indirect; };
+struct UnityGIInput { UnityLight light; float3 worldPos; float3 worldViewDir; float atten; float3 ambient; float4 lightmapUV; float4 probeHDR[2]; };
+struct Unity_GlossyEnvironmentData { float roughness; float3 reflUVW; };
+struct SurfaceOutput { float3 Albedo; float3 Normal; float3 Emission; float Specular; float Gloss; float Alpha; };
+struct SurfaceOutputStandard { float3 Albedo; float3 Normal; float3 Emission; float Metallic; float Smoothness; float Occlusion; float Alpha; };
+struct SurfaceOutputStandardSpecular { float3 Albedo; float3 Specular; float3 Normal; float3 Emission; float Smoothness; float Occlusion; float Alpha; };
+
+float3 ShadeSHPerVertex(float3 n, float3 so_far) {
+#if SHADER_TARGET < 30
+  return so_far + ShadeSH9(float4(n, 1.0));
+#else
+  return so_far + SHEvalLinearL2(float4(n, 1.0));
+#endif
+}
+float3 ShadeSHPerPixel(float3 n, float3 so_far, float3 p) {
+#if SHADER_TARGET < 30
+  return so_far;
+#else
+  return max(0.0, so_far + SHEvalLinearL0L1(float4(n, 1.0)));
+#endif
+}
+Unity_GlossyEnvironmentData UnityGlossyEnvironmentSetup(float smoothness, float3 view, float3 n, float3 f0) { Unity_GlossyEnvironmentData g; g.roughness = 1.0 - smoothness; g.reflUVW = reflect(-view, n); return g; }
+UnityGI UnityGlobalIllumination(UnityGIInput d, float occlusion, float3 n) {
+  UnityGI g = (UnityGI)0; g.light = d.light; g.light.color *= d.atten;
+#if UNITY_SHOULD_SAMPLE_SH
+  g.indirect.diffuse = ShadeSHPerPixel(n, d.ambient, d.worldPos);
+#endif
+  g.indirect.diffuse *= occlusion; return g;
+}
+// Nothing is mirrored: URP leaves the cube map that these files read empty.
+float3 UnityGI_IndirectSpecular(UnityGIInput d, float occlusion, Unity_GlossyEnvironmentData e) { return float3(0, 0, 0); }
+UnityGI UnityGlobalIllumination(UnityGIInput d, float occlusion, float3 n, Unity_GlossyEnvironmentData e) { UnityGI g = UnityGlobalIllumination(d, occlusion, n); g.indirect.specular = UnityGI_IndirectSpecular(d, occlusion, e); return g; }
+
+float4 BRDF1_Unity_PBS(float3 diffuse, float3 specular, float rest, float smoothness, float3 n, float3 view, UnityLight light, UnityIndirect around) {
+  float rough = 1.0 - smoothness, a = max(rough * rough, 0.002);
+  float3 h = Unity_SafeNormalize(light.dir + view);
+  float nv = abs(dot(n, view)), nl = saturate(dot(n, light.dir)), nh = saturate(dot(n, h)), lh = saturate(dot(light.dir, h));
+  float shine = SmithJointGGXVisibilityTerm(nl, nv, a) * GGXTerm(nh, a) * 3.14159265359;
+#ifdef UNITY_COLORSPACE_GAMMA
+  shine = sqrt(max(1e-4, shine));
+#endif
+  shine = max(0.0, shine * nl) * (any(specular) ? 1.0 : 0.0);
+#ifdef _SPECULARHIGHLIGHTS_OFF
+  shine = 0.0;
+#endif
+  float3 c = diffuse * (around.diffuse + light.color * DisneyDiffuse(nv, nl, lh, rough) * nl) + shine * light.color * FresnelTerm(specular, lh)
+    + around.specular / (a * a + 1.0) * FresnelLerp(specular, saturate(smoothness + 1.0 - rest).xxx, nv);
+  return float4(c, 1.0);
+}
+// For small devices, and for shaders below target 3.0. Its highlight comes from a texture that is not here; URP gives such shaders no light that would show it.
+float4 BRDF3_Unity_PBS(float3 diffuse, float3 specular, float rest, float smoothness, float3 n, float3 view, UnityLight light, UnityIndirect around) {
+  float edge = 1.0 - saturate(dot(n, view)); edge *= edge; edge *= edge;
+  return float4(diffuse * (light.color * saturate(dot(n, light.dir)) + around.diffuse) + around.specular * lerp(specular, saturate(smoothness + 1.0 - rest).xxx, edge), 1.0);
+}
+#ifndef UNITY_BRDF_PBS
+#if SHADER_TARGET < 30
+#define UNITY_BRDF_PBS BRDF3_Unity_PBS
+#else
+#define UNITY_BRDF_PBS BRDF1_Unity_PBS
+#endif
+#endif
+
+float4 UnityLambertLight(SurfaceOutput s, UnityLight l) { return float4(s.Albedo * l.color * max(0.0, dot(s.Normal, l.dir)), s.Alpha); }
+float4 LightingLambert(SurfaceOutput s, UnityGI g) { float4 c = UnityLambertLight(s, g.light); c.rgb += s.Albedo * g.indirect.diffuse; return c; }
+void LightingLambert_GI(SurfaceOutput s, UnityGIInput d, inout UnityGI g) { g = UnityGlobalIllumination(d, 1.0, s.Normal); }
+float4 UnityBlinnPhongLight(SurfaceOutput s, float3 view, UnityLight l) { float nh = max(0.0, dot(s.Normal, normalize(l.dir + view))); return float4(l.color * (s.Albedo * max(0.0, dot(s.Normal, l.dir)) + _SpecColor.rgb * pow(nh, s.Specular * 128.0) * s.Gloss), s.Alpha); }
+float4 LightingBlinnPhong(SurfaceOutput s, float3 view, UnityGI g) { float4 c = UnityBlinnPhongLight(s, view, g.light); c.rgb += s.Albedo * g.indirect.diffuse; return c; }
+void LightingBlinnPhong_GI(SurfaceOutput s, UnityGIInput d, inout UnityGI g) { g = UnityGlobalIllumination(d, 1.0, s.Normal); }
+float4 LightingStandard(SurfaceOutputStandard s, float3 view, UnityGI g) {
+  float rest, shown; float3 specular, albedo = DiffuseAndSpecularFromMetallic(s.Albedo, s.Metallic, specular, rest);
+  albedo = PreMultiplyAlpha(albedo, s.Alpha, rest, shown);
+  return float4(UNITY_BRDF_PBS(albedo, specular, rest, s.Smoothness, normalize(s.Normal), view, g.light, g.indirect).rgb, shown);
+}
+void LightingStandard_GI(SurfaceOutputStandard s, UnityGIInput d, inout UnityGI g) { g = UnityGlobalIllumination(d, s.Occlusion, s.Normal, UnityGlossyEnvironmentSetup(s.Smoothness, d.worldViewDir, s.Normal, s.Albedo)); }
+float4 LightingStandardSpecular(SurfaceOutputStandardSpecular s, float3 view, UnityGI g) {
+  float rest, shown; float3 albedo = EnergyConservationBetweenDiffuseAndSpecular(s.Albedo, s.Specular, rest);
+  albedo = PreMultiplyAlpha(albedo, s.Alpha, rest, shown);
+  return float4(UNITY_BRDF_PBS(albedo, s.Specular, rest, s.Smoothness, normalize(s.Normal), view, g.light, g.indirect).rgb, shown);
+}
+void LightingStandardSpecular_GI(SurfaceOutputStandardSpecular s, UnityGIInput d, inout UnityGI g) { g = UnityGlobalIllumination(d, s.Occlusion, s.Normal, UnityGlossyEnvironmentSetup(s.Smoothness, d.worldViewDir, s.Normal, s.Specular)); }
+#endif
+`;
+
 const SPRITES = /* hlsl */ `
 #ifndef HZ_SPRITES
 #define HZ_SPRITES
@@ -161,7 +265,7 @@ const all = (names: string, text: string) => names.split(' ').map((n): [string, 
 /** Files of Unity's own of which only what is common to all is here. Who asks for more is told by name what is missing. */
 const PARTLY = 'UnityStandardConfig UnityImageBasedLighting UnityDeprecated UnityShadowLibrary UnityGBuffer UnityDeferredLibrary UnityMetaPass UnityStandardInput UnityStandardCore UnityStandardCoreForward UnityStandardCoreForwardSimple UnityStandardMeta UnityStandardShadow UnityStandardParticles UnityStandardParticleInstancing UnityStandardParticleShadow UnityStandardParticleEditor UnityColorGamut UnityCustomRenderTexture UnityShaderUtilities TerrainEngine Tessellation TextCoreProperties UnityUIEFilter';
 export const BUILTIN_FILES = new Map([
-  ...all('UnityCG UnityUI', CG), ...all('Lighting AutoLight UnityPBSLighting UnityLightingCommon UnityStandardUtils UnityStandardBRDF UnityGlobalIllumination', CG + STANDARD),
-  ...all('UnitySprites', CG + SPRITES), ...all(PARTLY, CG + STANDARD),
+  ...all('UnityCG UnityUI', CG), ...all('Lighting AutoLight UnityPBSLighting UnityLightingCommon UnityStandardUtils UnityStandardBRDF UnityGlobalIllumination', CG + STANDARD + SURFACES),
+  ...all('UnitySprites', CG + SPRITES), ...all(PARTLY, CG + STANDARD + SURFACES),
 ]);
 export const isPartly = (name: string) => PARTLY.split(' ').includes(name.replace(/\.cginc$/, ''));

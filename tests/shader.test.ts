@@ -115,6 +115,14 @@ describe('HLSL to GLSL', () => {
     expect(run(s, ['_FOO']).fragment).toContain('0.25'); expect(run(s, ['_FOO']).fragment).not.toContain('0.75');
     expect(run(s).fragment).toContain('0.75');
   });
+  it('follows a macro that asks what is defined', () => {
+    const s = shader('\n#define ON (defined(_FOO) && !defined(X))\n#if ON\nreturn half4(0.25, 0, 0, 1);\n#else\nreturn half4(0.75, 0, 0, 1);\n#endif\n', { extra: '#pragma shader_feature_local _FOO' });
+    expect(run(s, ['_FOO']).fragment).toContain('0.25'); expect(run(s).fragment).toContain('0.75');
+  });
+  it('tells a surface shader from one that is written out', () => {
+    const s = parseShader(file('Expanded').replace('#pragma multi_compile_fog', '// #pragma surface surf Standard'));
+    expect(translate(s, ['MODE_STANDARD']).passes).toHaveLength(1);
+  });
   it('names what it does not know instead of guessing', () => {
     expect(() => run(shader('return Mystery(1);'))).toThrow('Mystery');
     expect(() => run(shader('return nowhere;'))).toThrow('nowhere');

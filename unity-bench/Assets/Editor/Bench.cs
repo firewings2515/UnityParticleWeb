@@ -24,7 +24,7 @@ public static class Bench
     [Serializable] class Shot { public int step; public Parts[] systems; }
     /// <summary>12 numbers per particle, world space: position, velocity, size, rotation (degrees), colour.</summary>
     [Serializable] class Parts { public int count; public float[] data; public Vector3 center; /* 8 per vertex of the trails: position, u, colour */ public float[] trail; /* Seconds each particle has left. */ public float[] life; }
-    [Serializable] class Result { public string id; public string error; public Shot[] shots; }
+    [Serializable] class Result { public string id; public string error; public Shot[] shots; /* Of the materials of each system and of its trails, see TieOrder. */ public int[] ranks; }
     [Serializable] class Report { public string cpu = SystemInfo.processorType.Contains("AMD") ? "amd" : "intel"; public string unity, pipeline, colorSpace, graphics; public Result[] results; }
 
     static string root; static MeshData[] meshes; static ModelData[] models; static OutlineData[] outlines; static ShaderFile[] shaders;
@@ -225,7 +225,7 @@ public static class Bench
                 foreach (var d in drive) d((step + 1) / 60f);
                 yield return true;
             }
-            results.Add(new Result { id = c.id, error = "", shots = shots.ToArray() });
+            results.Add(new Result { id = c.id, error = "", shots = shots.ToArray(), ranks = c.id.StartsWith("tie-") ? TieOrder.Of(systems) : null });
             var rt = cam.targetTexture;
             UnityEngine.Object.DestroyImmediate(cam.gameObject);
             rt.Release();
