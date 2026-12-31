@@ -1,21 +1,25 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tapeCases } from '../src/bench/tapeCases';
 import { ReplaySim, Tape } from '../src/compare/replay';
 import { particles, spread, worth } from '../src/compare/tapes';
 import { defaultSystem } from '../src/core/defaults';
 import { placeAll } from '../src/core/hierarchy';
 import { makeBuffers, ParticleSim } from '../src/core/simulation';
+import { setProcessor } from '../src/core/reciprocal';
 import counts from './fixtures/unityCounts.json';
 
 // Numbers of particles in each of 181 steps of Unity 6000.3.31f1 in Play mode, as "count*steps" (docs/BENCH.md).
 const unity = counts as unknown as Record<string, Record<string, string>>;
-/** Steps in which one particle or trail ends right on the step, where the last bit decides. */
+/** Steps in which the last bit decides: most of them of the last point of a trail, which goes by a clock of its own. */
 const KNOWN: Record<string, Record<string, number>> = {
-  'fix-prewarm': { 'Duration 0.5 Life 0.13 Rate 6': 1, 'Duration 1 Life 0.13 Rate 6': 1 }, 'fix-prewarm-steps': { 'Speed 1 Life 1.7 Rate 3 true': 1, 'Speed 1 Life 1.7 Rate 4 true': 1 },
-  'fix-kinds-prewarm-2-1': { ...Object.fromEntries(['Plain', 'Gravity', 'Speed 0', 'Life Curve', 'Life Two', 'Velocity', 'Force', 'Size', 'Rotation', 'Ribbon', 'Mesh'].map(k => [k, 1])), 'Trails stay': 3 },
-  // The last point of a trail, which goes by a clock of its own.
+  // Births right on the seam of steps that are as long as the cycle.
+  'fix-prewarm-long-cycles': { 'World Duration 0.7 Rate': 16, 'Local Duration 1 Rate': 15, 'Local Duration 0.7 Rate': 14, 'Local Duration 0.5 Rate': 14, 'Local Duration 0.3 Rate': 1, 'Local Duration 0.3 Burst': 1 }, 'fix-prewarm-long-speed': { 'Local Speed 3 Life 13': 1 },
+  'fix-prewarm-steps': { 'Speed 1 Life 1.7 Rate 3 true': 1 }, 'fix-kinds-prewarm-2-1': { 'Trails stay': 3 },
   'fix-kinds-short': { 'Trails stay': 4 }, 'fix-short-more': { 'Trail fine': 7, 'Trail still': 4, 'Trail World': 7 }, 'fix-kinds-prewarm-1-0-8': { 'Trails stay': 1 }, 'fix-kinds-prewarm-1-1': { 'Trails stay': 3 }, 'fix-kinds-prewarm-3-1': { 'Trails stay': 1 },
 };
+// That computer has an AMD processor.
+beforeEach(() => setProcessor('amd'));
+afterEach(() => setProcessor('intel'));
 
 const cases = tapeCases();
 describe('particles as Unity counts them', () => {

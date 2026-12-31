@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1479 個案例中 1475 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1483 個案例中 1479 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -30,7 +30,7 @@ npm run bench:unity -- --trip .
 npm run bench:trip
 ```
 
-第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 1373 個案例有 1370 個一致；另外 3 個是 `src-mr-center` 與 Mirror Once 的兩個，直接用原設定畫也不一致。
+第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 1382 個案例有 1379 個一致；另外 3 個是 `src-mr-center` 與 Mirror Once 的兩個，直接用原設定畫也不一致。
 
 ### 逐步比對粒子數
 
@@ -43,7 +43,7 @@ npm run bench:tapes
 
 | 案例 | 標準 | 結果 |
 |---|---|---|
-| `fix-*`：沒有亂數，847 層（Rate、Burst、Start Delay、Prewarm、Simulation Speed、Max Particles、Ring Buffer、Trigger、拖尾、運動） | 181 步的粒子數**全部相同**；位置差 ≤ 0.002、年齡差 ≤ 0.001 | 824 層通過。其餘 23 層有 1～7 步差 1 顆，見「仍有的差異」 |
+| `fix-*`：沒有亂數，948 層（Rate、Burst、Start Delay、Prewarm、Simulation Speed、Max Particles、Ring Buffer、Trigger、拖尾、運動） | 181 步的粒子數**全部相同**；位置差 ≤ 0.002、年齡差 ≤ 0.001 | 929 層通過。其餘 19 層見「仍有的差異」 |
 | `odds-*`：有亂數，每組 150 個樣本以上 | 平均粒子數差 ≤ 5%，而且在統計誤差（3 個標準誤，最少 0.5%）以內；第 20、65、110、179 步的粒子數、位置、速度、大小、旋轉、顏色、年齡與壽命分布相同（Kolmogorov–Smirnov，千分之一） | 全部通過，平均差最大 1.6% |
 | `odds-life*`、`odds-few-*`、`odds-start-curves`：只有壽命的亂數會影響粒子數 | 讓網頁的粒子改用 Unity 錄到的壽命後，181 步的粒子數**全部相同** | 除了 Prewarm 加拖尾那一組（150 層裡 79 層），全部通過 |
 
@@ -85,7 +85,8 @@ npm run bench:speed -- d5207f9
 | 隨時間變化的 Start 屬性 | Start Speed 用粒子的出生時刻取值；Lifetime、Size、Rotation、Color 與 Rate 用該步結束的時刻 |
 | Rotation over Lifetime | 曲線用該步開始時的年齡取值 |
 | Simulation Speed | 每步超過 0.03 秒時平均切成小步 |
-| Prewarm | 只往回模擬「最長的 Start Lifetime」，不是一個週期。Local 空間每步 0.02 秒並用精確軌跡，不足一步的時間在第一格之後才補上（小於百萬分之一秒則捨去），已經過期的粒子會以看不見的狀態留在第 0 格，預熱期間也照樣占用 Max Particles 的名額；World 空間或重力是曲線時用一般切步。沒有循環時不作用 |
+| Prewarm | 只往回模擬「最長的 Start Lifetime」，不是一個週期。Local 空間每步 0.02 秒並用精確軌跡，不足一步的時間在第一格之後才補上（小於百萬分之一秒則捨去），已經過期的粒子會以看不見的狀態留在第 0 格，預熱期間也照樣占用 Max Particles 的名額；World 空間或重力是曲線時每步最多 0.03 秒。離結束超過 5 秒的部分改走長步：總長 10 秒以內每步 0.2 秒，超過則 1 秒，都不超過一個週期，最後一步可能跨進那 5 秒（用重力下的位移量出來的）。沒有循環時不作用 |
+| 壽命與 CPU | Unity 用 CPU 的近似倒數指令算「1 ÷ 壽命」再修正兩次，Intel 與 AMD 的近似值不同，約五分之一的壽命會差一個最小單位。粒子剛好活整數步時（例如 0.15 秒、60 Hz 的第 9 步），同一個特效在兩種電腦上會差一步。作法見 `src/core/reciprocal.ts`；編輯器用 Intel，比對時依錄製檔，舊檔由壽命推算。Intel 的表依公開的規則，並以 0.15 秒的實際錄製核對；AMD 的表在 Ryzen 5 5500GT 上量得，6000 個壽命全部相同 |
 | Max Particles | 名額不足時，留下該步中最晚出生的粒子；沒發射的不會補發 |
 | Sort Mode None 的順序 | 每 4 顆一組：出生時由後往前填，死亡時由最後一顆補位 |
 | Oldest／Youngest in Front | 比較剩餘壽命，不是出生先後 |
@@ -305,6 +306,8 @@ Trails 的 Die with Particles 關閉時：
 | 裁切空間 | D3D 畫到貼圖時上下顛倒：`UNITY_MATRIX_P` 的 y 是負的，`_ProjectionParams.x` 是 −1，所以在裁切空間往上移會變成往下。`unity_CameraProjection` 不受影響 |
 | 不在 Properties 的貼圖 | 灰色，`_ST` 與 `_TexelSize` 是 0 |
 | `_GlossyEnvironmentColor` | 環境光 × Lighting 視窗的 Intensity Multiplier（反射）；網頁當成 1。shader 開啟 `_ENVIRONMENTREFLECTIONS_OFF` 時，PBR 會用它當成環境反光 |
+| Built-in 的內建檔 | 常用的數學、編碼與 Sprite 函式已收錄並和 Unity 比對（`shader-builtins-*`）。`UnityStandardInput.cginc`、`UnityStandardParticles.cginc` 等檔案只收錄共用的部分，用到沒收錄的函式時，會寫出函式與檔案名稱 |
+| `SHADER_TARGET` | 依 `#pragma target`，沒寫是 25 |
 | Built-in 的光源變數 | `_LightColor0`、`_WorldSpaceLightPos0`、`UNITY_LIGHTMODEL_AMBIENT` 都是 0；`ShadeSH9` 是環境光 |
 
 | 正反面 | `VFACE`、`SV_IsFrontFace`、`FRONT_FACE_SEMANTIC` 都以網格的繞序為準，Cull Front 時看到的是背面。負縮放、鏡像父物件、Flip 與 Billboard 都和 Unity 比對過（`shader-face-*`） |
@@ -321,7 +324,9 @@ Trails 的 Die with Particles 關閉時：
 
 ## 仍有的差異
 
-- **Prewarm 之後的捨入**：年齡或 Burst 剛好落在步的邊界，而且 Prewarm 有不足一步的時間時，那一步可能差一次，下一步就恢復。`fix-*` 的 847 層裡有 15 層，都只差 1 步；其中 11 層是同一組設定換不同模組。
+- **長 Prewarm 的步界**：最長壽命超過 10 秒、而且週期不到 1 秒左右時，出生剛好落在步界的粒子可能早或晚一步，有 9 層（其中 3 層只有同一步裡的先後不同）。另有 1 層是 Simulation Speed 3，只差 1 步；1 層是壽命 1.7 秒，也只差 1 步。
+- **極長壽命的 Prewarm**：超過 5000 個長步（通常是 5000 秒）時，網頁跳過最前面的整數個週期，免得停住；只有發射很慢、粒子數到不了上限時看得出來。
+- **其他廠牌的 CPU**：只有 Intel 與 AMD 的表。Apple 或 ARM 電腦錄的檔案以 Intel 計算，剛好活整數步的粒子可能差一步。
 - **拖尾消失的那一步**：Trails 關閉 Die with Particles 時，最後一個點剛好在步的邊界到期，會早一步或晚一步離開名單，下一步恢復。`fix-*` 有 8 層，181 步裡差 1～7 步；`odds-life-prewarm-trails` 的 150 層裡有 65 層差 1 步，另外 6 層差 12 步，是下面「拖尾的點距」那一項造成的。試過的浮點算法都不能全部對上，現在用最接近的一種。單元測試逐層寫明差幾步，多一步或少一步都會失敗。
 - **不在 Play 模式錄的 Prewarm**：Unity 的 `Simulate()` 預熱時切步和 `Play()` 不同，整體時間差最多 0.02 秒，所以粒子數偶爾差一顆，之後也不會追上。沒有 Prewarm 時兩種模式逐步相同。要逐格比對有 Prewarm 的特效，請在 Play 模式錄；網頁以 Play 模式為準。
 - **Mirror Once**：WebGL 沒有這種 Wrap，用 Clamp 代替，UV 介於 -1 與 0 時不同（`shader-look-once`、`shader-look-once-small` 未通過）。匯出工具會提醒。

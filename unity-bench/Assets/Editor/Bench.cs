@@ -25,7 +25,7 @@ public static class Bench
     /// <summary>12 numbers per particle, world space: position, velocity, size, rotation (degrees), colour.</summary>
     [Serializable] class Parts { public int count; public float[] data; public Vector3 center; /* 8 per vertex of the trails: position, u, colour */ public float[] trail; /* Seconds each particle has left. */ public float[] life; }
     [Serializable] class Result { public string id; public string error; public Shot[] shots; }
-    [Serializable] class Report { public string unity, pipeline, colorSpace, graphics; public Result[] results; }
+    [Serializable] class Report { public string cpu = SystemInfo.processorType.Contains("AMD") ? "amd" : "intel"; public string unity, pipeline, colorSpace, graphics; public Result[] results; }
 
     static string root; static MeshData[] meshes; static ModelData[] models; static OutlineData[] outlines; static ShaderFile[] shaders;
     static readonly List<Action<float>> drive = new List<Action<float>>();

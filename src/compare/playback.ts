@@ -1,4 +1,5 @@
 import { FIXED_STEP, ParticleSim } from '../core/simulation';
+import type { Processor } from '../core/reciprocal';
 import { Tape } from './replay';
 import type { Vec3 } from '../core/types';
 import type { Lighting } from '../render/scenePass';
@@ -7,6 +8,7 @@ export interface Layer { name: string; /** See ParticleSystemConfig; missing in 
 /** What the recorder of unity-package says of a recording. */
 export interface Notes {
   /** Version of what comes after these notes: all particles, see replay.ts. Missing or 0: nothing does. */ particles?: number;
+  /** Make of the processor that Unity ran on; missing in older recordings, '' for another make. */ cpu?: Processor | '';
   unity: string; mode: 'play' | 'edit'; /** What shaders read as _Time in the first frame; -1 if that is not known. */ time: number;
   orthographic: boolean; near: number; far: number; /** '' unless one colour. */ background: string;
   light: Lighting & { /** Whether that is all the light there was. */ simple: boolean };
@@ -19,7 +21,7 @@ function readNotes(text: string, frames: number): Notes {
   const num = (...v: unknown[]) => v.every(x => typeof x === 'number' && Number.isFinite(x)), vec = (v?: Vec3) => !!v && num(v.x, v.y, v.z), list = Array.isArray;
   if (!n || !list(n.layers) || !list(n.cameras) || !list(n.counts) || n.cameras.length !== frames || n.counts.length !== frames * n.layers.length || !num(n.time, n.near, n.far) || !n.counts.every(x => num(x)) || !(n.near < n.far) ||
     !n.layers.every(l => l && typeof l.name === 'string' && (l.path === undefined || typeof l.path === 'string') && num(l.seed) && vec(l.meshCenter) && vec(l.meshSize)) || !n.cameras.every(c => c && vec(c.position) && vec(c.rotation) && num(c.size, c.fov)) ||
-    !(n.background === '' || HEX.test(n.background)) || !n.light || !HEX.test(n.light.color) || !HEX.test(n.light.ambient) || !vec(n.light.rotation as Vec3) || !num(n.light.intensity)) throw Error('錄製資訊不完整');
+    ![undefined, '', 'intel', 'amd'].includes(n.cpu) || !(n.background === '' || HEX.test(n.background)) || !n.light || !HEX.test(n.light.color) || !HEX.test(n.light.ambient) || !vec(n.light.rotation as Vec3) || !num(n.light.intensity)) throw Error('錄製資訊不完整');
   return n;
 }
 

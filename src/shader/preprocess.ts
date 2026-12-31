@@ -10,6 +10,8 @@ export class Preprocessor {
   readonly missing = new Map<string, readonly string[]>();
   /** Files of Unity's own that were asked for: what they offer is in library.ts, as far as it goes. */
   readonly skipped: string[] = [];
+  /** Files that were asked for and are here. */
+  readonly found = new Set<string>();
   readonly pragmas: string[] = [];
   private seen = new Set<string>();
   /** Letters read so far. Macros and files may double themselves over and over. */
@@ -53,7 +55,7 @@ export class Preprocessor {
           const path = /["<]([^">]+)[">]/.exec(rest)?.[1] ?? rest, name = path.split(/[\\/]/).at(-1)!, text = this.files.get(name);
           // A path into Unity's packages never means a file of one's own that is called the same.
           if (this.known(path)) { this.skipped.push(path); continue; }
-          if (text !== undefined) { if (!this.seen.has(name)) { if (/#\s*pragma\s+once/.test(text)) this.seen.add(name); out.push(this.run(text, [...chain, name])); } }
+          if (text !== undefined) { this.found.add(name); if (!this.seen.has(name)) { if (/#\s*pragma\s+once/.test(text)) this.seen.add(name); out.push(this.run(text, [...chain, name])); } }
           else if (!this.missing.has(path)) this.missing.set(path, chain);
         } else if (word === 'error') throw new ShaderError(`shader 裡的 #error：${rest}`);
       }
