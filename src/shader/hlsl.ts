@@ -614,7 +614,7 @@ export class Writer {
       if (f === 'SampleLevel') return this.sample(tex, 'lod', wrap(at(1, P), name), [at(2, F)]);
       if (f === 'SampleBias') return this.sample(tex, 'bias', wrap(at(1, P), name), [at(2, F)]);
       if (f === 'SampleGrad') return this.sample(tex, 'grad', wrap(at(1, P), name), [at(2, P), at(3, P)]);
-      if (f === 'Load') { const p = at(0, num('int', 3)); return { s: `texelFetch(${name}, (${p}).xy, (${p}).z)`, t: F4 }; }
+      if (f === 'Load') { const p = at(0, num('int', 3)); const depth = tex.k === 'id' && tex.v === '_CameraDepthTexture', s = `hz_load(${name}, ${p}, vec4(${depth ? '1.0' : '0.0'}))`; return { s: depth ? `hz_depth(${s})` : s, t: F4 }; }
       throw new ShaderError(`不支援貼圖的 ${f}`);
     }
     const own = this.m.functions.get(f);
@@ -707,6 +707,8 @@ ${['float', 'vec2', 'vec3', 'vec4'].map(t => `${t} hz_mod(${t} a, ${t} b) { retu
 ${t} hz_smooth(${t} a, ${t} b, ${t} x) { ${t} t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }`).join('\n')}
 ${['int', 'ivec2', 'ivec3', 'ivec4'].map(t => `${t} hz_mod(${t} a, ${t} b) { return a - b * (a / b); }`).join('\n')}
 vec2 hz_clamp(sampler2D t, vec2 uv) { vec2 half_ = 0.5 / vec2(textureSize(t, 0)); return clamp(uv, half_, 1.0 - half_); }
+// Outside of the picture there is nothing.
+vec4 hz_load(sampler2D t, ivec3 p, vec4 none) { return any(lessThan(p.xy, ivec2(0))) || any(greaterThanEqual(p.xy, textureSize(t, p.z))) ? none : texelFetch(t, p.xy, p.z); }
 vec4 hz_depth(vec4 d) { return vec4(1.0 - d.r, 0.0, 0.0, 1.0); }
 void hz_clip(float v) { ${fragment ? 'if (v < 0.0) discard;' : ''} }
 `;

@@ -15,7 +15,7 @@ public static class Bench
 {
     // ---- cases
     [Serializable] class CaseFile { public ShaderFile[] shaders; public MeshData[] meshes; public ModelData[] models; public OutlineData[] outlines; public string[] sortingLayers; public int size; public float fov; public LightData light; public Case[] cases; }
-    [Serializable] class Case { public string id; public Sys[] systems; public int[] steps; public Cam camera; public string background; public string prefab; public bool play; public Move move; /* of the objects without a particle system, on top */ public Move sourceMove; }
+    [Serializable] class Case { public string id; public Sys[] systems; public int[] steps; public Cam camera; public string background; public string prefab; public bool play; /* Depth Texture Mode After Transparents, and no Opaque Texture */ public bool late; public Move move; /* of the objects without a particle system, on top */ public Move sourceMove; }
     /// <summary>The whole effect goes this way: velocity * t + acceleration * t * t.</summary>
     [Serializable] class Move { public Vector3 velocity, acceleration; }
     [Serializable] class LightData { public Vector2 rotation; public string color, ambient; public float intensity; }
@@ -24,7 +24,7 @@ public static class Bench
     [Serializable] class Shot { public int step; public Parts[] systems; }
     /// <summary>12 numbers per particle, world space: position, velocity, size, rotation (degrees), colour.</summary>
     [Serializable] class Parts { public int count; public float[] data; public Vector3 center; /* 8 per vertex of the trails: position, u, colour */ public float[] trail; /* Seconds each particle has left. */ public float[] life; }
-    [Serializable] class Result { public string id; public string error; public Shot[] shots; /* Of the materials of each system and of its trails, see TieOrder. */ public int[] ranks; }
+    [Serializable] class Result { public string id; public string error; public Shot[] shots; /* Of the materials of each system and of its trails, see TieOrder. */ public int[] ranks; /* What was there to read of the scene. */ public SceneMaps maps; }
     [Serializable] class Report { public string cpu = SystemInfo.processorType.Contains("AMD") ? "amd" : "intel"; public string unity, pipeline, colorSpace, graphics; public Result[] results; }
 
     static string root; static MeshData[] meshes; static ModelData[] models; static OutlineData[] outlines; static ShaderFile[] shaders;
@@ -118,7 +118,7 @@ public static class Bench
         foreach (var c in cases.Except(play))
         {
             var r = new Result { id = c.id, error = "" };
-            try { r.shots = Capture(c, file, output); }
+            try { seen = null; r.shots = Capture(c, file, output); r.maps = seen; }
             catch (Exception e) { r.error = e.ToString(); Debug.LogError("BENCH " + c.id + ": " + e); }
             results.Add(r);
         }
@@ -266,12 +266,13 @@ public static class Bench
         // For soft particles and distortion.
         var materials = (c.systems ?? new Sys[0]).SelectMany(s => new[] { s.renderer.material, s.renderer.trailMaterial }).Where(m => m != null).ToArray();
         extra.requiresDepthTexture = materials.Any(m => m.softParticles || Reads(m, "_CameraDepthTexture|SCENE_DEPTH|SampleSceneDepth"));
-        extra.requiresColorTexture = materials.Any(m => m.distortion || Reads(m, "_CameraOpaqueTexture|SCENE_COLOR|SampleSceneColor"));
+        extra.requiresColorTexture = !c.late && materials.Any(m => m.distortion || Reads(m, "_CameraOpaqueTexture|SCENE_COLOR|SampleSceneColor"));
         Color Parsed(string html) { ColorUtility.TryParseHtmlString(html, out var v); return v; }
         if (extra.requiresDepthTexture)
         {
             var data = (UniversalRendererData)((UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline).rendererDataList[0];
-            if (data.copyDepthMode != CopyDepthMode.AfterOpaques) { data.copyDepthMode = CopyDepthMode.AfterOpaques; data.SetDirty(); }
+            var when = c.late ? CopyDepthMode.AfterTransparents : CopyDepthMode.AfterOpaques;
+            if (data.copyDepthMode != when) { data.copyDepthMode = when; data.SetDirty(); }
         }
         var light = new GameObject("Light").AddComponent<Light>();
         light.type = LightType.Directional; light.shadows = LightShadows.None; light.color = Parsed(file.light.color); light.intensity = file.light.intensity;
@@ -285,6 +286,7 @@ public static class Bench
         return cam;
     }
 
+    static SceneMaps seen;
     static Shot[] Capture(Case c, CaseFile file, string output)
     {
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -314,6 +316,7 @@ public static class Bench
             }
             shots.Add(Shoot(c, file, output, cam, target, systems));
         }
+        if (c.late) seen = SceneMaps.Of(cam);
         var rt = cam.targetTexture;
         cam.targetTexture = null;
         rt.Release();

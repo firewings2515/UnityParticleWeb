@@ -11,6 +11,14 @@ export const sceneUniforms = {
   uLightDir: { value: new THREE.Vector3(0, 1, 0) }, uLightColor: { value: new THREE.Color(1, 1, 1) }, uAmbient: { value: new THREE.Color(0, 0, 0) },
 };
 
+export type Plain = '' | 'grey' | 'black';
+/** What transparent things cannot read, because URP was not asked for it or makes it too late, and which plain picture they get instead. Measured: a grey one, or a black one if it has been there before. */
+export const sceneMissing: { depth: Plain; opaque: Plain } = { depth: '', opaque: '' };
+const GREY = ((128 / 255 + 0.055) / 1.055) ** 2.4;
+const plainScene = (v: number[], format: THREE.PixelFormat) => { const t = new THREE.DataTexture(new Float32Array(Array(256).fill(v).flat()), 16, 16, format, THREE.FloatType); t.needsUpdate = true; return t; };
+// The depth here counts the other way round.
+const NO_DEPTH = { grey: plainScene([1 - GREY], THREE.RedFormat), black: plainScene([1], THREE.RedFormat) }, NO_COLOR = { grey: plainScene([GREY, GREY, GREY, 128 / 255], THREE.RGBAFormat), black: plainScene([0, 0, 0, 0], THREE.RGBAFormat) };
+
 export type AnyCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 
 export interface Lighting { rotation: { x: number; y: number }; color: string; intensity: number; ambient: string }
@@ -75,8 +83,8 @@ export class ScenePass {
         for (const o of [...see, ...clear]) o.visible = true;
         for (const g of ghosts) g.visible = false;
       }
-      sceneUniforms.uSceneDepth.value = this.full.depthTexture;
-      sceneUniforms.uSceneColor.value = this.half.texture;
+      sceneUniforms.uSceneDepth.value = sceneMissing.depth ? NO_DEPTH[sceneMissing.depth] : this.full.depthTexture;
+      sceneUniforms.uSceneColor.value = sceneMissing.opaque ? NO_COLOR[sceneMissing.opaque] : this.half.texture;
     }
     renderer.setRenderTarget(target);
     renderer.render(scene, camera);

@@ -40,14 +40,14 @@ function base(instanced: boolean): Base {
 const INSTANCING = /^[ \t]*#[ \t]*pragma[ \t]+instancing_options[ \t][^\n]*\bprocedural[ \t]*:/m;
 /** Given by the vertex shader, not by the material. */
 const OBJECT = ['unity_ObjectToWorld', 'unity_WorldToObject'];
-/** Names the library sets itself. */
-export const BUILTINS = new Set(LIBRARY.split('\n').filter(l => /^(?:float|sampler2D)[\dx]*\s[^(]*;$/.test(l)).flatMap(l => l.replace(/^\w+\s/, '').replace(';', '').split(',').map(s => s.trim())));
 
 /** Which keywords are on, given those the material asks for. */
 export function variant(code: string, wanted: readonly string[]): string[] {
   const on = new Set<string>();
   // Measured: with these Unity lets the light around in, though URP has no such pass.
-  if (/^[ \t]*#[ \t]*pragma[ \t]+multi_compile_fwdbase\b/m.test(code)) { on.add('DIRECTIONAL'); on.add('LIGHTPROBE_SH'); }
+  if (/^[ \t]*#[ \t]*pragma[ \t]+multi_compile_fwdbase(?:alpha)?\b/m.test(code)) { on.add('DIRECTIONAL'); on.add('LIGHTPROBE_SH'); }
+  // The pass for further lights starts with a point light.
+  if (/^[ \t]*#[ \t]*pragma[ \t]+multi_compile_fwdadd(?:_fullshadows)?\b/m.test(code)) on.add('POINT');
   for (const m of code.matchAll(/^[ \t]*#[ \t]*pragma[ \t]+(multi_compile|shader_feature)(?:_local)?(?:_vertex|_fragment)?[ \t]+([^\n]+)$/gm)) {
     const names = m[2].trim().split(/\s+/), pick = names.find(n => wanted.includes(n));
     if (pick) on.add(pick);
@@ -216,7 +216,7 @@ function written(pass: ShaderPass, keywords: readonly string[], lost: Lost, shad
   });
   for (const [glsl, { name, type }] of places) {
     if (instanced && OBJECT.includes(name) && glsl === mangle(name)) continue;
-    if (glsl !== mangle(name) && (BUILTINS.has(name) || type.k === 'tex')) throw new ShaderError(`不支援改寫 ${name}`);
+    if (glsl !== mangle(name) && (OBJECT.includes(name) || type.k === 'tex')) throw new ShaderError(`不支援改寫 ${name}`);
     if (type.k === 'tex') uniforms.push({ name, glsl, kind: type.cube ? 'cube' : 'texture', n: 0 });
     else if (type.k === 'num') uniforms.push({ name, glsl, kind: type.rows ? 'matrix' : type.n > 1 ? 'vector' : type.base === 'float' ? 'float' : type.base === 'bool' ? 'bool' : 'int', n: type.n });
     else throw new ShaderError(`不支援的全域變數 ${name}`);

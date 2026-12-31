@@ -6,7 +6,10 @@ import { loaded } from '../shader/registry';
 import type { BenchCase } from './cases';
 import classic from './shaders/Classic.shader?raw';
 import builtins from './shaders/Builtins.shader?raw';
+import clock from './shaders/Clock.shader?raw';
 import expanded from './shaders/Expanded.shader?raw';
+import packed from './shaders/Packed.shader?raw';
+import sceneDepth from './shaders/SceneDepth.shader?raw';
 import coords from './shaders/Coords.shader?raw';
 import cubeShader from './shaders/Cube.shader?raw';
 import dissolve from './shaders/Dissolve.shader?raw';
@@ -64,7 +67,8 @@ const UNMARKED = sheetShader.replace('[MainTexture] ', '').replace('Bench/Sheet'
 const PLAINS = ['white', 'black', 'gray', 'bump', 'red'], cubeFor = (plain: string) => cubeShader.replace('Cube) = ""', `Cube) = "${plain}"`).replace('Bench/Cube', `Bench/Cube-${plain}`);
 const BUILTINS_3 = builtins.replace('Bench/Builtins', 'Bench/Builtins-3').replace('#pragma vertex', '#pragma target 3.0\n            #pragma vertex');
 const EXPANDED_3 = expanded.replace('Bench/Expanded', 'Bench/Expanded-3').replace('#pragma vertex', '#pragma target 3.0\n            #pragma vertex');
-export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, expanded, EXPANDED_3, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
+const PACKED_ADD = packed.replace('Bench/Packed', 'Bench/Packed-Add').replace('multi_compile_fwdbasealpha noshadow', 'multi_compile_fwdadd');
+export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, expanded, EXPANDED_3, clock, packed, PACKED_ADD, sceneDepth, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
 
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
@@ -282,6 +286,17 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   add('shader-shine-metal', G, 'UniversalFragmentPBR，金屬', [draw(shine, { _How: 0, _Metallic: 0.8, _Smoothness: 0.7 }, ball)], [1]);
   add('shader-shine-rough', G, 'UniversalFragmentPBR，粗糙、半透明、發光', [wall(), draw(shine, { _How: 0, _Smoothness: 0.1, _BaseColor: [0.3, 0.5, 0.9, 0.5], _Glow: [0.3, 0.1, 0, 1] }, all(ball, s => { s.transform.position.z = -1.2; s.main.startSize = constant(1.8); }))], [1]);
   add('shader-shine-gloss', G, 'UniversalFragmentBlinnPhong，光滑', [draw(shine, { _How: 1, _Smoothness: 0.9 }, ball)], [1]);
+
+  for (const [id, source, name] of [['', packed, '主要 Pass'], ['-add', PACKED_ADD, '加光 Pass']] as const) for (const [on, edit] of [['', () => {}], ['-ball', ball]] as [string, Edit][])
+    add(`shader-packed${id}${on}`, G, `展開後的 Surface Shader，${name}${on && '，球'}`, [draw(source, { _BumpMap: { map: BUMPS, linear: true } }, all(edit, s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Tangent', 'Color', 'UV']; }))], [1]);
+  add('shader-clock', G, '改寫 _Time', [draw(clock, {})], [40]);
+  // Something solid behind the left half only, and nothing behind the right one.
+  const slab = () => one(s => { s.renderer.renderMode = 'Mesh'; s.renderer.material.surfaceType = 'Opaque'; s.main.startSize = constant(3); s.main.startColor = solid(rgba(0.3, 0.6, 0.4)); s.transform.position = xyz(-1.5, 1.5, 1.8); });
+  for (const [view, camera] of [['', undefined], ['-flat', { position: xyz(0, 1.5, -6), target: xyz(0, 1.5, 0), size: 2 }]] as const) for (const late of [false, true]) {
+    const D = (id: string, title: string, mode: number, edit: Edit = () => {}) => add(`shader-depth-${id}${view}${late ? '-late' : ''}`, '場景深度', `${title}${view ? '，正交' : ''}${late ? '，After Transparents' : ''}`, [slab(), draw(sceneDepth, { _Mode: mode }, edit)], [1], { late, ...(camera && { camera }) });
+    for (const [mode, name] of ['sample', 'load', 'size', 'opaque'].entries()) D(name, name, mode);
+    D('shell', '雙面的球', 4, ball); D('shell-small', '雙面的球，遠離後方物件', 4, all(ball, s => { s.transform.position.z = -2; s.main.startSize = constant(1.2); }));
+  }
 
   // By others, as they come.
   for (const { name } of samples) {

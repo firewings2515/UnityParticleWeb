@@ -4,7 +4,7 @@ import { propertyOf, loaded, renderQueue, shaderResult, type Result } from '../s
 import { renderState } from '../shader/shaderlab';
 import type { Translated } from '../shader/translate';
 import { createParticleMaterial, trailShader, vertexShader } from './particleMaterial';
-import { sceneUniforms, type AnyCamera } from './scenePass';
+import { sceneMissing, sceneUniforms, type AnyCamera } from './scenePass';
 import { getTexture } from './textures';
 import { lookOf } from '../core/textureRef';
 
@@ -191,7 +191,7 @@ export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: n
       set(glsl, kind, [1 / w, 1 / h, w, h]);
     }
   }
-  const has = (name: string, v: number[]) => { const k = `h${name}`; if (u[k]) u[k].value = v; };
+  const has = (name: string, v: number[]) => setOwn(u, name, v);
   has('_Time', [time / 20, time, time * 2, time * 3]);
   has('_SinTime', [8, 4, 2, 1].map(k => Math.sin(time / k))); has('_CosTime', [8, 4, 2, 1].map(k => Math.cos(time / k)));
   has('_TimeParameters', [time, Math.sin(time), Math.cos(time), 0]); has('_LastTimeParameters', [time - 1 / 60, Math.sin(time - 1 / 60), Math.cos(time - 1 / 60), 0]);
@@ -213,11 +213,13 @@ const v = new THREE.Matrix4(), p = new THREE.Matrix4(), vp = new THREE.Matrix4()
 const TURN = new THREE.Matrix4().makeScale(1, 1, -1);
 /** Clip space as Unity has it on Direct3D: depth goes from w at the near plane to 0, and y points down, because it draws into textures upside down. */
 const CLIP = new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -0.5, 0.5, 0, 0, 0, 1);
+/** Sets what Unity does by itself; a shader that writes to it works on a copy (Writer.uniform). */
+function setOwn(u: THREE.ShaderMaterial['uniforms'], name: string, v: number[]) { for (const k of [`h${name}`, `w_h${name}`]) if (u[k]) u[k].value = v; }
 /** What depends on the camera; called right before drawing. */
 export function syncCamera(mat: THREE.ShaderMaterial, camera: AnyCamera) {
   if (!mat.userData.made) return;
-  const u = mat.uniforms, put = (name: string, m: THREE.Matrix4) => { const k = `h${name}`; if (u[k]) u[k].value = t.copy(m).transpose().toArray(); };
-  const has = (name: string, x: number[]) => { const k = `h${name}`; if (u[k]) u[k].value = x; };
+  const u = mat.uniforms, put = (name: string, m: THREE.Matrix4) => setOwn(u, name, t.copy(m).transpose().toArray());
+  const has = (name: string, x: number[]) => setOwn(u, name, x);
   v.copy(camera.matrixWorldInverse).multiply(TURN); p.copy(CLIP).multiply(camera.projectionMatrix); vp.copy(p).multiply(v);
   put('UNITY_MATRIX_V', v); put('UNITY_MATRIX_P', p); put('UNITY_MATRIX_VP', vp);
   put('UNITY_MATRIX_I_V', v.clone().invert()); put('UNITY_MATRIX_I_P', p.clone().invert()); put('UNITY_MATRIX_I_VP', vp.clone().invert());
@@ -232,5 +234,7 @@ export function syncCamera(mat: THREE.ShaderMaterial, camera: AnyCamera) {
   has('_MainLightPosition', [d.value.x, d.value.y, d.value.z, 0]); has('_MainLightColor', [c.value.r, c.value.g, c.value.b, 1]);
   has('unity_AmbientSky', ambient); has('unity_AmbientEquator', ambient); has('unity_AmbientGround', ambient);
   for (const [name, tex] of [['_CameraDepthTexture', sceneUniforms.uSceneDepth.value], ['_CameraOpaqueTexture', sceneUniforms.uSceneColor.value]] as const) if (u[`h${name}`]) u[`h${name}`].value = tex;
+  const size = (x: number, y: number) => [1 / x, 1 / y, x, y];
+  has('_CameraDepthTexture_TexelSize', sceneMissing.depth ? size(4, 4) : size(w, h)); has('_CameraOpaqueTexture_TexelSize', sceneMissing.opaque ? size(4, 4) : size(Math.max(1, w >> 1), Math.max(1, h >> 1)));
   mat.uniformsNeedUpdate = true;
 }

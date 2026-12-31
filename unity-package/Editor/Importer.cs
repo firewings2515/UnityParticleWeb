@@ -102,18 +102,19 @@ namespace ParticleWeb
             var pipeline = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline ? new SerializedObject(UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline) : null;
             var clear = systems.SelectMany(Used).Where(m => m.surfaceType == "Transparent").ToArray();
             bool Off(string setting) { return pipeline?.FindProperty(setting) is SerializedProperty p && !p.boolValue; }
-            if (clear.Any(m => m.softParticles))
+            bool own = systems.SelectMany(Used).Where(Builder.Own).Any(m => ReadsDepth(data, m.shader));
+            if (own || clear.Any(m => m.softParticles))
             {
-                if (Off("m_RequireDepthTexture")) warnings.Add("Soft Particles 需要在 URP Asset 勾選 Depth Texture（或在相機上開啟）。");
+                if (!own && Off("m_RequireDepthTexture")) warnings.Add("Soft Particles 需要在 URP Asset 勾選 Depth Texture（或在相機上開啟）。");
                 var list = pipeline?.FindProperty("m_RendererDataList");
                 var first = list != null && list.arraySize > 0 ? list.GetArrayElementAtIndex(0).objectReferenceValue : null;
-                if (first && new SerializedObject(first).FindProperty("m_CopyDepthMode") is SerializedProperty mode && mode.intValue == 1) warnings.Add("Universal Renderer 的 Depth Texture Mode 是 After Transparents，使用 Soft Particles 的粒子會看不到，請改成 After Opaques。");
+                if (first && new SerializedObject(first).FindProperty("m_CopyDepthMode") is SerializedProperty mode && mode.intValue == 1) warnings.Add("Universal Renderer 的 Depth Texture Mode 是 After Transparents，粒子讀不到場景深度：使用 Soft Particles 的會看不到，自訂 shader 的接觸邊緣會出錯。請改成 After Opaques。");
             }
             if (clear.Any(m => m.distortion) && Off("m_RequireOpaqueTexture")) warnings.Add("Distortion 需要在 URP Asset 勾選 Opaque Texture（或在相機上開啟）。");
 
             MakeFolder(folder);
             var shaders = Shaders(data, systems.SelectMany(Used), folder, warnings);
-            if (systems.SelectMany(Used).Where(Builder.Own).Any(m => ReadsDepth(data, m.shader)) && Off("m_RequireDepthTexture")) warnings.Add("有 shader 會讀場景深度，需要在 URP Asset 勾選 Depth Texture（或在相機上開啟）。");
+            if (own && Off("m_RequireDepthTexture")) warnings.Add("有 shader 會讀場景深度，需要在 URP Asset 勾選 Depth Texture（或在相機上開啟）。");
             string name = Safe(data.name, "Effect");
             var textures = new Dictionary<string, Texture>();
             foreach (var r in systems.SelectMany(Used).SelectMany(m => Maps(m, shaders)).Concat(systems.SelectMany(ShapeMap)).Concat(SourceMaps(data)).Distinct()) textures[r] = SaveTexture(data, r, folder, textures.Values);

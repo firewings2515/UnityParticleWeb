@@ -12,6 +12,7 @@
     "bench:speed": "node scripts/compare-speed.mjs",
     "bench:trip": "node scripts/check-trip.mjs",
     "bench:tapes": "node scripts/check-tapes.mjs",
+    "check:package": "node scripts/check-package.mjs",
     "bench:unity": "node scripts/run-unity-bench.mjs",
     "compare:pixelfx": "node scripts/compare-pixelfx.mjs"
   },

@@ -62,7 +62,7 @@ ENDCG } } }";
                     var emission = p.emission; emission.enabled = false;
                     var shape = p.shape; shape.enabled = false;
                     var r = g.GetComponent<ParticleSystemRenderer>();
-                    r.sharedMaterial = list[i]; r.applyActiveColorSpace = false; r.maxParticleSize = 10;
+                    r.sharedMaterial = list[i]; Builder.ColorSpaceOf(r, false); r.maxParticleSize = 10;
                     g.SetActive(true); p.Emit(1); p.Simulate(0.01f, false, false);
                 }
                 bool drawn = false;

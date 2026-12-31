@@ -81,6 +81,11 @@ describe('recordings that tell about themselves', () => {
     for (const cpu of ['', 'intel', 'amd']) expect(parseCapture(told({ ...notes, cpu })).notes?.cpu).toBe(cpu);
     expect(() => parseCapture(told({ ...notes, cpu: 'other' }))).toThrow();
   });
+  it('reads whether shaders could see the depth', () => {
+    const maps = { depth: 0, opaque: -1, depthBlack: 1, opaqueBlack: -1, copy: 'AfterTransparents', asked: true, msaa: 4, reversedZ: true };
+    expect(parseCapture(told({ ...notes, maps })).notes?.maps).toEqual(maps);
+    for (const bad of [null, {}, { ...maps, depth: 2 }, { ...maps, copy: 3 }]) expect(() => parseCapture(told({ ...notes, maps: bad }))).toThrow();
+  });
   it('rejects what does not add up', () => {
     for (const bad of [{ counts: [0] }, { cameras: [view] }, { background: 'url(x)' }, { near: 5, far: 1 }, { layers: [{ name: 3 }] }]) expect(() => parseCapture(told({ ...notes, ...bad }))).toThrow();
     expect(() => parseCapture(told(notes).slice(0, 60))).toThrow();

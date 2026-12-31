@@ -123,6 +123,20 @@ describe('HLSL to GLSL', () => {
     const s = parseShader(file('Expanded').replace('#pragma multi_compile_fog', '// #pragma surface surf Standard'));
     expect(translate(s, ['MODE_STANDARD']).passes).toHaveLength(1);
   });
+  it('takes the frame of a surface shader, for the first light and for further ones', () => {
+    const add = file('Packed').replace('multi_compile_fwdbasealpha noshadow', 'multi_compile_fwdadd');
+    const [first, further] = [file('Packed'), add].map(s => translate(parseShader(s), []).passes[0]);
+    // Ambient light comes with the first only; the way to a point light with the others.
+    expect([first, further].map(p => p.uniforms.some(u => u.name === 'unity_AmbientSky'))).toEqual([true, false]);
+  });
+  it('lets a shader write to what Unity sets, on a copy', () => {
+    const p = run(shader('_Time.y *= 2; return _Time.y;'));
+    expect(p.uniforms.map(u => [u.name, u.glsl])).toContainEqual(['_Time', 'w_h_Time']);
+    expect(p.fragment).toContain('h_Time = w_h_Time;');
+  });
+  it('turns the depth over however it is read, and finds nothing outside of the picture', () => {
+    expect(run(shader('return _CameraDepthTexture.Load(int3(i.p.xy, 0)).r;', { extra: 'TEXTURE2D(_CameraDepthTexture);' })).fragment).toMatch(/hz_depth\(hz_load\(h_CameraDepthTexture, .*vec4\(1\.0\)\)\)/);
+  });
   it('names what it does not know instead of guessing', () => {
     expect(() => run(shader('return Mystery(1);'))).toThrow('Mystery');
     expect(() => run(shader('return nowhere;'))).toThrow('nowhere');

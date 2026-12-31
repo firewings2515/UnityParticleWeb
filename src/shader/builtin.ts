@@ -13,6 +13,8 @@ const CG = /* hlsl */ `
 #define UNITY_SHADOW_COORDS(n)
 #define LIGHTING_COORDS(a, b)
 #define UNITY_LIGHTING_COORDS(a, b)
+#define DECLARE_LIGHT_COORDS(n)
+#define COMPUTE_LIGHT_COORDS(o)
 #define TRANSFER_SHADOW(o)
 #define TRANSFER_SHADOW_WPOS(o, p)
 #define UNITY_TRANSFER_SHADOW(o, uv)
@@ -43,6 +45,12 @@ const CG = /* hlsl */ `
 #define UNITY_TRANSFER_FOG_COMBINED_WITH_TSPACE(o, p)
 #define UNITY_TRANSFER_FOG_COMBINED_WITH_WORLD_POS(o, p)
 #define UNITY_EXTRACT_FOG(i)
+// The rows that turn a normal of the texture into the world, as the vertex shader has packed them.
+#define UNITY_EXTRACT_TBN_0(i) float3 _unity_tbn_0 = i.tSpace0.xyz
+#define UNITY_EXTRACT_TBN_1(i) float3 _unity_tbn_1 = i.tSpace1.xyz
+#define UNITY_EXTRACT_TBN_2(i) float3 _unity_tbn_2 = i.tSpace2.xyz
+#define UNITY_EXTRACT_TBN(i) UNITY_EXTRACT_TBN_0(i); UNITY_EXTRACT_TBN_1(i); UNITY_EXTRACT_TBN_2(i)
+#define UNITY_RECONSTRUCT_TBN(i) UNITY_EXTRACT_TBN(i)
 #define UNITY_POSITION(p) float4 p : SV_POSITION
 #define UNITY_VPOS_TYPE float4
 #define UNITY_EXTRACT_FOG_FROM_TSPACE(i)
@@ -60,9 +68,15 @@ float4 UnityViewToClipPos(float3 p) { return TransformWViewToHClip(p); }
 float3 UnityWorldToViewPos(float3 p) { return TransformWorldToView(p); }
 float3 UnityWorldToObjectDir(float3 d) { return TransformWorldToObjectDir(d); }
 float3 ObjSpaceViewDir(float4 p) { return TransformWorldToObject(_WorldSpaceCameraPos) - p.xyz; }
+// A light that has a place is at the origin then: there is a way to it, though nothing comes from there.
+#if defined(POINT) || defined(SPOT) || defined(POINT_COOKIE)
+float3 UnityWorldSpaceLightDir(float3 p) { return -p; }
+float3 ObjSpaceLightDir(float4 p) { return -p.xyz; }
+#else
 float3 UnityWorldSpaceLightDir(float3 p) { return float3(0, 0, 0); }
-float3 WorldSpaceLightDir(float4 p) { return float3(0, 0, 0); }
 float3 ObjSpaceLightDir(float4 p) { return float3(0, 0, 0); }
+#endif
+float3 WorldSpaceLightDir(float4 p) { return UnityWorldSpaceLightDir(TransformObjectToWorld(p.xyz)); }
 float3 ShadeSH9(float4 n) { return max(0.0, unity_AmbientSky.rgb); }
 float2 TransformViewToProjection(float2 v) { return mul((float2x2)UNITY_MATRIX_P, v); }
 float3 TransformViewToProjection(float3 v) { return mul((float3x3)UNITY_MATRIX_P, v); }

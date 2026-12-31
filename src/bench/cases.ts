@@ -29,6 +29,8 @@ export interface BenchCase {
   sourceMove?: { velocity: Vec3; acceleration: Vec3 };
   /** Placed in a running game, playing by itself, rather than step by step in the editor. Its random seeds are not set. */
   play: boolean;
+  /** URP copies the depth only after what is transparent, which then cannot read it; the colours of the scene are not asked for at all. */
+  late?: boolean;
   /** PixelFX id: Unity plays the package's own prefab instead of `systems`. */
   prefab: string;
   /** The whole effect goes this way: velocity * t + acceleration * t * t. */
@@ -432,6 +434,7 @@ export function buildCases(): BenchCase[] {
     /** A sheet that leans through the wall. */
     const sheet = (m: Partial<Mat>, edit: (s: ParticleSystemConfig) => void = () => {}) => one(s => { s.renderer.alignment = 'World'; axes3(s, 65, 0, 0); s.main.startSize = constant(3.4); Object.assign(s.renderer.material, { baseMap: LETTER, renderFace: 'Both' }, m); edit(s); });
     add('soft', M, 'Soft Particles', [wall(), sheet({ softParticles: true })], [1]);
+    add('soft-late', M, 'Soft Particles，讀不到深度', [wall(), sheet({ softParticles: true })], [1], { late: true });
     for (const mode of BLEND_MODES) add(`soft-${mode.toLowerCase()}`, M, `Soft Particles 0.2 到 0.7，${mode}`, [wall(), sheet({ softParticles: true, softNear: 0.2, softFar: 0.7, blendingMode: mode, baseMap: RAMP })], [1]);
     add('camera-fade', M, 'Camera Fading 5.2 到 6.6', [sheet({ cameraFading: true, cameraNear: 5.2, cameraFar: 6.6 })], [1]);
     add('camera-fade-multiply', M, 'Camera Fading，Multiply', [sheet({ cameraFading: true, cameraNear: 5.2, cameraFar: 6.6, blendingMode: 'Multiply', baseMap: RAMP })], [1]);
