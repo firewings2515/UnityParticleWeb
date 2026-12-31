@@ -5,6 +5,7 @@ import { ParticleSim } from '../core/simulation';
 import type { EffectFile, ParticleSystemConfig } from '../core/types';
 import { getMesh, meshSize } from '../core/meshes';
 import { isCustom } from '../shader/registry';
+import { outside, setGlobals } from '../render/customMaterial';
 import { clock as shaderClock } from '../render/customMaterial';
 import { fetchModels, readModels } from '../render/modelStore';
 import { ParticleView, tiedGroups, updateViews } from '../render/particleView';
@@ -40,11 +41,12 @@ const byHand = new Map<number, number>();
 type Choice = '' | 'yes' | 'grey' | 'black';
 const readable: { depth: Choice; opaque: Choice } = { depth: '', opaque: '' };
 /** Which layers read them. */
-function readers(effect: EffectFile, what: 'depth' | 'opaque') {
+function readers(effect: EffectFile, what: 'depth' | 'opaque' | 'around') {
   return effect.systems.filter(s => s.particles && s.renderer.enabled && [s.renderer.material, ...(s.trails.enabled ? [s.renderer.trailMaterial] : [])].some(m => {
+    if (what === 'around' && !isCustom(m)) return /Lit$/.test(m.shader) && !m.shader.endsWith('Unlit');
     if (!isCustom(m)) return m.surfaceType === 'Transparent' && (what === 'depth' ? m.softParticles : m.distortion);
-    const name = what === 'depth' ? '_CameraDepthTexture' : '_CameraOpaqueTexture';
-    return !!shaderResult(m).ok?.passes.some(p => p.uniforms.some(u => u.name === name));
+    const name = what === 'depth' ? /^_CameraDepthTexture$/ : what === 'opaque' ? /^_CameraOpaqueTexture$/ : /^(unity_SH|unity_Ambient|unity_SpecCube[01]$|_GlossyEnvironment)/;
+    return !!shaderResult(m).ok?.passes.some(p => p.uniforms.some(u => name.test(u.name)));
   })).map(s => s.name);
 }
 /** Whether Unity's own particles are drawn instead of simulated ones; and how far off each way was, for one `view`. */
@@ -202,6 +204,16 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
       : known === 1 ? `錄製時讀得到。` : `錄製檔沒有記下當時讀不讀得到，先當成讀得到。如果畫面差很多，可以改成「讀不到」試試；確定的做法是檢查 ${setting}，再用新版工具重新錄製。`;
     table.append(h('p', {}, `會讀${name}的圖層：${who.join('、')}。${said} `, pick));
   }
+  const around = readers(effect, 'around');
+  if (around.length && reference?.clip.notes) {
+    const a = reference.clip.notes.around, modes: Record<string, string> = { Skybox: '天空盒', Trilight: '三段漸層', Flat: '單一顏色', Custom: '自訂' };
+    table.append(h('p', {}, `會受環境光或反射影響的圖層：${around.join('、')}。${a ? `環境光來源是${modes[a.mode] ?? a.mode}，${a.cube ? '有' : '沒有'}環境反射，都依錄製時的數值。` : '錄製檔只記了環境光的單一顏色，場景用天空盒或漸層時會不準，也沒有反射；請更新套件後重新錄製。'}`));
+  }
+  const set = reference?.clip.notes?.globals, asked = effect.systems.flatMap(s => s.particles ? [s.renderer.material, ...(s.trails.enabled ? [s.renderer.trailMaterial] : [])].filter(isCustom).flatMap(m => outside(m)).map(name => ({ name, layer: s.name })) : []);
+  for (const name of new Set(asked.map(a => a.name))) {
+    const who = [...new Set(asked.filter(a => a.name === name).map(a => a.layer))].join('、'), found = set?.find(g => g.name === name);
+    table.append(h('p', {}, `${who} 的 shader 會讀 ${name}，它不在 Properties 裡，只有腳本能設定。${found ? (found.value.length ? `錄製時是 ${found.value.map(v => +v.toFixed(4)).join('、')}，網頁照著用。` : '錄製時是一張貼圖，網頁沒有這張圖，結果會不同。') : set ? '錄製時沒有設定，兩邊都是 0。' : '網頁當成 0；專案有設定的話會不同，請更新套件後重新錄製。'}`));
+  }
   table.append(note, ties);
   let shownTies = '';
   function differs() {
@@ -302,7 +314,8 @@ function setReference(next?: Reference, name = '') {
   viewport.resolution = next ? next.clip : null;
   viewport.setBackground(notes?.background || BACKGROUND);
   viewport.setClip(notes?.near ?? 0.1, notes?.far ?? 500);
-  setLighting(notes?.light ?? DEFAULT_LIGHT);
+  setLighting(notes?.light ?? DEFAULT_LIGHT, notes?.around);
+  setGlobals(notes?.globals);
   shaderClock.start = Math.max(0, notes?.time ?? 0);
   el('follows').hidden = !notes; el('heat').hidden = !next;
   el('replays').hidden = !next?.clip.tape;
@@ -316,7 +329,10 @@ function setReference(next?: Reference, name = '') {
     matchLayers(player.effect.systems, notes.layers).forEach((k, i) => { if (k >= 0 && !notes.layers[k].shown) excluded.add(i); });
     rebuild();
     const said = [notes.background === '' && '相機的背景不是單一顏色', notes.time < 0 && player.effect.systems.some(s => s.particles && isCustom(s.renderer.material)) && '不是在 Play 模式錄的，shader 的時間對不上',
-      !notes.light.simple && player.effect.systems.some(s => s.particles && /Lit$/.test(s.renderer.material.shader) && !s.renderer.material.shader.endsWith('Unlit')) && '場景有多盞燈或環境光不是單一顏色，Lit 材質會不同',
+      readers(player.effect, 'around').length > 0 && (notes.around
+        ? [!notes.light.simple && '場景有多盞燈，網頁只有一盞方向光', notes.around.probes && '粒子可能使用 Light Probe 或 Reflection Probe，網頁沒有'].filter(Boolean).join('；')
+        : !notes.light.simple && '這是舊的錄製檔，沒有記下天空盒或漸層的環境光與反射，會受光的圖層顏色會不同；請更新套件後重新錄製'),
+      notes.around?.fog && '場景開了霧，網頁沒有',
       notes.maps?.depth === 0 && readers(player.effect, 'depth').length > 0 && '錄製時 Unity 的透明粒子讀不到場景深度，網頁也照著畫（見「圖層」）', notes.maps?.opaque === 0 && readers(player.effect, 'opaque').length > 0 && '錄製時 Unity 的透明粒子讀不到場景顏色，網頁也照著畫（見「圖層」）'].filter(Boolean);
     if (said.length) message.textContent = '注意：' + said.join('；');
   }

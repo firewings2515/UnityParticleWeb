@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1533 個案例中 1529 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2026-12-31，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**1608 個案例中 1604 個一致**，其餘 4 個見「仍有的差異」。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過，2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -32,7 +32,7 @@ npm run bench:unity -- --trip .
 npm run bench:trip
 ```
 
-第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 1432 個案例有 1429 個一致；另外 3 個是 `src-mr-center` 與 Mirror Once 的兩個，直接用原設定畫也不一致。
+第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 1507 個案例有 1504 個一致；另外 3 個是 `src-mr-center` 與 Mirror Once 的兩個，直接用原設定畫也不一致。
 
 ### 逐步比對粒子數
 
@@ -302,7 +302,7 @@ Trails 的 Die with Particles 關閉時：
 
 | 項目 | Unity（URP）的行為 |
 |---|---|
-| 展開後的光照 shader | 沒有 `#pragma surface`，只是用到 `SurfaceOutput`、`UnityGI`、`LightingStandard`、`UNITY_EXTRACT_TBN`、`DECLARE_LIGHT_COORDS` 等的 vertex／fragment shader 可以用。URP 不給它們燈光；寫了 `multi_compile_fwdbase` 或 `multi_compile_fwdbasealpha` 時會有環境光，`multi_compile_fwdadd` 則當成位在原點、沒有亮度的點光源；反射是 0（場景沒有天空盒時量的）。低於 target 3.0 的 Standard 高光用到一張沒收錄的貼圖，只在 shader 自己帶光時有差別。Pass 標了 `LightMode=ForwardBase` 的在 URP 是洋紅色 |
+| 展開後的光照 shader | 沒有 `#pragma surface`，只是用到 `SurfaceOutput`、`UnityGI`、`LightingStandard`、`UNITY_EXTRACT_TBN`、`DECLARE_LIGHT_COORDS` 等的 vertex／fragment shader 可以用。URP 不給它們燈光；寫了 `multi_compile_fwdbase` 或 `multi_compile_fwdbasealpha` 時會有環境光，`multi_compile_fwdadd` 則當成位在原點、沒有亮度的點光源；反射讀場景的天空盒（或自訂的反射貼圖），`unity_SpecCube1` 也是同一張。低於 target 3.0 的 Standard 高光用到一張沒收錄的貼圖，只在 shader 自己帶光時有差別。Pass 標了 `LightMode=ForwardBase` 的在 URP 是洋紅色 |
 | 改寫內建變數 | shader 可以改寫 `_Time` 等 Unity 設定的變數，只影響同一個階段；矩陣 `unity_ObjectToWorld`、`unity_WorldToObject` 不支援 |
 | 讀不到的場景深度與顏色 | URP 沒被要求產生深度，或複製時機是 After Transparents 時，透明粒子讀到的是一張純色貼圖；Opaque Texture 沒開時，`_CameraOpaqueTexture` 也一樣。灰色取樣得到約 0.2158（128/255 轉 Linear），`_TexelSize` 是 4 × 4，用像素座標 `Load` 時超出 16 × 16 的部分是 0。**顏色與先前的使用有關**：Unity 這次執行時曾經產生過 Opaque Texture，之後再關掉，讀到的就變成黑色。所以錄製工具會實際量，不用設定推測。深度在正交、透視、MSAA 1 或 4 倍時都一樣；讀得到時，沒有東西的地方是 0（反向 Z 的遠端） |
 | 畫哪些 Pass | 每個物件最多畫三個，順序固定，與檔案裡的先後無關：沒有 LightMode 或 `SRPDefaultUnlit`、`UniversalForward`、`UniversalForwardOnly`，各取檔案裡的第一個 |
@@ -314,10 +314,13 @@ Trails 的 Die with Particles 關閉時：
 | 頂點資料 | TEXCOORD0～7 共 8 組 |
 | 裁切空間 | D3D 畫到貼圖時上下顛倒：`UNITY_MATRIX_P` 的 y 是負的，`_ProjectionParams.x` 是 −1，所以在裁切空間往上移會變成往下。`unity_CameraProjection` 不受影響 |
 | 不在 Properties 的貼圖 | 灰色，`_ST` 與 `_TexelSize` 是 0 |
-| `_GlossyEnvironmentColor` | 環境光 × Lighting 視窗的 Intensity Multiplier（反射）；網頁當成 1。shader 開啟 `_ENVIRONMENTREFLECTIONS_OFF` 時，PBR 會用它當成環境反光 |
+| `_GlossyEnvironmentColor` | SH 的常數項 × Lighting 視窗的 Intensity Multiplier（反射）。shader 開啟 `_ENVIRONMENTREFLECTIONS_OFF` 時，PBR 用它代替反射貼圖 |
+| 環境光 | 一律是線性的 SH（`unity_SHAr`～`unity_SHC`），依法線方向計算；URP 的函式不把負值截成 0，Built-in 的會。`RenderSettings.ambientLight` 只有在環境光來源是單一顏色時才有作用，用天空盒時它仍留著新場景的預設值 `#363A42`，不能拿來算。`unity_AmbientSky`、`Equator`、`Ground` 是 Lighting 視窗的三個顏色，不管來源是哪一種 |
+| 環境反射 | 依粗糙度取反射貼圖的 mip：`r × (1.7 − 0.7r) × 6`。Lit、`UniversalFragmentPBR` 與展開後的 Standard 都和 Unity 相同（`around-*`）|
+| 腳本設定的全域變數 | `Shader.SetGlobalFloat`、`Vector`、`Color`、`Matrix` 的數值由錄製工具記下，網頁照著用；貼圖只提示名稱。沒有人設定的是 0 |
 | Built-in 的內建檔 | 常用的數學、編碼與 Sprite 函式已收錄並和 Unity 比對（`shader-builtins-*`）。`UnityStandardInput.cginc`、`UnityStandardParticles.cginc` 等檔案只收錄共用的部分，用到沒收錄的函式時，會寫出函式與檔案名稱 |
 | `SHADER_TARGET` | 依 `#pragma target`，沒寫是 25 |
-| Built-in 的光源變數 | `_LightColor0`、`_WorldSpaceLightPos0`、`UNITY_LIGHTMODEL_AMBIENT` 都是 0；`ShadeSH9` 是環境光 |
+| Built-in 的光源變數 | `_LightColor0`、`_WorldSpaceLightPos0`、`UNITY_LIGHTMODEL_AMBIENT` 都是 0；`UNITY_LIGHTMODEL_AMBIENT` 在漸層、天空盒時也是 0；`ShadeSH9` 是環境光 |
 
 | 正反面 | `VFACE`、`SV_IsFrontFace`、`FRONT_FACE_SEMANTIC` 都以網格的繞序為準，Cull Front 時看到的是背面。負縮放、鏡像父物件、Flip 與 Billboard 都和 Unity 比對過（`shader-face-*`） |
 | Cubemap | 六個面依 +X、-X、+Y、-Y、+Z、-Z 橫排成一張圖，方向、接縫、Mipmap、sRGB 與反射向量都和 Unity 相同（`shader-cube-*`）；沒有指定時一律是灰色，不管 shader 寫的預設是什麼。HDR 會截到 1 |
@@ -341,7 +344,7 @@ Trails 的 Die with Particles 關閉時：
 - **Mirror Once**：WebGL 沒有這種 Wrap，用 Clamp 代替，UV 介於 -1 與 0 時不同（`shader-look-once`、`shader-look-once-small` 未通過）。匯出工具會提醒。
 - **Prewarm 第 0 格的過期粒子**：它們看不見，但會計入粒子數。Unity 每四顆一組，整組都過期才省略；網頁用機率近似，所以有亂數壽命時，第 0 格的平均數量差 1～6%，第 1 格起不受影響。
 - **自訂 shader 不能用的**（材質顯示洋紅色，寫出原因，並分成「Unity 的 URP 也不能用」「缺少檔案」「網頁還不支援」）：Tessellation、Geometry、Built-in 管線的 Pass 與 Surface Shader、Shader Graph、3D 貼圖與貼圖陣列、用陣列當頂點或像素函式的輸入輸出，以及不認得的函式。
-- **自訂 shader 沒有作用的**：Stencil、UsePass、GrabPass、SV_Depth（會在材質欄位提示）；霧、陰影、附加光源、環境反射與 Clear Coat 當成沒有。
+- **自訂 shader 沒有作用的**：Stencil、UsePass、GrabPass、SV_Depth（會在材質欄位提示）；霧、陰影、附加光源與 Clear Coat 當成沒有。
 - **網頁比 Unity 寬鬆**：少引用檔案的 shader，Unity 可能編譯失敗，網頁仍然能畫。
 - **內建 Sphere、Capsule、Cylinder 的第二組 UV**：網頁用第一組代替，只影響讀取 UV2 的 shader。
 - **自訂 shader 讀到的 VaryingRandom、StableRandom**：亂數序列不同，只能比分布。
@@ -357,7 +360,7 @@ Trails 的 Die with Particles 關閉時：
 - **拖尾的點距剛好等於 Min Vertex Distance**：受浮點捨入影響，偶爾會早一步或晚一步加點（`sub-trails`）。粒子死亡時若剛好少加或多加最後一點，拖尾會早或晚一個點距的時間消失；例如速度 1、點距 0.2 時是 12 步，這段時間粒子數差 1。
 - **排序值完全相同、材質不同的系統**：錄製檔有記下材質的先後，比對時會採用；只有特效檔時無從得知，網頁依清單順序畫。比對頁的「圖層」會列出這些圖層，可以手動試排。要固定先後請設 Order in Layer。Sprite Renderer、遮罩與粒子之間仍依種類排，沒有依材質。
 - **沒有測的排序**：排序值完全相同的粒子。
-- **Lit 的環境反射**：網頁沒有，只有一盞方向光與單色環境光；測試時 Unity 端的反射貼圖是空的。實際場景的 Reflection Probe、天空盒、陰影和其他光源會讓 Lit 粒子看起來不同。
+- **Lit 的光源**：網頁只有一盞方向光。環境光與反射在比對頁依錄製檔的數值計算，編輯器裡則是單一顏色、沒有反射。場景的 Reflection Probe、Light Probe、陰影、霧和其他光源，網頁沒有；錄製時用到的話，比對頁會提示。
 - **內建網格**：Cube、Quad、Plane、Cylinder 的形狀與 Unity 相同，Sphere 和 Capsule 只是很接近。Cylinder 端面在 Unity 的切線不規則，貼 Normal Map 時會不同。
 - **粒子剛好在 Orbital／Radial 的中心出生（`src-mr-center` 未通過）**：這時沒有方向可言。Unity 在 World 模擬時把座標換算的捨入誤差當成方向，這顆粒子會往任意方向偏一點（實測速度差 0.03），無法重現；Local 模擬時一致。
 - **Sub Emitters 的包圍盒**：網頁算出的中心會差一步，只在距離幾乎相同時影響排序。

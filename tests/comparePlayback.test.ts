@@ -85,6 +85,13 @@ describe('recordings that tell about themselves', () => {
     const maps = { depth: 0, opaque: -1, depthBlack: 1, opaqueBlack: -1, copy: 'AfterTransparents', asked: true, msaa: 4, reversedZ: true };
     expect(parseCapture(told({ ...notes, maps })).notes?.maps).toEqual(maps);
     for (const bad of [null, {}, { ...maps, depth: 2 }, { ...maps, copy: 3 }]) expect(() => parseCapture(told({ ...notes, maps: bad }))).toThrow();
+    // Two levels, 2 and 1 wide: 6 sides of 4 and 1 pixels with 6 bytes each.
+    const c = { x: 0, y: 0, z: 0, w: 1 }, around = { sh: Array(28).fill(0.1), sky: c, equator: c, ground: c, gloss: c, cube: btoa('\0'.repeat(180)), cubeSize: 2, mode: 'Skybox', fog: false, probes: false };
+    expect(parseCapture(told({ ...notes, around })).notes?.around).toEqual(around);
+    for (const bad of [null, { ...around, sh: [1] }, { ...around, cubeSize: 4 }, { ...around, cubeSize: 3 }, { ...around, gloss: null }]) expect(() => parseCapture(told({ ...notes, around: bad }))).toThrow();
+    const globals = [{ name: '_Glow', value: [0.5] }, { name: '_Map', value: [] }];
+    expect(parseCapture(told({ ...notes, globals })).notes?.globals).toEqual(globals);
+    expect(() => parseCapture(told({ ...notes, globals: [{ name: '_Glow', value: ['1'] }] }))).toThrow();
   });
   it('rejects what does not add up', () => {
     for (const bad of [{ counts: [0] }, { cameras: [view] }, { background: 'url(x)' }, { near: 5, far: 1 }, { layers: [{ name: 3 }] }]) expect(() => parseCapture(told({ ...notes, ...bad }))).toThrow();

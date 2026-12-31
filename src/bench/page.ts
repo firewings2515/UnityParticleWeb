@@ -8,9 +8,11 @@ import { benchShaders, loadSamples, loadShaders } from './shaderCases';
 import { setShaders } from '../shader/registry';
 import { setProcessor, type Processor } from '../core/reciprocal';
 import type { SceneMaps } from '../compare/playback';
+import type { Surroundings } from '../render/scenePass';
+import type { Global } from '../render/customMaterial';
 import { renderCase, type Shot } from './render';
 
-interface UnityReport { /** Of the computer that Unity ran on. */ cpu?: Processor; unity: string; pipeline: string; colorSpace: string; graphics: string; results: { id: string; error: string; ranks?: number[]; maps?: SceneMaps; shots: { step: number; systems: { count: number; data: number[]; center: { x: number; y: number; z: number } }[] }[] }[] }
+interface UnityReport { /** Of the computer that Unity ran on. */ cpu?: Processor; unity: string; pipeline: string; colorSpace: string; graphics: string; results: { id: string; error: string; ranks?: number[]; maps?: SceneMaps; around?: Surroundings; globals?: Global[]; shots: { step: number; systems: { count: number; data: number[]; center: { x: number; y: number; z: number } }[] }[] }[] }
 interface Row { c: BenchCase; ok: boolean; notes: string[]; worst: number; shots: { step: number; web: Shot; unity: ImageData; bad: number; max: number; mean: number }[] }
 const DIR = '/unity-bench/Bench/unity/';
 const app = document.querySelector<HTMLElement>('#app')!;
@@ -24,7 +26,7 @@ async function unityImage(name: string) {
 }
 
 async function check(c: BenchCase, unity: UnityReport['results'][number]): Promise<Row> {
-  const notes: string[] = [], shots = await renderCase(c, unity.ranks, unity.maps), bg = [1, 3, 5].map(i => parseInt(c.background.slice(i, i + 2), 16));
+  const notes: string[] = [], shots = await renderCase(c, unity.ranks, unity.maps, c.around && unity.around, unity.globals), bg = [1, 3, 5].map(i => parseInt(c.background.slice(i, i + 2), 16));
   if (unity.error) notes.push(`Unity 端錯誤：${unity.error.split('\n')[0]}`);
   const out: Row['shots'] = [];
   for (const [i, web] of shots.entries()) {

@@ -1,5 +1,30 @@
 import * as THREE from 'three';
 
+/** What Unity gave its shaders of the light that comes from everywhere (Surroundings.cs); everything is linear. */
+export interface Surroundings { sh: number[]; sky: Tint; equator: Tint; ground: Tint; gloss: Tint; /** See Surroundings.cs; '' for nothing. */ cube: string; cubeSize: number; mode: string; fog: boolean; probes: boolean }
+interface Tint { x: number; y: number; z: number; w: number }
+
+/** Bytes that a cube of this size has, down to its smallest level. */
+export const cubeBytes = (size: number) => { let n = 0; for (let s = size; s >= 1; s >>= 1) n += s * s * 36; return n; };
+function cubeOf(data?: string, size = 1): THREE.CubeTexture {
+  const raw = data ? Uint8Array.from(atob(data), c => c.charCodeAt(0)) : new Uint8Array(cubeBytes(size)), half = new Uint16Array(raw.buffer);
+  const levels: THREE.DataTexture[][] = [];
+  let from = 0;
+  for (let n = size; n >= 1; n >>= 1) {
+    levels.push(Array.from({ length: 6 }, (_, side) => {
+      const out = new Uint16Array(n * n * 4);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const at = from + (y * n * 6 + side * n + x) * 3, to = (y * n + x) * 4; for (let k = 0; k < 3; k++) out[to + k] = half[at + k]; out[to + 3] = 0x3c00; }
+      return new THREE.DataTexture(out, n, n, THREE.RGBAFormat, THREE.HalfFloatType);
+    }));
+    from += n * n * 18;
+  }
+  const t = new THREE.CubeTexture(levels[0] as unknown as HTMLImageElement[]);
+  Object.assign(t, { format: THREE.RGBAFormat, type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, flipY: false });
+  t.mipmaps = levels.slice(1).map(image => ({ image })) as unknown as typeof t.mipmaps;
+  t.needsUpdate = true;
+  return t;
+}
+
 /**
  * What materials need to know of the scene around them. The uniforms are shared, so setting them here is enough.
  * Light and surroundings belong to the scene in Unity too: they are not part of an effect.
@@ -9,6 +34,10 @@ export const sceneUniforms = {
   uNearFar: { value: new THREE.Vector2(0.1, 500) }, uParallel: { value: false },
   /** Towards the light, in Unity's axes; colours are linear. */
   uLightDir: { value: new THREE.Vector3(0, 1, 0) }, uLightColor: { value: new THREE.Color(1, 1, 1) }, uAmbient: { value: new THREE.Color(0, 0, 0) },
+  /** The ambient light by direction: unity_SHAr, SHAg, SHAb, SHBr, SHBg, SHBb and SHC. */
+  uSH: { value: Array.from({ length: 7 }, () => new THREE.Vector4()) },
+  /** What there is to be mirrored. */
+  uMirror: { value: cubeOf() },
 };
 
 export type Plain = '' | 'grey' | 'black';
@@ -24,11 +53,20 @@ export type AnyCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 export interface Lighting { rotation: { x: number; y: number }; color: string; intensity: number; ambient: string }
 /** The directional light of a new scene in Unity, and its flat ambient colour. */
 export const DEFAULT_LIGHT: Lighting = { rotation: { x: 50, y: -30 }, color: '#ffffff', intensity: 1, ambient: '#363a42' };
-export function setLighting(l: Lighting) {
+/** The colours by their names in shaders; what is mirrored on average last. */
+export const ambientColors = { sky: [0, 0, 0, 1], equator: [0, 0, 0, 1], ground: [0, 0, 0, 1], gloss: [0, 0, 0, 1] };
+export function setLighting(l: Lighting, around?: Surroundings) {
   const x = l.rotation.x * Math.PI / 180, y = l.rotation.y * Math.PI / 180;
   sceneUniforms.uLightDir.value.set(-Math.sin(y) * Math.cos(x), Math.sin(x), -Math.cos(y) * Math.cos(x));
   sceneUniforms.uLightColor.value.set(l.color).multiplyScalar(l.intensity);
-  sceneUniforms.uAmbient.value.set(l.ambient);
+  const a = sceneUniforms.uAmbient.value.set(l.ambient), flat = [a.r, a.g, a.b, 1];
+  const sh = around?.sh ?? [0, 0, 0, a.r, 0, 0, 0, a.g, 0, 0, 0, a.b, ...Array(15).fill(0), 1];
+  sceneUniforms.uSH.value.forEach((v, i) => v.fromArray(sh, i * 4));
+  // For what has no direction: the mean.
+  if (around) a.setRGB(Math.max(0, sh[3]), Math.max(0, sh[7]), Math.max(0, sh[11]), THREE.LinearSRGBColorSpace);
+  for (const k of ['sky', 'equator', 'ground', 'gloss'] as const) { const c = around?.[k]; ambientColors[k] = c ? [c.x, c.y, c.z, c.w] : flat; }
+  sceneUniforms.uMirror.value.dispose();
+  sceneUniforms.uMirror.value = cubeOf(around?.cube, around?.cube ? around.cubeSize : 1);
 }
 setLighting(DEFAULT_LIGHT);
 

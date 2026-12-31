@@ -56,7 +56,6 @@ const CG = /* hlsl */ `
 #define UNITY_EXTRACT_FOG_FROM_TSPACE(i)
 #define UNITY_EXTRACT_FOG_FROM_WORLD_POS(i)
 #define UNITY_EXTRACT_FOG_FROM_EYE_VEC(i)
-static const float4 unity_SpecCube0_HDR = { 1, 1, 0, 0 }, unity_SpecCube1_HDR = { 1, 1, 0, 0 };
 static const float4 _LightColor0 = { 0, 0, 0, 0 };
 static const float4 _WorldSpaceLightPos0 = { 0, 0, 0, 0 };
 struct appdata_tan { float4 vertex : POSITION; float4 tangent : TANGENT; float3 normal : NORMAL; float4 texcoord : TEXCOORD0; };
@@ -77,7 +76,7 @@ float3 UnityWorldSpaceLightDir(float3 p) { return float3(0, 0, 0); }
 float3 ObjSpaceLightDir(float4 p) { return float3(0, 0, 0); }
 #endif
 float3 WorldSpaceLightDir(float4 p) { return UnityWorldSpaceLightDir(TransformObjectToWorld(p.xyz)); }
-float3 ShadeSH9(float4 n) { return max(0.0, unity_AmbientSky.rgb); }
+float3 ShadeSH9(float4 n) { return SHEvalLinearL0L1(n) + SHEvalLinearL2(n); }
 float2 TransformViewToProjection(float2 v) { return mul((float2x2)UNITY_MATRIX_P, v); }
 float3 TransformViewToProjection(float3 v) { return mul((float3x3)UNITY_MATRIX_P, v); }
 float4 ComputeNonStereoScreenPos(float4 p) { return ComputeScreenPos(p); }
@@ -86,8 +85,6 @@ float4 UnityPixelSnap(float4 p) { float2 half_ = _ScreenParams.xy * 0.5; p.xy = 
 float3 Shade4PointLights(float4 x, float4 y, float4 z, float3 a, float3 b, float3 c, float3 d, float4 fall, float3 p, float3 n) { return float3(0, 0, 0); }
 float3 ShadeVertexLights(float4 v, float3 n) { return float3(0, 0, 0); }
 float3 ShadeVertexLightsFull(float4 v, float3 n, int count, bool spots) { return float3(0, 0, 0); }
-float3 SHEvalLinearL0L1(float4 n) { return unity_AmbientSky.rgb; }
-float3 SHEvalLinearL2(float4 n) { return float3(0, 0, 0); }
 float2 EncodeViewNormalStereo(float3 n) { return n.xy / (n.z + 1.0) / 1.7777 * 0.5 + 0.5; }
 float3 DecodeViewNormalStereo(float4 e) { float2 p = (e.xy * 2.0 - 1.0) * 1.7777; float g = 2.0 / (dot(p, p) + 1.0); return float3(g * p, g - 1.0); }
 float2 MultiplyUV(float4x4 m, float2 uv) { return mul((float2x2)m, uv); }
@@ -179,7 +176,7 @@ struct SurfaceOutputStandardSpecular { float3 Albedo; float3 Specular; float3 No
 
 float3 ShadeSHPerVertex(float3 n, float3 so_far) {
 #if SHADER_TARGET < 30
-  return so_far + ShadeSH9(float4(n, 1.0));
+  return so_far + max(0.0, ShadeSH9(float4(n, 1.0)));
 #else
   return so_far + SHEvalLinearL2(float4(n, 1.0));
 #endif
@@ -199,8 +196,13 @@ UnityGI UnityGlobalIllumination(UnityGIInput d, float occlusion, float3 n) {
 #endif
   g.indirect.diffuse *= occlusion; return g;
 }
-// Nothing is mirrored: URP leaves the cube map that these files read empty.
-float3 UnityGI_IndirectSpecular(UnityGIInput d, float occlusion, Unity_GlossyEnvironmentData e) { return float3(0, 0, 0); }
+float3 UnityGI_IndirectSpecular(UnityGIInput d, float occlusion, Unity_GlossyEnvironmentData e) {
+#ifdef _GLOSSYREFLECTIONS_OFF
+  return float3(0, 0, 0);
+#else
+  return unity_SpecCube0.SampleLevel(samplerunity_SpecCube0, e.reflUVW, e.roughness * (1.7 - 0.7 * e.roughness) * 6.0).rgb * occlusion;
+#endif
+}
 UnityGI UnityGlobalIllumination(UnityGIInput d, float occlusion, float3 n, Unity_GlossyEnvironmentData e) { UnityGI g = UnityGlobalIllumination(d, occlusion, n); g.indirect.specular = UnityGI_IndirectSpecular(d, occlusion, e); return g; }
 
 float4 BRDF1_Unity_PBS(float3 diffuse, float3 specular, float rest, float smoothness, float3 n, float3 view, UnityLight light, UnityIndirect around) {

@@ -127,7 +127,7 @@ describe('HLSL to GLSL', () => {
     const add = file('Packed').replace('multi_compile_fwdbasealpha noshadow', 'multi_compile_fwdadd');
     const [first, further] = [file('Packed'), add].map(s => translate(parseShader(s), []).passes[0]);
     // Ambient light comes with the first only; the way to a point light with the others.
-    expect([first, further].map(p => p.uniforms.some(u => u.name === 'unity_AmbientSky'))).toEqual([true, false]);
+    expect([first, further].map(p => p.uniforms.some(u => u.name === 'unity_SHAr'))).toEqual([true, false]);
   });
   it('lets a shader write to what Unity sets, on a copy', () => {
     const p = run(shader('_Time.y *= 2; return _Time.y;'));
