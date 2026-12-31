@@ -14,7 +14,8 @@ import { Viewport } from '../render/viewport';
 import { cameraPanel } from '../ui/cameraPanel';
 import { h, popup } from '../ui/dom';
 import { reason, shaderResult } from '../shader/registry';
-import { judge, VERDICTS, type Judgement, type Off } from './births';
+import { setProcessor, type Processor } from '../core/reciprocal';
+import { judge, processorOf, VERDICTS, type Judgement, type Off } from './births';
 import { parseCapture, Playback, Reference, tally, type Tally } from './playback';
 import { ReplaySim } from './replay';
 import { boundsView, heatMap, LIMIT, matchLayers } from './tools';
@@ -68,9 +69,13 @@ for (const p of document.querySelectorAll<HTMLElement>('.pane')) {
   p.ondblclick = reset;
 }
 
+/** On which processor the recording was made, if it shows. */
+let cpu: Processor | null = null;
 function build(effect: EffectFile) {
   useEffect(effect);
   const places = placeAll(effect.systems), notes = reference?.clip.notes, match = matchLayers(effect.systems, notes?.layers ?? []);
+  cpu = reference?.clip.tape ? processorOf(reference.clip.tape, effect.systems, match, notes?.cpu) : null;
+  setProcessor(cpu ?? 'intel');
   /** Whether something is drawn on one side only. */
   const missing = !!notes && (effect.systems.some((s, i) => s.particles && s.renderer.enabled && match[i] < 0) || notes.layers.some((l, k) => l.shown && !match.includes(k)));
   // -1 when the field is empty.
@@ -166,6 +171,7 @@ function layerTable(effect: EffectFile, sims: ParticleSim[], seeds: number[], ma
   const asks = (s: ParticleSystemConfig) => s.customData.enabled || s.textureSheetAnimation.enabled || s.renderer.customStreams, poor = tape ? effect.systems.filter((s, i) => match[i] >= 0 && asks(s) && tape.lacks(match[i])).map(s => s.name) : [];
   if (extra.length) table.append(h('p', {}, '錄製檔裡有、特效裡沒有的圖層：' + extra.join('、')));
   const magenta = effect.systems.flatMap(s => s.particles ? [s.renderer.material, ...(s.trails.enabled ? [s.renderer.trailMaterial] : [])].flatMap(m => { const r = isCustom(m) ? shaderResult(m) : null; return r?.error !== undefined ? [`${s.name}：${reason(r)}`] : []; }) : []);
+  if (reference?.clip.tape) table.append(h('p', {}, `Unity 的電腦：${cpu ? `${cpu === 'amd' ? 'AMD' : 'Intel'}${reference.clip.notes?.cpu ? '' : '（由錄製的壽命推算）'}` : '看不出是 Intel 或 AMD，以 Intel 計算'}。兩種 CPU 的粒子壽命可能差一個最小單位，剛好活整數步的粒子會因此多留或少留一步。`));
   if (magenta.length) table.append(h('p', {}, '以下圖層的 shader 不能用，網頁畫成洋紅色；它們的顏色差異不是模擬誤差，粒子數仍可比較：'), ...[...new Set(magenta)].map(t => h('p', {}, t)));
   if (without.length) table.append(h('p', {}, '特效裡有、錄製檔裡沒有的圖層（回放時仍由網頁模擬）：' + without.join('、')));
   if (poor.length) table.append(h('p', {}, 'Unity 沒有給出 Custom Data 等頂點資料的圖層（回放時由網頁計算）：' + poor.join('、')));

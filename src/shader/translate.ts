@@ -2,7 +2,7 @@ import type { ShaderFile } from '../core/types';
 import { glslType, HELPERS, mangle, Module, Writer, zero, type Field, type Type } from './hlsl';
 import { DEFINES, LATE, INSTANCED, LIBRARY } from './library';
 import { Preprocessor } from './preprocess';
-import { BUILTIN_FILES } from './builtin';
+import { BUILTIN_FILES, isPartly } from './builtin';
 import { drawnPasses, legacyPass, ShaderError, stripComments, type ShaderPass, type ShaderSource } from './shaderlab';
 
 export interface Uniform { name: string; /** As the GLSL calls it. */ glsl: string; kind: 'float' | 'int' | 'bool' | 'vector' | 'matrix' | 'texture' | 'cube'; n: number }
@@ -87,9 +87,20 @@ function absent(path: string, chain: readonly string[], noted: ShaderFile['lost'
 }
 
 function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<string, string>, lost: Lost, shaderName: string): Translated {
-  const notes: string[] = [];
-  const instanced = INSTANCING.test(pass.code), { module: lib, defines } = base(instanced), pre = new Preprocessor(new Map([...BUILTIN_FILES, ...files]), path => KNOWN.test(path));
+  const instanced = INSTANCING.test(pass.code), pre = new Preprocessor(new Map([...BUILTIN_FILES, ...files]), path => KNOWN.test(path));
+  try { return written(pass, keywords, lost, shaderName, instanced, pre); } catch (e) {
+    const partly = [...pre.found].filter(n => isPartly(n) && !files.has(n));
+    // What is unknown may come from a file of which only a part is here.
+    throw e instanceof ShaderError && partly.length && /不認得|找不到|不支援函式/.test(e.message) ? new ShaderError(`${e.message}。它可能在 Unity 自己的檔案裡（${partly.join('、')}），網頁只收錄了其中一部分`, e.blame) : e;
+  }
+}
+
+function written(pass: ShaderPass, keywords: readonly string[], lost: Lost, shaderName: string, instanced: boolean, pre: Preprocessor): Translated {
+  const notes: string[] = [], { module: lib, defines } = base(instanced);
   for (const [k, v] of defines.macros) pre.macros.set(k, v);
+  // 2.5 unless the shader says otherwise.
+  const target = /^[ \t]*#[ \t]*pragma[ \t]+target[ \t]+(\d)\.(\d)/m.exec(pass.code);
+  pre.define(`SHADER_TARGET ${target ? target[1] + target[2] : 25}`);
   for (const k of variant(pass.code, keywords)) pre.define(`${k} 1`);
   // Before what it includes: some of that may be missing, or stop with an #error of its own.
   if (/^[ \t]*#[ \t]*pragma[ \t]+surface\b/m.test(stripComments(pass.code))) throw new ShaderError(SURFACE, 'unity');

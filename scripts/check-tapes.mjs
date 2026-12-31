@@ -10,11 +10,13 @@ const vite = await createServer({ server: { middlewareMode: true, ws: false, hmr
 let bad = 0, all = 0, aside = 0;
 try {
   const { tapeCases } = await vite.ssrLoadModule('/src/bench/tapeCases.ts'), { parseCapture } = await vite.ssrLoadModule('/src/compare/playback.ts');
-  const { checkSteps, checkOdds } = await vite.ssrLoadModule('/src/compare/tapes.ts'), { chance, judge } = await vite.ssrLoadModule('/src/compare/births.ts'), { placeAll } = await vite.ssrLoadModule('/src/core/hierarchy.ts'), { matchLayers } = await vite.ssrLoadModule('/src/compare/tools.ts');
+  const { checkSteps, checkOdds } = await vite.ssrLoadModule('/src/compare/tapes.ts'), { chance, judge, processorOf } = await vite.ssrLoadModule('/src/compare/births.ts'), { placeAll } = await vite.ssrLoadModule('/src/core/hierarchy.ts'), { matchLayers } = await vite.ssrLoadModule('/src/compare/tools.ts');
+  const { setProcessor } = await vite.ssrLoadModule('/src/core/reciprocal.ts');
   for (const c of tapeCases().filter(c => only.test(c.id))) for (const mode of ['play', 'edit']) {
     const file = new URL(`${c.id}-${mode}.bin`, from);
     if (!existsSync(file)) { console.log(`？ ${c.id} 沒有 ${mode} 的錄製檔`); bad++; continue; }
     const b = readFileSync(file), { tape, notes } = parseCapture(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), match = matchLayers(c.systems, notes.layers);
+    setProcessor(processorOf(tape, c.systems, match, notes.cpu) ?? 'amd');
     if (c.copies) {
       const r = checkOdds(c.systems, tape, match), off = r.web / r.unity - 1, ok = Math.abs(off) <= 0.05 && Math.abs(r.web - r.unity) <= r.chance && !r.counts.length && !r.columns.length;
       const known = mode === 'edit' && c.systems[0].main.prewarm;

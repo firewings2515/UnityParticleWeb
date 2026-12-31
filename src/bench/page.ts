@@ -6,9 +6,10 @@ import { compareColours, compareDistributions, compareImages, compareParticles, 
 import { loadCharacters } from './models';
 import { benchShaders, loadSamples, loadShaders } from './shaderCases';
 import { setShaders } from '../shader/registry';
+import { setProcessor, type Processor } from '../core/reciprocal';
 import { renderCase, type Shot } from './render';
 
-interface UnityReport { unity: string; pipeline: string; colorSpace: string; graphics: string; results: { id: string; error: string; shots: { step: number; systems: { count: number; data: number[]; center: { x: number; y: number; z: number } }[] }[] }[] }
+interface UnityReport { /** Of the computer that Unity ran on. */ cpu?: Processor; unity: string; pipeline: string; colorSpace: string; graphics: string; results: { id: string; error: string; shots: { step: number; systems: { count: number; data: number[]; center: { x: number; y: number; z: number } }[] }[] }[] }
 interface Row { c: BenchCase; ok: boolean; notes: string[]; worst: number; shots: { step: number; web: Shot; unity: ImageData; bad: number; max: number; mean: number }[] }
 const DIR = '/unity-bench/Bench/unity/';
 const app = document.querySelector<HTMLElement>('#app')!;
@@ -65,6 +66,7 @@ function detail(r: Row) {
 
 async function main() {
   const report: UnityReport = await get(`${DIR}results.json`).then(r => r.json()).catch(() => { throw new Error('還沒有 Unity 的結果，執行方式見 docs/BENCH.md'); });
+  setProcessor(report.cpu ?? 'intel');
   const local = (p: string) => fetch('/' + p).then(r => (r.ok && !r.headers.get('content-type')?.includes('html') ? r.arrayBuffer() : null));
   if (report.results.some(r => /^(src|anim)-(fbx|glb)-/.test(r.id))) await loadCharacters(local);
   if (report.results.some(r => /^shader-(lty|sinc)-/.test(r.id))) await loadShaders(local);

@@ -121,6 +121,16 @@ describe('HLSL to GLSL', () => {
     expect(() => run(shader('return 1;', { extra: '#include "Own.hlsl"' }))).toThrow('Own.hlsl');
     expect(run(shader('return Half(i.c);', { extra: '#include "Own.hlsl"' }), [], new Map([['Own.hlsl', 'half4 Half(half4 a) { return a * 0.5; }']])).fragment).toContain('0.5');
   });
+  it('goes by the target that the shader names', () => {
+    const code = '\n#if SHADER_TARGET < 30\nreturn 0.25;\n#else\nreturn 0.75;\n#endif\n';
+    expect(run(shader(code)).fragment).toContain('0.25'); expect(run(shader(code, { extra: '#pragma target 3.5' })).fragment).toContain('0.75');
+  });
+  it('knows the files of Unity itself, and says which may hold what is missing', () => {
+    const extra = '#include "UnityStandardInput.cginc"';
+    expect(run(shader('return FresnelTerm(0.04, 0.5).xyzz;', { extra })).fragment).toContain('FresnelTerm');
+    expect(() => run(shader('return Mystery(1);', { extra }))).toThrow(/Mystery.*UnityStandardInput\.cginc/);
+    expect(() => run(shader('return Mystery(1);', { extra: '#include "UnityCG.cginc"' }))).not.toThrow(/UnityCG/);
+  });
   it('comes to an end with files that try to keep it busy', () => {
     const start = performance.now();
     const loop = new Map([['A.hlsl', '#include "B.hlsl"'], ['B.hlsl', '#include "A.hlsl"']]);

@@ -2,6 +2,7 @@ import { evalMinMax } from '../core/curve';
 import type { Placement } from '../core/hierarchy';
 import { FIXED_STEP, ParticleSim } from '../core/simulation';
 import type { MinMaxCurve, ParticleSystemConfig } from '../core/types';
+import { beside, currentProcessor, reciprocal, type Processor } from '../core/reciprocal';
 import type { Tape } from './replay';
 
 // Unity draws other random numbers than the web version. Whether two numbers of particles differ for that reason alone
@@ -19,11 +20,48 @@ export function chance(c: ParticleSystemConfig): Chance {
   };
 }
 
-interface Birth { at: number; life: number }
+const f = Math.fround;
+/** Every number that Unity may have kept for a lifetime that it told, as it tells one over it: three at most. */
+const parts = (life: number) => { const v = f(1 / life); return [0, -1, 1, -2, 2].map(k => beside(v, k)).filter(v => f(1 / v) === life); };
+/** Whether that processor makes this of any lifetime. */
+const made = (part: number, on: Processor) => { const l = f(1 / part); for (let k = -3; k <= 3; k++) if (reciprocal(beside(l, k), on) === part) return true; return false; };
+/** The one of them that also explains what was left of the lifetime step after step. */
+function partOf(life: number, left: readonly number[], speed: number): number {
+  const all = parts(life).sort((a, b) => +made(b, currentProcessor()) - +made(a, currentProcessor()));
+  if (all.length < 2 || left.length < 2) return all[0] ?? f(1 / life);
+  let best = all[0], most = -1;
+  for (const v of all) {
+    const more = f(f(f(f(1 / 60) * speed) * 100) * v), start = f(100 * (1 - left[0] / life));
+    for (let k = -3; k <= 3; k++) {
+      let age = start > 0 ? beside(start, k) : 0, right = 0;
+      for (const l of left) { if (f(life * f(1 - f(age * f(0.01)))) === l) right++; age = f(age + more); }
+      if (right > most) { most = right; best = v; }
+    }
+  }
+  return best;
+}
+
+/** On which processor Unity ran: as the recording says, otherwise by the lifetimes it told; null if they fit both or neither. */
+export function processorOf(tape: Tape, systems: readonly ParticleSystemConfig[], match: readonly number[], said?: Processor | ''): Processor | null {
+  return said || (said === '' ? null : guess(tape, systems, match));
+}
+function guess(tape: Tape, systems: readonly ParticleSystemConfig[], match: readonly number[]): Processor | null {
+  const lives = new Map<number, number | null>();
+  systems.forEach((s, i) => {
+    if (match[i] < 0) return;
+    const l = s.main.startLifetime, set = l.mode === 'Constant' && !s.lifetimeByEmitterSpeed.enabled && !s.subEmitters.enabled ? f(l.constantMax) : null;
+    for (let step = 0; step < tape.steps; step += 7) for (const p of tape.lives(step, match[i])) if (p.life > 0 && lives.size < 20000) lives.set(p.life, Math.abs(p.life - (set ?? 0)) < 1e-6 * p.life ? set : null);
+  });
+  const wrong = (on: Processor) => [...lives].filter(([life, set]) => set !== null ? f(1 / reciprocal(set, on)) !== life : !parts(life).some(v => made(v, on))).length;
+  const intel = wrong('intel'), amd = wrong('amd');
+  return intel < amd ? 'intel' : amd < intel ? 'amd' : null;
+}
+
+interface Birth { at: number; life: number; part: number }
 /** When and for how long every particle of a layer lived, in the seconds of a simulation of the same settings. */
 export function births(cfg: ParticleSystemConfig, place: Placement, tape: Tape, layer: number): { list: Birth[]; /** Where that clock is after every step. */ ends: number[]; /** Lifetimes of those that prewarming left behind dead, which count in the first frame; when they were born does not show. */ gone: number[] } {
   // How time goes by does not depend on random numbers; without emission this is quick.
-  const clock = new ParticleSim({ ...cfg, emission: { ...cfg.emission, enabled: false } }, 0, place), out: Birth[] = [], ends: number[] = [], gone: number[] = [];
+  const clock = new ParticleSim({ ...cfg, emission: { ...cfg.emission, enabled: false } }, 0, place), out: Birth[] = [], ends: number[] = [], gone: number[] = [], left = new Map<string, { birth: Birth; left: number[] }>();
   let before = new Set<string>();
   for (let step = 0; step < tape.steps; step++) {
     if (step) clock.step();
@@ -33,10 +71,12 @@ export function births(cfg: ParticleSystemConfig, place: Placement, tape: Tape, 
       const key = `${p.seed} ${p.life}`;
       now.add(key);
       if (!step && p.left <= 0) gone.push(p.life);
-      else if (!before.has(key)) out.push({ at: clock.passed - (p.life - p.left), life: p.life });
+      else if (!before.has(key)) { const birth = { at: clock.passed - (p.life - p.left), life: p.life, part: 0 }; out.push(birth); left.set(key, { birth, left: [p.left] }); }
+      else left.get(key)?.left.push(p.left);
     }
     before = now;
   }
+  for (const { birth, left: l } of left.values()) birth.part = partOf(birth.life, l, cfg.main.simulationSpeed);
   return { list: out.sort((a, b) => a.at - b.at), ends, gone };
 }
 
@@ -58,14 +98,14 @@ export function follow(sim: ParticleSim, { list, ends, gone }: ReturnType<typeof
     return (born, life) => {
       let best = -1;
       for (let i = 0; i < free.length && free[i].at < born + NEAR; i++) if (Math.abs(free[i].at - born) < NEAR && (best < 0 || Math.abs(free[i].at - born) < Math.abs(free[best].at - born))) best = i;
-      if (best >= 0) return free.splice(best, 1)[0].life;
+      if (best >= 0) return free.splice(best, 1)[0];
       // The first sight of it would have been at the end of the step, or of the prewarming.
       while (step < ends.length - 1 && ends[step] < born - 1e-6) step++;
       const age = ends[step] - born, k = step ? -1 : dead.findIndex(l => l < age);
-      if (k >= 0) return dead.splice(k, 1)[0];
+      if (k >= 0) { const life = dead.splice(k, 1)[0]; return { life, part: parts(life)[0] ?? f(1 / life) }; }
       if (shortest < age) return null;
       alone++;
-      return life;
+      return { life, part: reciprocal(f(life)) };
     };
   };
   return { unpaired: () => ({ web: alone, unity: free.length }) };

@@ -1,4 +1,5 @@
 import { evalMinMax, evalMinMaxGradient } from './curve';
+import { reciprocal } from './reciprocal';
 import { particleRandom, Salt } from './rng';
 import type { Color, ParticleSystemConfig, Vec3 } from './types';
 
@@ -27,7 +28,7 @@ export function extend(trail: Trail, p: Vec3, time: number, apart: number) {
 export function shorten(trail: Trail, time: number, lifetime: number): boolean {
   const a = trail.pts;
   // As Unity does it, as near as could be measured: with 32-bit numbers and one over the lifetime.
-  const f = Math.fround, part = f(1 / f(lifetime)), old = (at: number) => f(f(f(time) - f(a[at + 3])) * part) >= 1;
+  const f = Math.fround, part = reciprocal(f(lifetime)), old = (at: number) => f(f(f(time) - f(a[at + 3])) * part) >= 1;
   let gone = 0;
   while (a.length - gone > STEP && old(gone + STEP)) gone += STEP;
   if (gone) a.splice(0, gone);

@@ -77,6 +77,10 @@ describe('recordings that tell about themselves', () => {
     return all.buffer;
   };
   it('reads cameras and counts', () => expect(parseCapture(told(notes)).notes).toEqual(notes));
+  it('reads the make of the processor', () => {
+    for (const cpu of ['', 'intel', 'amd']) expect(parseCapture(told({ ...notes, cpu })).notes?.cpu).toBe(cpu);
+    expect(() => parseCapture(told({ ...notes, cpu: 'other' }))).toThrow();
+  });
   it('rejects what does not add up', () => {
     for (const bad of [{ counts: [0] }, { cameras: [view] }, { background: 'url(x)' }, { near: 5, far: 1 }, { layers: [{ name: 3 }] }]) expect(() => parseCapture(told({ ...notes, ...bad }))).toThrow();
     expect(() => parseCapture(told(notes).slice(0, 60))).toThrow();
