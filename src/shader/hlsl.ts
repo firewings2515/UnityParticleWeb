@@ -348,7 +348,7 @@ export class Writer {
   useStruct(t: Type): void {
     if (t.k === 'array') return this.useStruct(t.of);
     if (t.k !== 'struct') return;
-    if (t.name[0] === '!') throw new ShaderError(`不支援 ${t.name.slice(1)}`);
+    if (t.name[0] === '!') throw new ShaderError(`不支援 ${t.name.slice(1)}${/cube/i.test(t.name) ? '（Cubemap，環境反射用的貼圖）' : ''}`);
     if (this.seenStructs.has(t.name)) return;
     this.seenStructs.add(t.name);
     const fields = this.m.structs.get(t.name)!;

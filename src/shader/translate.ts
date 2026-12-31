@@ -73,6 +73,9 @@ function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<strin
   for (const [k, v] of defines.macros) pre.macros.set(k, v);
   for (const k of variant(pass.code, keywords)) pre.define(`${k} 1`);
   const text = pre.run(pass.code);
+  // Before anything is read closely: such code uses what is not there, and would fail for a reason that says little.
+  if (pre.pragmas.some(p => /^surface\b/.test(p))) throw new ShaderError('這是 Built-in 管線的 Surface Shader，URP 不支援（Unity 裡也是洋紅色）');
+  if (pre.pragmas.some(p => /^(?:geometry|hull|domain)\b/.test(p))) throw new ShaderError('不支援 Geometry Shader 與 Tessellation');
   if (pre.missing.size) throw new ShaderError(`缺少引用的檔案：${[...pre.missing].join('、')}`);
   const module = new Module();
   for (const [k, v] of lib.structs) module.structs.set(k, v);
@@ -85,11 +88,9 @@ function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<strin
     const name = pre.pragmas.map(p => /^(\w+)\s+(\w+)/.exec(p)).find(m => m?.[1] === kind)?.[2];
     if (!name) throw new ShaderError(`沒有 #pragma ${kind}`);
     const fn = module.functions.get(name)?.[0];
-    if (!fn) throw new ShaderError(`找不到函式 ${name}`);
+    if (!fn) { const from = pre.skipped.filter(p => !/\/ShaderLibrary\//.test(p)); throw new ShaderError(`找不到函式 ${name}${from.length ? `。它可能在 Unity 自己的檔案裡（${from.map(p => p.split('/').at(-1)).join('、')}），網頁沒有收錄；URP 內建粒子 shader 請直接選用` : ''}`); }
     return fn;
   };
-  if (pre.pragmas.some(p => /^(?:geometry|hull|domain)\b/.test(p))) throw new ShaderError('不支援 Geometry Shader 與 Tessellation');
-  if (pre.pragmas.some(p => /^surface\b/.test(p))) throw new ShaderError('不支援 Surface Shader（URP 也不支援）');
 
   /** Everything with a semantic in a value, however deep. */
   const slots = (type: Type, path: string, semantic: string, flat = false): Slot[] => {

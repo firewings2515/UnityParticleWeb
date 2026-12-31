@@ -141,6 +141,25 @@ public static class Bench
         EditorApplication.EnterPlaymode();
     }
 
+    /// <summary>From the web to Unity and back with the exporter of unity-package: Bench/trip/<id>.json.</summary>
+    public static void Trip()
+    {
+        var file = Load("cases.json");
+        var folder = Path.Combine(root, "trip");
+        Directory.CreateDirectory(folder);
+        ShaderUtil.allowAsyncCompilation = false;
+        var only = Environment.GetEnvironmentVariable("BENCH_ONLY");
+        int done = 0;
+        foreach (var c in file.cases.Where(c => string.IsNullOrEmpty(c.prefab) && System.Text.RegularExpressions.Regex.IsMatch(c.id, only)))
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            try { Exporter.Export(Build(c)[0].transform.root.gameObject, Path.Combine(folder, c.id + ".json")); done++; }
+            catch (Exception e) { Debug.Log("BENCH error CS: " + c.id + ": " + e.ToString().Replace("\n", " | ")); }
+        }
+        Debug.Log("BENCH trip done: " + done);
+        EditorApplication.Exit(0);
+    }
+
     /// <summary>Tries the recorder of unity-package on some cases, outside and in Play mode: Bench/record/<id>-edit.bin and -play.bin.</summary>
     public static void Record()
     {
@@ -150,7 +169,7 @@ public static class Bench
         foreach (var s in shaders) s.source = System.Text.RegularExpressions.Regex.Replace(s.source, "\\n#ifndef BENCH_TIME\\n(.*\\n)*?#endif", "").Replace("_BenchTime", "_Time");
         var cases = file.cases.Where(c => System.Text.RegularExpressions.Regex.IsMatch(c.id, Environment.GetEnvironmentVariable("BENCH_ONLY"))).ToArray();
         ShaderUtil.allowAsyncCompilation = false;
-        // For nothing but the particles: BENCH_TAPE holds the seconds, and only Play mode is recorded.
+        // For nothing but the particles: BENCH_TAPE holds the seconds.
         var tape = Environment.GetEnvironmentVariable("BENCH_TAPE");
         int size = string.IsNullOrEmpty(tape) ? 512 : 16; float seconds = string.IsNullOrEmpty(tape) ? 1 : float.Parse(tape);
         Recorder.Options For(Case c, string mode)
@@ -159,7 +178,7 @@ public static class Bench
             var top = Build(c)[0].transform.root.gameObject;
             return new Recorder.Options { effect = top, camera = cam, file = Path.Combine(folder, c.id + "-" + mode + ".bin"), width = size, height = size, seconds = seconds, seed = 5, lossless = mode == "play" };
         }
-        if (size > 16 && Environment.GetEnvironmentVariable("BENCH_PLAY") != "1") foreach (var c in cases)
+        if (Environment.GetEnvironmentVariable("BENCH_PLAY") != "1") foreach (var c in cases)
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var o = For(c, "edit");

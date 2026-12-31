@@ -153,8 +153,15 @@ struct VertexPositionInputs { float3 positionWS; float3 positionVS; float4 posit
 struct VertexNormalInputs { float3 tangentWS; float3 bitangentWS; float3 normalWS; };
 struct InputData { float3 positionWS; float4 positionCS; float3 normalWS; float3 viewDirectionWS; float4 shadowCoord; float fogCoord; float3 vertexLighting; float3 bakedGI; float2 normalizedScreenSpaceUV; float4 shadowMask; float3x3 tangentToWorld; };
 struct SurfaceData { float3 albedo; float3 specular; float metallic; float smoothness; float3 normalTS; float3 emission; float occlusion; float alpha; float clearCoatMask; float clearCoatSmoothness; };
+struct Gradient { int type; int colorsLength; int alphasLength; float4 colors[8]; float2 alphas[8]; };
 struct Light { float3 direction; float3 color; float distanceAttenuation; float shadowAttenuation; uint layerMask; };
 
+Gradient NewGradient(int type, int colorsLength, int alphasLength, float4 c0, float4 c1, float4 c2, float4 c3, float4 c4, float4 c5, float4 c6, float4 c7, float2 a0, float2 a1, float2 a2, float2 a3, float2 a4, float2 a5, float2 a6, float2 a7) {
+  Gradient g; g.type = type; g.colorsLength = colorsLength; g.alphasLength = alphasLength;
+  g.colors[0] = c0; g.colors[1] = c1; g.colors[2] = c2; g.colors[3] = c3; g.colors[4] = c4; g.colors[5] = c5; g.colors[6] = c6; g.colors[7] = c7;
+  g.alphas[0] = a0; g.alphas[1] = a1; g.alphas[2] = a2; g.alphas[3] = a3; g.alphas[4] = a4; g.alphas[5] = a5; g.alphas[6] = a6; g.alphas[7] = a7;
+  return g;
+}
 float4x4 GetObjectToWorldMatrix() { return unity_ObjectToWorld; }
 float4x4 GetWorldToObjectMatrix() { return unity_WorldToObject; }
 float4x4 GetWorldToViewMatrix() { return UNITY_MATRIX_V; }

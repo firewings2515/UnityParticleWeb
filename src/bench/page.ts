@@ -1,4 +1,5 @@
 import { effectSystem, get, loadEffect } from '../pixelfx/library';
+import { parseEffect } from '../core/defaults';
 import { fmt, h } from '../ui/dom';
 import { buildCases, PIXELFX_CASES, pixelfxCases, SIZE, type BenchCase } from './cases';
 import { compareColours, compareDistributions, compareImages, compareParticles, FIELDS, ksLimit } from './compare';
@@ -71,7 +72,7 @@ async function main() {
   setShaders(benchShaders());
   const cases = buildCases();
   for (const id of PIXELFX_CASES) { const { fx, layout } = await loadEffect(id); cases.push(...pixelfxCases(id, () => effectSystem(fx, layout))); }
-  const only = new URLSearchParams(location.search).get('only');
+  const only = new URLSearchParams(location.search).get('only'), trip = new URLSearchParams(location.search).has('trip');
   const list = h('nav', { className: 'bench-list' }), main = h('main', {}, '選擇左邊的案例'), summary = h('span', { role: 'status' });
   app.replaceChildren(h('header', { className: 'toolbar' }, h('strong', {}, 'Unity 一致性測試'), h('a', { href: '/' }, '粒子編輯器'), summary), list, main);
   const rows: Row[] = [];
@@ -82,6 +83,12 @@ async function main() {
     const u = report.results.find(r => r.id === c.id);
     if (!u) continue;
     summary.textContent = `比對中：${c.title}`;
+    // The same case after a round through Unity: what the exporter of unity-package makes of it (docs/BENCH.md).
+    if (trip) {
+      const text = await fetch(`/unity-bench/Bench/trip/${c.id}.json`).then(r => (r.ok && !r.headers.get('content-type')?.includes('html') ? r.text() : null));
+      if (!text) continue;
+      c.systems = parseEffect(text).systems;
+    }
     const r = await check(c, u).catch((e): Row => ({ c, ok: false, notes: [String(e.message)], worst: 1, shots: [] }));
     rows.push(r);
     if (c.group !== group) list.append(h('h2', {}, group = c.group));

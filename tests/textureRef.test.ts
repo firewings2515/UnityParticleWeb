@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { defaultSystem, loadProblems, makeEffect, parseEffect } from '../src/core/defaults';
+import { getMesh } from '../src/core/meshes';
+import { IMAGE_REF, lookOf, withLook } from '../src/core/textureRef';
+
+const PNG = 'data:image/png;base64,AAAA';
+describe('Texture settings in a reference', () => {
+  it('goes there and back, and says nothing about the defaults', () => {
+    const all = withLook(PNG, { wrapU: 'Clamp', wrapV: 'MirrorOnce', filter: 'Point', mips: false });
+    expect(all).toBe('data:image/png;wrapu=clamp;wrapv=mirroronce;filter=point;mips=0;base64,AAAA');
+    expect(lookOf(all)).toEqual({ wrapU: 'Clamp', wrapV: 'MirrorOnce', filter: 'Point', mips: false });
+    expect(IMAGE_REF.test(all)).toBe(true);
+    expect(withLook(all, { wrapU: 'Repeat', wrapV: 'Repeat', filter: 'Bilinear', mips: true })).toBe(PNG);
+    expect(withLook('builtin:Glow', { filter: 'Point' })).toBe('builtin:Glow');
+  });
+  it('takes nothing else into a reference', () => {
+    for (const bad of ['data:image/png;wrapu=no;base64,AAAA', 'data:image/svg+xml;base64,AAAA', 'data:image/png;x=1;base64,AAAA', 'data:image/png;base64,A"A']) expect(IMAGE_REF.test(bad)).toBe(false);
+  });
+});
+
+describe('What a file asked for and did not get', () => {
+  const load = (change: (s: any) => void, more = {}) => { const s: any = structuredClone(defaultSystem('One')); change(s); const e = parseEffect(JSON.stringify({ ...makeEffect('E', [s]), ...more })); return { s: e.systems[0], said: loadProblems() }; };
+  it('has nothing to say about a file of its own', () => {
+    expect(load(s => { s.trigger.enabled = true; s.trigger.colliders[0].shape = 'Capsule'; }).said).toEqual([]);
+    expect(parseEffect(JSON.stringify({ format: 'unity-particle-web', version: 1, systems: [{}] })).systems.length).toBe(1);
+    expect(loadProblems()).toEqual([]);
+  });
+  it('takes the name that Unity has for Particles', () => {
+    const { s, said } = load(s => { s.trails.enabled = true; s.trails.mode = 'PerParticle'; });
+    expect(s.trails.mode).toBe('Particles'); expect(said).toEqual([]);
+  });
+  it('names choices, numbers, shaders and pictures it had to change', () => {
+    const { s, said } = load(s => { s.trails.mode = 'Lines'; s.renderer.renderMode = 'Hologram'; s.main.maxParticles = 1e6; s.main.startSize.mode = 'Odd'; s.renderer.material.shader = 'Not/There'; s.renderer.material.baseMap = 'C:/a.png'; });
+    expect(s.renderer.renderMode).toBe('Billboard'); expect(s.main.maxParticles).toBe(50000);
+    for (const part of ['Lines', 'Hologram', 'maxParticles', 'Odd', 'Not/There', 'C:/a.png']) expect(said.filter(x => x.startsWith('One：') && x.includes(part))).toHaveLength(1);
+  });
+  it('passes on what the exporter noted, and forgets it with the next file', () => {
+    expect(load(() => {}, { notes: ['Lights 不支援', 5] }).said).toEqual(['Lights 不支援']);
+    expect(load(() => {}).said).toEqual([]);
+  });
+});
+
+it('keeps the vertices of a mesh from the exporter as they are', () => {
+  const obj = '# UnityParticleWeb: one vertex per line\nv 0 0 0 1 0 0 0.5\nv -1 0 0 0 1 0 1\nv 0 1 0 0 0 1 0\nv 9 9 9 1 1 1 1\nvt 0 0\nvt 1 0\nvt 0 1\nvt 0 0\nvn 0 0 -1\nvn 0 0 -1\nvn 0 0 -1\nvn 0 0 -1\nusemtl 0\nf 3/3/3 1/1/1 2/2/2\n';
+  const m = getMesh(`data:model/obj;name=A;base64,${btoa(obj)}`);
+  expect(m.positions.map(v => v + 0)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0, -9, 9, 9]);
+  expect(m.triangles).toEqual([2, 1, 0]);
+  expect(m.colors).toEqual([1, 0, 0, 0.5, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1]);
+});

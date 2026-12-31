@@ -18,7 +18,7 @@
 | 按鈕 | 作用 |
 |---|---|
 | 圖層 | 每層的 Web 與 Unity 粒子數、Seed、網格大小；取消勾選就不畫，但照樣模擬 |
-| 熱圖 | 左側改成差異：黑色相同，藍色在 8/255 以內，綠到紅越來越大，並顯示不同像素的比例 |
+| 熱圖 | 左側改成差異：黑色相同，藍色在 8/255 以內，綠到紅越來越大。分數有兩種：占整張畫面的比例，以及占可見範圍（任一邊有畫面的像素）的比例。特效很小或很細時請看後者；只有一邊是空白時會寫出來 |
 | Mesh Bounds | 畫出每顆 Mesh 粒子的網格範圍，Pivot 以它的大小為單位 |
 | 相機 | 改投影、位置與旋轉；改了就停止同步，可再勾選「同步相機」 |
 | Seed | 所有圖層改用固定的 Seed；留空時依特效設定，或依錄製檔 |
@@ -55,6 +55,12 @@ npm run dev
 
 工具列「匯出 Unity」下載一個含貼圖的設定檔，再用 `unity-package/` 的 Unity 工具轉成 prefab、材質和貼圖。安裝與用法見 [unity-package/README.md](unity-package/README.md)。
 
+## 從 Unity 匯入
+
+既有的特效用 `unity-package/` 的 **Tools > Particle Web > 匯出到網頁…** 存成 JSON，再用工具列「開啟」載入。貼圖以 Unity 實際匯入後的樣子帶過來（Alpha 來源、sRGB、Normal Map、Wrap、Filter、Mipmap），網頁做不到的設定會在開啟時列出。
+
+自己寫轉檔程式時，欄位名稱與可用的值見 `src/core/types.ts`；不認得的值、超出範圍的數字和讀不到的貼圖，開啟時也會列出，不會默默換掉。
+
 ## PixelFX 比對頁
 
 開發伺服器啟動後，開 `/pixelfx.html`。左邊是原版 pixelfx，右邊是模擬 Unity 移植版的結果。說明與比對結果見 [docs/PIXELFX.md](docs/PIXELFX.md)。
@@ -63,7 +69,7 @@ npm run dev
 
 ## Unity 一致性測試
 
-`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 1403/1405 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
+`npm run bench:unity` 讓真正的 Unity 渲染同一批案例，再到 `/bench.html` 看並排比對。Unity 6000.3 有 1430/1434 個案例一致，見 [docs/BENCH.md](docs/BENCH.md)。
 
 ## 目前支援
 

@@ -121,8 +121,8 @@ namespace ParticleWeb
                 stream = File.Create(part);
                 stream.Write(Encoding.ASCII.GetBytes("UFR2"), 0, 4);
                 foreach (var n in new[] { o.fps, frames, o.width, o.height }) Number(n);
-                // Prewarming happens with this call.
-                if (playing) foreach (var p in Tops()) p.Play(true);
+                // Prewarming happens with this call. Outside Play mode it comes out up to 0.02 s apart; Play() there and Simulate() after it are further off.
+                if (playing) foreach (var p in Tops()) p.Play(true); else Simulate(0, true);
                 Shoot(); tape?.Add();
             }
             catch { Dispose(); throw; }
@@ -144,11 +144,11 @@ namespace ParticleWeb
             return false;
         }
 
-        void Simulate()
+        void Simulate(float time = 1f / Step, bool restart = false)
         {
             // Systems that feed each other have to go together.
-            if (systems.Any(p => p.subEmitters.enabled)) foreach (var p in Tops()) p.Simulate(1f / Step, true, step == 0, false);
-            else foreach (var p in systems) if (p.gameObject.activeInHierarchy) p.Simulate(1f / Step, false, step == 0, false);
+            if (systems.Any(p => p.subEmitters.enabled)) foreach (var p in Tops()) p.Simulate(time, true, restart, false);
+            else foreach (var p in systems) if (p.gameObject.activeInHierarchy) p.Simulate(time, false, restart, false);
         }
 
         void Shoot()

@@ -1,6 +1,7 @@
 import { between, constant, curve, defaultBurst, gradient, key, linearKeys, over, rgba, solid } from '../core/defaults';
 import type { MaterialConfig, MaterialProperty, MinMaxCurve, ParticleSystemConfig, ShaderFile, Vec3, VertexStream } from '../core/types';
 import { VERTEX_STREAMS } from '../core/types';
+import { withLook, type TextureLook } from '../core/textureRef';
 import { loaded } from '../shader/registry';
 import type { BenchCase } from './cases';
 import classic from './shaders/Classic.shader?raw';
@@ -10,6 +11,7 @@ import language from './shaders/Language.shader?raw';
 import instanced from './shaders/Instanced.shader?raw';
 import passes from './shaders/Passes.shader?raw';
 import sheetShader from './shaders/Sheet.shader?raw';
+import rampShader from './shaders/Ramp.shader?raw';
 import shield from './shaders/Shield.shader?raw';
 import shine from './shaders/Shine.shader?raw';
 import streams from './shaders/Streams.shader?raw';
@@ -50,7 +52,7 @@ export async function loadSamples(read: (path: string) => Promise<ArrayBuffer | 
     .map(({ name, source }) => ({ name, source: source.replace(/^\uFEFF/, '').replace(/(^|\n)([ \t]*)Shader\s*"[^"]*"/, `$1$2Shader "${name}"`) }));
 }
 const UNMARKED = sheetShader.replace('[MainTexture] ', '').replace('Bench/Sheet', 'Bench/Unmarked');
-export const benchShaders = (): ShaderFile[] => [...[streams, dissolve, shield, language, instanced, passes, coords, classic, shine, sheetShader, UNMARKED, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
+export const benchShaders = (): ShaderFile[] => [...[streams, dissolve, shield, language, instanced, passes, coords, classic, shine, sheetShader, UNMARKED, rampShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
 
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
@@ -62,6 +64,16 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   const send = (...list: VertexStream[]): Edit => s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Color', 'UV', ...list]; };
   const all = (...e: Edit[]): Edit => s => { for (const f of e) f(s); };
   const custom = (which: 1 | 2, ...v: MinMaxCurve[]): Edit => s => { s.customData.enabled = true; const c = s.customData[which === 1 ? 'custom1' : 'custom2']; c.customMode = 'Vector'; c.components = v.length; v.forEach((x, i) => { c[(['x', 'y', 'z', 'w'] as const)[i]] = x; }); };
+
+  // How a texture is read: beyond its edges, enlarged and made smaller.
+  const LOOKS: [string, string, Partial<TextureLook>][] = [['repeat', 'Repeat', {}], ['clamp', 'Clamp', { wrapU: 'Clamp', wrapV: 'Clamp' }], ['mirror', 'Mirror', { wrapU: 'Mirror', wrapV: 'Mirror' }], ['once', 'Mirror Once', { wrapU: 'MirrorOnce', wrapV: 'MirrorOnce' }],
+    ['mixed', 'U Clamp、V Mirror', { wrapU: 'Clamp', wrapV: 'Mirror' }], ['point', 'Point', { filter: 'Point' }], ['point-clamp', 'Point、Clamp', { filter: 'Point', wrapU: 'Clamp', wrapV: 'Clamp' }], ['trilinear', 'Trilinear', { filter: 'Trilinear' }], ['no-mips', '沒有 Mipmap', { mips: false }]];
+  for (const [id, title, how] of LOOKS) {
+    add(`shader-look-${id}`, G, `貼圖 ${title}，超出邊緣`, [draw(sheetShader, { _MainTex: { map: withLook(LETTER, how), st: [3, 3, -1, -1] } })], [1]);
+    add(`shader-look-${id}-small`, G, `貼圖 ${title}，縮小`, [draw(sheetShader, { _MainTex: { map: withLook(LETTER, how), st: [11, 11, -5, -5] } })], [1]);
+    add(`shader-look-${id}-urp`, G, `貼圖 ${title}，URP Unlit`, [one(s => { s.renderer.material.baseMap = withLook(LETTER, how); })], [1]);
+  }
+  for (const fixed of [0, 1]) add(`shader-ramp${fixed ? '-fixed' : ''}`, G, `shader 裡的 Gradient${fixed ? '，Fixed' : ''}`, [draw(rampShader, { _Fixed: fixed })], [1]);
 
   // Every stream, as numbers turned into colours. Turned, scaled and moving, so that spaces show.
   const busy: Edit = s => {

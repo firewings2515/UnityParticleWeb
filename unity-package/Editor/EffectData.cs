@@ -4,7 +4,7 @@ using UnityEngine;
 namespace ParticleWeb
 {
     // The file format: the field names of src/core/types.ts.
-    [Serializable] public class EffectData { public string format; public int version; public string name; public string[] sortingLayers; public Sys[] systems; public Tex[] textures; public MeshData[] meshes; public ModelData[] models; public OutlineData[] outlines; public ShaderFile[] shaders; }
+    [Serializable] public class EffectData { public string format; public int version; public string name; public string[] sortingLayers; public Sys[] systems; public Tex[] textures; public MeshData[] meshes; public ModelData[] models; public OutlineData[] outlines; public ShaderFile[] shaders; /* what is not the same on the web */ public string[] notes; }
     /// <summary>A .shader file by the name it gives itself, or a file it includes.</summary>
     [Serializable] public class ShaderFile { public string name, source; }
     /// <summary>One value of a material whose shader comes with the effect: one number, four, or tiling and offset of a texture.</summary>

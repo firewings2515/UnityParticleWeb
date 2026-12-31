@@ -1,4 +1,4 @@
-import { dataMaps, materialMaps, parseEffect, shapeMap, useEffect } from '../core/defaults';
+import { dataMaps, loadProblems, materialMaps, parseEffect, shapeMap, useEffect } from '../core/defaults';
 import { placeAll } from '../core/hierarchy';
 import { PRESETS } from '../core/presets';
 import { ParticleSim } from '../core/simulation';
@@ -132,11 +132,12 @@ function build(effect: EffectFile) {
       scratch.drawImage(canvas, 0, 0, width, height);
       const web = scratch.getImageData(0, 0, width, height).data;
       scratch.drawImage(image, 0, 0);
-      const map = scratch.getImageData(0, 0, width, height), { over, mean } = heatMap(map.data, web);
+      const map = scratch.getImageData(0, 0, width, height), { over, mean, drawn, areaA, areaB } = heatMap(map.data, web, notes?.background);
       ctx.putImageData(map, 0, 0);
       const seen = JSON.stringify([frame, solo, [...excluded], seed.value, eye, forward, viewport.size, viewport.fov, viewport.orthographic]);
       if (scores.view !== seen) { scores.view = seen; scores.simulated = scores.replayed = ''; }
-      scores[replay ? 'replayed' : 'simulated'] = (over * 100).toFixed(1) + '%（平均差 ' + mean.toFixed(1) + '）';
+      scores[replay ? 'replayed' : 'simulated'] = (over * 100).toFixed(1) + '%（' + (drawn === null ? '' : '占可見範圍 ' + (drawn * 100).toFixed(0) + '%，') + '平均差 ' + mean.toFixed(1) + '）'
+        + (areaA > 0 && !areaB ? '，網頁這一格是空白' : areaB > 0 && !areaA ? '，Unity 這一格是空白' : '');
       score.textContent = '差超過 ' + LIMIT + '/255 的像素：' + [scores.simulated && '模擬 ' + scores.simulated, scores.replayed && '回放 ' + scores.replayed].filter(Boolean).join(' · ');
     }
   };
@@ -292,16 +293,17 @@ function picker(button: string, id: string, read: (file: File) => Promise<void>)
   };
 }
 picker('open', 'effect', async file => {
-  const text = await file.text(), effect = parseEffect(text);
+  const text = await file.text(), effect = parseEffect(text), lost = [...loadProblems()];
   await readModels(text);
-  const { lost } = await fetchModels(effect);
+  const { lost: models } = await fetchModels(effect);
   await readPixels(effect.systems.flatMap(shapeMap));
   useEffect(effect);
   try { await texturesReady(effect.systems.flatMap(s => materialMaps(s)), effect.systems.flatMap(s => [s.renderer.material, s.renderer.trailMaterial].flatMap(dataMaps))); }
   finally { useEffect(player.effect); }
   replace(effect);
   preset.selectedIndex = -1;
-  if (lost.length) message.textContent = '缺少模型 ' + lost.join(', ');
+  if (models.length) lost.unshift('缺少模型 ' + models.join(', '));
+  if (lost.length) message.textContent = `${lost.length} 項和原本不同：${lost.join('；')}`;
 });
 picker('load', 'capture', async file => {
   if (file.size > 512 * 1024 * 1024) throw Error('參考檔上限為 512 MiB');

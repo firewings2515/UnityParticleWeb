@@ -91,6 +91,13 @@ describe('recordings that tell about themselves', () => {
     expect(over).toBe(0.5); expect(mean).toBeCloseTo((8 + 200 + 9) / 12);
     expect([...a]).toEqual([0, 0, 0, 255, 0, 0, 96, 255, 255, 0, 0, 255, expect.any(Number), 255, 0, 255]);
   });
+  it('tells how much of what can be seen is off, and which side is empty', () => {
+    const row = (...on: number[]) => new Uint8ClampedArray(Array.from({ length: 100 }, (_, i) => (on.includes(i) ? [255, 255, 255, 255] : [16, 16, 16, 255])).flat());
+    expect(heatMap(row(0, 1), row(1, 2), '#101010')).toMatchObject({ over: 0.02, drawn: 2 / 3, areaA: 0.02, areaB: 0.02 });
+    expect(heatMap(row(0), row(), '#101010')).toMatchObject({ over: 0.01, drawn: 1, areaA: 0.01, areaB: 0 });
+    expect(heatMap(row(), row(), '#101010').drawn).toBe(0);
+    expect(heatMap(row(0), row(0)).drawn).toBeNull();
+  });
   it('draws bounds as large as the mesh', () => {
     for (const name of ['Cube', 'Capsule', 'Quad']) { const m = getMesh(`builtin:${name}`); expect(meshSize(boundsMesh(m))).toMatchObject({ center: meshSize(m).center, half: meshSize(m).half }); }
   });

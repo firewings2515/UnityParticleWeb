@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "bench:export": "node scripts/export-bench.mjs",
+    "bench:trip": "node scripts/check-trip.mjs",
     "bench:tapes": "node scripts/check-tapes.mjs",
     "bench:unity": "node scripts/run-unity-bench.mjs",
     "compare:pixelfx": "node scripts/compare-pixelfx.mjs"

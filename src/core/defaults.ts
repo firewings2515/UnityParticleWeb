@@ -1,3 +1,4 @@
+import { IMAGE_REF } from './textureRef';
 import {
   ALIGNMENTS, CUSTOM_MODES, DEFAULT_STREAMS, VERTEX_STREAMS, BLEND_MODES, CLIP_CHANNELS, COLOR_MODES, CURVE_MODES, FIELD_SHAPES, FILE_VERSION, GRADIENT_MODES, MESH_SHAPE_TYPES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, SHADERS, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, MASK_INTERACTIONS, PLAYBACKS, MOTIONS, STOP_ACTIONS, SUB_EMITTER_TYPES, TRIGGER_SHAPES, TRAIL_TEXTURE_MODES,
 } from './types';
@@ -185,6 +186,21 @@ export const clampField = (name: string, v: number) => {
   return l ? Math.min(l[1], Math.max(l[0], v)) : v;
 };
 
+/** What the last file asked for and did not get, for the user to read. */
+let problems: string[] = [];
+let place = '';
+const problem = (text: string) => { const line = place ? `${place}：${text}` : text; if (problems.length < 100 && !problems.includes(line)) problems.push(line); };
+export const loadProblems = (): readonly string[] => problems;
+/** Names that Unity has for what is called otherwise here. */
+const ALIASES: Record<string, string> = { PerParticle: 'Particles' };
+function choice<T extends string>(all: readonly T[], src: unknown, def: T, name: string): T {
+  const v = typeof src === 'string' && src in ALIASES ? ALIASES[src] : src;
+  if (all.includes(v as T)) return v as T;
+  // A field that is not there has its default.
+  if (src !== undefined && src !== null && src !== '') problem(`${name}「${String(src).slice(0, 60)}」不支援，改用 ${def}`);
+  return def;
+}
+
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
@@ -221,30 +237,38 @@ function merge(def: unknown, src: unknown, name = ''): unknown {
   if (name === 'sprites') return Array.isArray(src) ? src.slice(0, 256).map((p, i) => { const s = merge(defaultSprite(`Sprite ${i + 1}`), p) as SheetSprite, whole = (v: number, least: number) => Math.min(16384, Math.max(least, Math.round(v))); return { ...s, name: s.name.slice(0, 80), x: whole(s.x, 0), y: whole(s.y, 0), width: whole(s.width, 1), height: whole(s.height, 1) }; }) : def;
   if (name === 'planes') return Array.isArray(src) ? src.slice(0, 6).map((p) => merge(defaultPlane(), p)) : def;
   // Its shapes are not those of a force field.
-  if (name === 'colliders') return Array.isArray(src) ? src.slice(0, 6).map((p) => { const c = merge(defaultCollider(), p) as TriggerCollider; c.shape = TRIGGER_SHAPES.find((k) => k === (p as TriggerCollider | null)?.shape) ?? 'Sphere'; return c; }) : def;
+  if (name === 'colliders') return Array.isArray(src) ? src.slice(0, 6).map((p) => { const own = isObj(p) ? p : {}, c = merge(defaultCollider(), { ...own, shape: 'Sphere' }) as TriggerCollider; c.shape = choice(TRIGGER_SHAPES, own.shape, 'Sphere', 'Trigger 的 Collider'); return c; }) : def;
   if (name === 'fields') return Array.isArray(src) ? src.slice(0, 8).map((p) => merge(defaultField(), p)) : def;
-  if (name === 'items') return Array.isArray(src) ? src.slice(0, 16).map((p) => { const e = merge(defaultSubEmitter(), p) as SubEmitter; if (!SUB_EMITTER_TYPES.includes(e.type)) e.type = 'Birth'; return e; }) : def;
+  if (name === 'items') return Array.isArray(src) ? src.slice(0, 16).map((p) => { const e = merge(defaultSubEmitter(), p) as SubEmitter; e.type = choice(SUB_EMITTER_TYPES, e.type, 'Birth', 'Sub Emitter 的種類'); return e; }) : def;
   if (name === 'states') return Array.isArray(src) ? src.slice(0, 32).map((p, i) => { const s = merge(defaultState(`State ${i + 1}`), p) as AnimatorState, own = isObj(p) ? p : {}; s.speed = clampField('clipSpeed', s.speed); s.exitTime = Math.min(1000, Math.max(0, s.exitTime)); s.duration = Math.min(1000, Math.max(0, num(own.duration, s.duration))); s.offset = Math.min(1, Math.max(0, s.offset)); return s; }) : def;
   if (name === 'motions') return Array.isArray(src) ? src.slice(0, 32).map(p => merge({ clip: '', threshold: 0 }, p, 'motionItem')).map((p, i) => ({ ...(p as Obj), threshold: num((src[i] as Obj | null)?.threshold, 0) })) : def;
   if (name === 'shapeWeights') return Array.isArray(src) ? src.filter(isObj).filter(p => typeof p.name === 'string').slice(0, 1000).map(p => ({ name: p.name, weight: Math.min(1000, Math.max(-1000, num(p.weight, 0))) })) : def;
-  if (name === 'mesh') return typeof src === 'string' && (OBJ_REF.test(src) || BUILTIN_MESHES.some((n) => src === `builtin:${n}`)) ? src : def;
+  if (name === 'mesh') return typeof src === 'string' && (OBJ_REF.test(src) || BUILTIN_MESHES.some((n) => src === `builtin:${n}`)) ? src : (src && problem(`Mesh 無法讀取（${String(src).slice(0, 40)}…），改用 ${String(def)}`), def);
   if (name === 'model') return typeof src === 'string' && MODEL_REF.test(src) ? src : def;
   if (name === 'baseMap' || name === 'sprite' || name === 'spriteSheet' || name === 'emissionMap' || name === 'texture' || name === 'normalMap' || name === 'specularMap') {
-    return typeof src === 'string' && /^(|builtin:[\w -]+|pixelfx:[\w-]+\/[\w-]+|data:image\/(png|jpeg|webp);base64,[\w+/=]+)$/.test(src) ? src : def;
+    const ok = typeof src === 'string' && (/^(|builtin:[\w -]+|pixelfx:[\w-]+\/[\w-]+)$/.test(src) || IMAGE_REF.test(src));
+    if (!ok && src !== undefined && src !== null) problem(`${name} 的貼圖無法讀取（${String(src).slice(0, 40)}…）`);
+    return ok ? src : def;
   }
   if (isObj(def)) {
     const out: Obj = {};
     if (name === 'flip') { const f = isObj(src) ? src : {}; return { x: clampField('probability', num(f.x, 0)), y: clampField('probability', num(f.y, 0)), z: clampField('probability', num(f.z, 0)) }; }
     for (const k of Object.keys(def)) out[k] = isObj(src) && k in src ? merge(def[k], src[k], k) : def[k];
-    if ('constantMax' in def && !CURVE_MODES.includes(out.mode as never)) out.mode = 'Constant';
-    if (name === 'inheritVelocity' && out.mode !== 'Current') out.mode = 'Initial';
-    if (name === 'trails' && out.mode !== 'Ribbon') out.mode = 'Particles';
-    if ('colorMax' in def && !GRADIENT_MODES.includes(out.mode as never)) out.mode = 'Color';
+    const given = isObj(src) ? src.mode : undefined;
+    if ('constantMax' in def) out.mode = choice(CURVE_MODES, given, 'Constant', `${name} 的曲線模式`);
+    if (name === 'inheritVelocity') out.mode = choice(['Initial', 'Current'], given, 'Initial', 'Inherit Velocity 的 Mode');
+    if (name === 'trails') out.mode = choice(['Particles', 'Ribbon'], given, 'Particles', 'Trails 的 Mode');
+    if ('colorMax' in def) out.mode = choice(GRADIENT_MODES, given, 'Color', `${name} 的顏色模式`);
     return out;
   }
-  if (typeof def === 'number') return clampField(name, num(src, def));
+  if (typeof def === 'number') {
+    const v = num(src, def as number), kept = clampField(name, v);
+    // Rounding is not worth a word.
+    if (Math.abs(kept - v) > 1e-3 * Math.max(1, Math.abs(v)) && !(WHOLE.has(name) && Math.abs(kept - v) <= 0.5)) problem(`${name} ${v} 超出網頁的範圍，改用 ${kept}`);
+    return kept;
+  }
   if (typeof src !== typeof def) return def;
-  if (typeof src === 'string' && ENUMS[name] && !ENUMS[name].includes(src)) return def;
+  if (ENUMS[name]) return choice(ENUMS[name], src, def as string, name);
   return src;
 }
 
@@ -252,12 +276,19 @@ export function parseEffect(json: string): EffectFile {
   const raw: unknown = JSON.parse(json);
   if (!isObj(raw) || raw.format !== 'unity-particle-web' || !Array.isArray(raw.systems)) throw new Error('這不是 UnityParticleWeb 的特效檔');
   if (num(raw.version, 0) > FILE_VERSION) throw new Error('這個檔案由較新的版本存出，目前版本無法讀取');
-  const systems = raw.systems.slice(0, 32).map((s) => merge(defaultSystem(), s) as ParticleSystemConfig);
+  problems = Array.isArray(raw.notes) ? raw.notes.filter((n): n is string => typeof n === 'string').slice(0, 100).map(n => n.slice(0, 300)) : [];
+  place = '';
+  if (raw.systems.length > 32) problem(`有 ${raw.systems.length} 個物件，只讀取前 32 個`);
+  const systems = raw.systems.slice(0, 32).map((s, i) => { place = isObj(s) && typeof s.name === 'string' ? s.name.slice(0, 80) : `物件 ${i + 1}`; 
+    // What a node without particles says about them is of no use, and Unity fills it with zeros.
+    const { name, depth, particles, active, transform, source } = (isObj(s) ? s : {}) as Obj;
+    return merge(defaultSystem(), particles === false ? { name, depth, particles, active, transform, source } : s) as ParticleSystemConfig; });
+  place = '';
   systems.forEach((s, i) => { s.depth = i ? Math.min(s.depth, systems[i - 1].depth + 1) : 0; });
   if (!systems.length) throw new Error('檔案裡沒有任何粒子系統');
   const shaders = shadersFrom(raw.shaders), names = new Set<string>([...SHADERS, ...shaders.map(s => s.name)]);
   // One that is not there cannot be drawn, here or in Unity.
-  for (const { renderer: r } of systems) for (const m of [r.material, r.trailMaterial]) if (!names.has(m.shader)) m.shader = SHADERS[0];
+  for (const { name, renderer: r } of systems) for (const m of [r.material, r.trailMaterial]) if (!names.has(m.shader)) { problem(`${name}：檔案裡沒有 shader「${m.shader}」，改用 ${SHADERS[0]}`); m.shader = SHADERS[0]; }
   return { format: 'unity-particle-web', version: FILE_VERSION, name: typeof raw.name === 'string' ? raw.name : 'Effect', sortingLayers: layersFrom(raw.sortingLayers), systems, shaders };
 }
 function shadersFrom(v: unknown): ShaderFile[] {

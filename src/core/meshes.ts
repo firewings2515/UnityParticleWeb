@@ -121,10 +121,14 @@ function quad(): MeshData {
 /** An OBJ file, as "data:model/obj;name=<name, escaped>;base64,<file>". */
 export const OBJ_REF = /^data:model\/obj;name=[\w%.~!*'() -]*;base64,[\w+/=]+$/;
 export const MAX_VERTICES = 65535;
+/** Colour behind a place, with alpha if there is a seventh number. */
+const paint = (p: number[]) => (p.length >= 6 ? [...p.slice(3, 6), p[6] ?? 1].map(x => Math.min(1, Math.max(0, x))) : [1, 1, 1, 1]);
 /** Text of a Wavefront OBJ. As Unity does, x is mirrored: the format is right-handed. Throws a message for the user. */
 export function parseObj(text: string, name: string): MeshData {
   const m = empty(name), known = new Map<string, number>(), v: number[][] = [], vt: number[][] = [], vn: number[][] = [];
-  let bare = false, painted = false, group = '';
+  // Written by unity-package/: vertex n is the n-th v, vt and vn, and stays the n-th, for shapes emit by that order.
+  const ordered = text.startsWith('# UnityParticleWeb: one vertex per line');
+  let bare = false, painted = false, group = '', laid = false;
   // One submesh for each material, in the order of their first use.
   const parts = new Map<string, number[]>(), colors: number[] = [];
   for (const line of text.split(/\r?\n/)) {
@@ -136,14 +140,20 @@ export function parseObj(text: string, name: string): MeshData {
       (kind === 'v' ? v : kind === 'vt' ? vt : vn).push(n);
     } else if (kind === 'usemtl') group = rest.join(' ');
     else if (kind === 'f') {
+      if (ordered && !laid) {
+        laid = true;
+        if (v.length > MAX_VERTICES) throw new Error(`模型超過 ${MAX_VERTICES} 個頂點，請先簡化`);
+        v.forEach((p, i) => { const n = vn[i], t = vt[i] ?? [0, 0]; vertex(m, -p[0], p[1], p[2], n ? -n[0] : 0, n ? n[1] : 0, n ? n[2] : 0, t[0], t[1] ?? 0); colors.push(...paint(p)); });
+      }
       const corners = rest.map(c => {
+        if (ordered) { const i = parseInt(c) - 1; if (!v[i]) throw new Error('OBJ 檔案的面指到不存在的頂點'); if (!vn[i]) bare = true; return i; }
         const [a, b, n] = c.split('/').map(x => (x ? Number(x) : 0)), pick = (list: number[][], i = 0) => list[i < 0 ? list.length + i : i - 1];
         const p = pick(v, a), t = pick(vt, b) ?? [0, 0], normal = pick(vn, n);
         if (!p) throw new Error('OBJ 檔案的面指到不存在的頂點');
         if (!normal) bare = true;
         let i = known.get(c);
         if (i === undefined || a < 0) known.set(c, i = vertex(m, -p[0], p[1], p[2], normal ? -normal[0] : 0, normal ? normal[1] : 0, normal ? normal[2] : 0, t[0], t[1] ?? 0));
-        if (colors.length < m.positions.length / 3 * 4) colors.push(...(p.length >= 6 ? p.slice(3, 6).map(x => Math.min(1, Math.max(0, x))) : [1, 1, 1]), 1);
+        if (colors.length < m.positions.length / 3 * 4) colors.push(...paint(p));
         return i;
       });
       for (let i = 2; i < corners.length; i++) { const list = parts.get(group); if (list) list.push(corners[0], corners[i], corners[i - 1]); else parts.set(group, [corners[0], corners[i], corners[i - 1]]); }

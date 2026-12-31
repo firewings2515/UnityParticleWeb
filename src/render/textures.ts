@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { images } from '../core/images';
+import { lookOf, type TextureLook } from '../core/textureRef';
 import { loadSheet } from '../pixelfx/library';
 
 interface Pixels { size: number; data: Uint8ClampedArray<ArrayBuffer> }
@@ -143,6 +144,9 @@ export async function readPixels(refs: string[]): Promise<boolean> {
   return missing.length > 0;
 }
 
+/** WebGL has nothing for Mirror Once, which differs from Clamp only between -1 and 0. */
+const WRAPS: Record<TextureLook['wrapU'], THREE.Wrapping> = { Repeat: THREE.RepeatWrapping, Clamp: THREE.ClampToEdgeWrapping, Mirror: THREE.MirroredRepeatWrapping, MirrorOnce: THREE.ClampToEdgeWrapping };
+
 /** `data`: its numbers are not colours. */
 export function getTexture(ref: string, data = false): THREE.Texture {
   if (!ref) return white;
@@ -160,12 +164,12 @@ export function getTexture(ref: string, data = false): THREE.Texture {
     tex.needsUpdate = true;
   } else tex = new THREE.TextureLoader().load(ref);
   tex.colorSpace = data ? THREE.NoColorSpace : THREE.SRGBColorSpace;
-  // Bilinear with mipmaps and Repeat, Unity's defaults for imported textures. Repeat shows as the opposite
-  // edge bleeding in along the border.
-  tex.minFilter = THREE.LinearMipmapNearestFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = true;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  // Repeat, which is Unity's default, shows as the opposite edge bleeding in along the border.
+  const look = lookOf(ref), point = look.filter === 'Point';
+  tex.minFilter = look.mips ? point ? THREE.NearestMipmapNearestFilter : look.filter === 'Trilinear' ? THREE.LinearMipmapLinearFilter : THREE.LinearMipmapNearestFilter : point ? THREE.NearestFilter : THREE.LinearFilter;
+  tex.magFilter = point ? THREE.NearestFilter : THREE.LinearFilter;
+  tex.generateMipmaps = look.mips;
+  tex.wrapS = WRAPS[look.wrapU]; tex.wrapT = WRAPS[look.wrapV];
   cache.set(key, tex);
   return tex;
 }

@@ -15,7 +15,7 @@ namespace ParticleWeb
     public static class Importer
     {
         public const string Format = "unity-particle-web";
-        const int Version = 9;
+        public const int Version = 9;
         const string Root = "Assets/ParticleWeb";
         const string Title = "Particle Web";
 
@@ -248,7 +248,7 @@ namespace ParticleWeb
         static ShaderFile ShaderText(EffectData data, string name) { return data.shaders?.FirstOrDefault(s => s.name == name); }
         static bool ReadsDepth(EffectData data, string name) { return Regex.IsMatch(Whole(data.shaders, name), "_CameraDepthTexture|SCENE_DEPTH|SampleSceneDepth"); }
         static bool Include(ShaderFile s) { return Regex.IsMatch(s.name, @"\.(hlsl|cginc|glslinc|cg)$"); }
-        const string IncludePath = @"(#[ \t]*include(?:_with_pragmas)?[ \t]*)[""<](?!Packages/com\.unity\.)([^"">\r\n]+)["">]";
+        internal const string IncludePath = @"(#[ \t]*include(?:_with_pragmas)?[ \t]*)[""<](?!Packages/com\.unity\.)([^"">\r\n]+)["">]";
         /// <summary>A shader with all that it includes from the effect.</summary>
         public static string Whole(ShaderFile[] files, string name)
         {
@@ -350,7 +350,7 @@ namespace ParticleWeb
             var t = data.textures == null ? null : data.textures.FirstOrDefault(x => x.@ref == reference);
             point = t != null && t.point;
             if (t != null) { file = Safe(t.name, "Texture") + suffix + ".png"; return System.Convert.FromBase64String(t.png); }
-            var m = Regex.Match(reference, "^data:image/(png|jpeg);base64,");
+            var m = Regex.Match(reference, "^data:image/(png|jpeg)(;(wrapu|wrapv|filter|mips)=\\w+)*;base64,");
             if (!m.Success) throw new Exception("設定檔裡沒有貼圖「" + (reference.Length > 60 ? reference.Substring(0, 60) + "…" : reference) + "」。請在網頁按「匯出 Unity」，不要用「儲存」。");
             file = "Texture" + suffix + (m.Groups[1].Value == "png" ? ".png" : ".jpg");
             return System.Convert.FromBase64String(reference.Substring(m.Length));
@@ -379,6 +379,11 @@ namespace ParticleWeb
                 if (reference.StartsWith(Builder.Normal)) importer.textureType = TextureImporterType.NormalMap;
                 else if (reference.StartsWith(Builder.Data)) importer.sRGBTexture = false;
                 if (point) { importer.filterMode = FilterMode.Point; importer.wrapMode = TextureWrapMode.Clamp; importer.mipmapEnabled = false; }
+                string Look(string what) { var m = Regex.Match(reference.Substring(0, Mathf.Min(200, reference.Length)), "^[^,]*;" + what + "=(\\w+)"); return m.Success ? m.Groups[1].Value : null; }
+                if (Look("wrapu") is string u) importer.wrapModeU = (TextureWrapMode)Enum.Parse(typeof(TextureWrapMode), u, true);
+                if (Look("wrapv") is string v) importer.wrapModeV = (TextureWrapMode)Enum.Parse(typeof(TextureWrapMode), v, true);
+                if (Look("filter") is string f) importer.filterMode = (FilterMode)Enum.Parse(typeof(FilterMode), f, true);
+                if (Look("mips") == "0") importer.mipmapEnabled = false;
                 importer.SaveAndReimport();
             }
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);

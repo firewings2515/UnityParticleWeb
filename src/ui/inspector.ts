@@ -1,3 +1,4 @@
+import { FILTER_MODES, lookOf, withLook, WRAP_MODES, type TextureLook } from '../core/textureRef';
 import { defaultBurst, emptyNode, defaultCollider, defaultField, defaultPlane, defaultState, defaultSubEmitter, defaultSystem } from '../core/defaults';
 import { MASK_INTERACTIONS, ALIGNMENTS, BLEND_MODES, COLOR_MODES, NOISE_QUALITIES, RENDER_MODES, RING_BUFFER_MODES, SCALING_MODES, CLIP_CHANNELS, FIELD_SHAPES, MESH_SHAPE_TYPES, SHAPE_TYPES, SORT_MODES, SOURCE_KINDS, SPREAD_MODES, SPRITE_MESH_TYPES, STOP_ACTIONS, SUB_EMITTER_TYPES, TRAIL_TEXTURE_MODES, TRIGGER_SHAPES } from '../core/types';
 import type { EffectFile, MaterialConfig, MinMaxCurve, ParticleSystemConfig, Range } from '../core/types';
@@ -565,6 +566,14 @@ export class Inspector {
         reader.readAsDataURL(f);
       };
     };
-    return row(label, b);
+    if (!ref.startsWith('data:')) return row(label, b);
+    const look = lookOf(ref), pick = <T extends string>(name: string, all: readonly T[], now: T, change: (v: T) => Partial<TextureLook>) => {
+      const box = h('select', { ariaLabel: `${label} ${name}`, title: name }, ...all.map(v => h('option', { value: v }, v)));
+      box.value = now;
+      box.onchange = () => set(withLook(ref, change(box.value as T)));
+      return box;
+    };
+    return h('div', {}, row(label, b), row('　Wrap U / V', h('div', { className: 'control' }, pick('Wrap U', WRAP_MODES, look.wrapU, wrapU => ({ wrapU })), pick('Wrap V', WRAP_MODES, look.wrapV, wrapV => ({ wrapV }))), '和 Unity 貼圖匯入設定的 Wrap Mode 相同'),
+      row('　Filter', h('div', { className: 'control' }, pick('Filter Mode', FILTER_MODES, look.filter, filter => ({ filter })), pick('Mipmap', ['Mipmap', 'No Mipmap'] as const, look.mips ? 'Mipmap' : 'No Mipmap', v => ({ mips: v === 'Mipmap' }))), '和 Unity 貼圖匯入設定的 Filter Mode、Generate Mipmap 相同'));
   }
 }
