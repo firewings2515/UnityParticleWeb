@@ -9,6 +9,8 @@ import builtins from './shaders/Builtins.shader?raw';
 import clock from './shaders/Clock.shader?raw';
 import expanded from './shaders/Expanded.shader?raw';
 import packed from './shaders/Packed.shader?raw';
+import globalShader from './shaders/Globals.shader?raw';
+import aroundShader from './shaders/Around.shader?raw';
 import sceneDepth from './shaders/SceneDepth.shader?raw';
 import coords from './shaders/Coords.shader?raw';
 import cubeShader from './shaders/Cube.shader?raw';
@@ -67,8 +69,10 @@ const UNMARKED = sheetShader.replace('[MainTexture] ', '').replace('Bench/Sheet'
 const PLAINS = ['white', 'black', 'gray', 'bump', 'red'], cubeFor = (plain: string) => cubeShader.replace('Cube) = ""', `Cube) = "${plain}"`).replace('Bench/Cube', `Bench/Cube-${plain}`);
 const BUILTINS_3 = builtins.replace('Bench/Builtins', 'Bench/Builtins-3').replace('#pragma vertex', '#pragma target 3.0\n            #pragma vertex');
 const EXPANDED_3 = expanded.replace('Bench/Expanded', 'Bench/Expanded-3').replace('#pragma vertex', '#pragma target 3.0\n            #pragma vertex');
+/** Switched off in the code instead of by a keyword. */
+const SHINE_DULL = shine.replace('Bench/Shine', 'Bench/Shine-Dull').replace('HLSLPROGRAM', 'HLSLPROGRAM\n            #define _ENVIRONMENTREFLECTIONS_OFF');
 const PACKED_ADD = packed.replace('Bench/Packed', 'Bench/Packed-Add').replace('multi_compile_fwdbasealpha noshadow', 'multi_compile_fwdadd');
-export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, expanded, EXPANDED_3, clock, packed, PACKED_ADD, sceneDepth, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
+export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, expanded, EXPANDED_3, clock, packed, PACKED_ADD, sceneDepth, SHINE_DULL, aroundShader, globalShader, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
 
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
@@ -289,12 +293,28 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
 
   for (const [id, source, name] of [['', packed, '主要 Pass'], ['-add', PACKED_ADD, '加光 Pass']] as const) for (const [on, edit] of [['', () => {}], ['-ball', ball]] as [string, Edit][])
     add(`shader-packed${id}${on}`, G, `展開後的 Surface Shader，${name}${on && '，球'}`, [draw(source, { _BumpMap: { map: BUMPS, linear: true } }, all(edit, s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Tangent', 'Color', 'UV']; }))], [1]);
+  add('shader-globals', G, '腳本用 SetGlobal 設定的變數', [draw(globalShader, { _Tint: [1, 0.8, 0.6, 1] })], [1]);
   add('shader-clock', G, '改寫 _Time', [draw(clock, {})], [40]);
+  // The same balls in other surroundings: ambient light that differs by direction, and something to be mirrored.
+  for (const [around, title] of [['gradient', '三段漸層'], ['custom', '自訂 SH 與反射'], ['sky', '天空盒']] as const) {
+    const A = (id: string, name: string, s: ParticleSystemConfig) => add(`around-${around}-${id}`, '環境光與反射', `${name}，${title}`, [s], [1], { around, camera: oblique });
+    const lit = (id: string, name: string, shader: string, edit: Edit) => A(id, name, one(s => { ball(s); s.renderer.material.shader = shader; s.renderer.material.surfaceType = 'Opaque'; edit(s); }));
+    lit('lit', 'Lit', 'Universal Render Pipeline/Particles/Lit', () => {}); lit('simple', 'Simple Lit', 'Universal Render Pipeline/Particles/Simple Lit', () => {});
+    lit('lit-metal', 'Lit，金屬', 'Universal Render Pipeline/Particles/Lit', s => { s.renderer.material.metallic = 0.9; s.renderer.material.smoothness = 0.85; });
+    lit('lit-smooth', 'Lit，光滑', 'Universal Render Pipeline/Particles/Lit', s => { s.renderer.material.smoothness = 1; });
+    for (const [how, id] of ['pbr', 'blinn', 'hand'].entries()) A(`shine-${id}`, `URP 光照函式，${id}`, draw(shine, { _How: how }, ball));
+    A('shine-metal', 'UniversalFragmentPBR，金屬', draw(shine, { _How: 0, _Metallic: 0.8, _Smoothness: 0.7 }, ball));
+    A('shine-dull', 'UniversalFragmentPBR，金屬，環境反射關閉', draw(SHINE_DULL, { _How: 0, _Metallic: 0.8, _Smoothness: 0.7 }, ball));
+    for (const k of ['LAMBERT', 'BLINN', 'STANDARD', 'SPECULAR']) for (const on of [false, true]) A(`expanded-${k.toLowerCase()}${on ? '-3' : ''}`, `展開後的光照 shader，${k}${on ? '，target 3.0' : ''}`, draw(on ? EXPANDED_3 : expanded, { _Own: +on }, all(ball, s => { s.renderer.material.keywords = [`MODE_${k}`]; })));
+    A('classic-light', 'CG 寫法', draw(classic, { _TintColor: [0.8, 0.5, 0.3, 0.45] }, all(ball, s => { s.renderer.material.keywords = ['MODE_LIGHT']; })));
+    for (const [mode, name] of ['ShadeSH9', 'unity_SpecCube0', 'unity_SpecCube0，Lod 3', '環境色', 'UNITY_LIGHTMODEL_AMBIENT', 'unity_SpecCube1'].entries()) A(`raw-${mode}`, name, draw(aroundShader, { _Mode: mode }, ball));
+  }
   // Something solid behind the left half only, and nothing behind the right one.
   const slab = () => one(s => { s.renderer.renderMode = 'Mesh'; s.renderer.material.surfaceType = 'Opaque'; s.main.startSize = constant(3); s.main.startColor = solid(rgba(0.3, 0.6, 0.4)); s.transform.position = xyz(-1.5, 1.5, 1.8); });
   for (const [view, camera] of [['', undefined], ['-flat', { position: xyz(0, 1.5, -6), target: xyz(0, 1.5, 0), size: 2 }]] as const) for (const late of [false, true]) {
     const D = (id: string, title: string, mode: number, edit: Edit = () => {}) => add(`shader-depth-${id}${view}${late ? '-late' : ''}`, '場景深度', `${title}${view ? '，正交' : ''}${late ? '，After Transparents' : ''}`, [slab(), draw(sceneDepth, { _Mode: mode }, edit)], [1], { late, ...(camera && { camera }) });
     for (const [mode, name] of ['sample', 'load', 'size', 'opaque'].entries()) D(name, name, mode);
+    if (late) D('front', 'sample，在最前面的 Sorting Layer', 0, s => { s.renderer.sortingLayer = 'Front'; s.main.startSize = constant(12); });
     D('shell', '雙面的球', 4, ball); D('shell-small', '雙面的球，遠離後方物件', 4, all(ball, s => { s.transform.position.z = -2; s.main.startSize = constant(1.2); }));
   }
 

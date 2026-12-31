@@ -20,6 +20,8 @@ namespace ParticleWeb
         public int depthBlack = -1, opaqueBlack = -1;
         /// <summary>The settings, for people to read; '' if they were not found.</summary>
         public string copy = ""; public bool asked, reversedZ; public int msaa;
+        /// <summary>For reports, if something cannot be told: the colours of the six bars.</summary>
+        public string bars = "";
 
         // Six bars: what yes looks like in the end, what no does, then the four answers.
         const string Source = @"Shader ""Hidden/ParticleWeb/SceneMaps"" { SubShader { Tags { ""Queue""=""Transparent+999"" } Pass { Cull Off ZWrite Off ZTest Always
@@ -36,11 +38,14 @@ float4 frag(V i) : SV_Target { uint a, b, c, d; _CameraDepthTexture.GetDimension
   bool yes = k == 0 || k == 2 && max(a, b) > 16 || k == 3 && max(c, d) > 16 || k == 4 && e < 0.1 || k == 5 && f < 0.1; return yes ? float4(1, 0, 0, 1) : float4(0, 1, 0, 1); }
 ENDCG } } }";
 
-        public static SceneMaps Of(Camera cam)
+        /// <summary>`hide` is not drawn meanwhile: it might cover what is looked at, or make it glow.</summary>
+        public static SceneMaps Of(Camera cam, IEnumerable<Renderer> hide = null)
         {
+            var hidden = (hide ?? new Renderer[0]).Where(r => r && !r.forceRenderingOff).ToArray();
             var said = new SceneMaps { reversedZ = SystemInfo.usesReversedZBuffer };
-            try { said.Settings(cam); said.Look(cam); }
+            try { said.Settings(cam); foreach (var r in hidden) r.forceRenderingOff = true; said.Look(cam); }
             catch (Exception e) { Debug.LogWarning("Particle Web: what shaders see of the scene could not be told: " + e.Message); }
+            finally { foreach (var r in hidden) if (r) r.forceRenderingOff = false; }
             return said;
         }
 
@@ -78,12 +83,13 @@ ENDCG } } }";
                 var go = Keep(new GameObject("Scene Maps")); go.layer = Enumerable.Range(0, 32).First(i => (cam.cullingMask >> i & 1) != 0);
                 go.transform.position = cam.transform.position + cam.transform.forward * (cam.nearClipPlane + cam.farClipPlane) * 0.5f;
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = Keep(new Material(Keep(ShaderUtil.CreateShaderAsset(Source, false)))); r.sortingOrder = short.MaxValue; r.shadowCastingMode = ShadowCastingMode.Off;
+                var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = Keep(new Material(Keep(ShaderUtil.CreateShaderAsset(Source, false)))); r.sortingOrder = short.MaxValue; r.sortingLayerID = SortingLayer.layers.Last().id; r.shadowCastingMode = ShadowCastingMode.Off;
                 cam.targetTexture = target; cam.Render();
                 RenderTexture.active = target;
                 var seen = Keep(new Texture2D(size, size, TextureFormat.RGBAFloat, false)); seen.ReadPixels(new Rect(0, 0, size, size), 0, 0);
                 // Post-processing may have changed the colours, but all bars alike.
                 var bars = Enumerable.Range(0, 6).Select(k => seen.GetPixel(size * (2 * k + 1) / 12, size / 2)).Select(c => new Vector3(c.r, c.g, c.b)).ToArray();
+                this.bars = string.Join(" ", bars.Select(b => b.ToString("F3")));
                 float apart = (bars[0] - bars[1]).magnitude;
                 if (!(apart > 0.1f)) return;
                 int Answer(Vector3 c) => (c - bars[0]).magnitude < apart * 0.1f ? 1 : (c - bars[1]).magnitude < apart * 0.1f ? 0 : -1;

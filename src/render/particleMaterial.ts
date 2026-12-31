@@ -244,7 +244,9 @@ uniform vec3 uSpecularColor;
 uniform sampler2D uNormalMap, uSpecularMap, uSceneDepth, uSceneColor;
 uniform vec2 uScreen, uNearFar;
 uniform bool uParallel;
-uniform vec3 uLightDir, uLightColor, uAmbient;
+uniform vec3 uLightDir, uLightColor;
+uniform vec4 uSH[7];
+uniform samplerCube uMirror;
 in vec3 vNormal, vWorld, vTangent, vBitangent, vLook;
 in float vDepth;
 in vec2 vUv;
@@ -286,7 +288,12 @@ vec4 pixelfxSprite() {
   return vec4(c.rgb * tint.rgb * (tint.a * uIntensity), c.a * tint.a);
 }
 
-// One directional light and flat ambient light. Lit follows the approximation of GGX in Unity's talk
+vec3 ambient(vec3 n) {
+  vec4 a = vec4(n, 1.0), b = n.xyzz * n.yzzx;
+  return vec3(dot(uSH[0], a), dot(uSH[1], a), dot(uSH[2], a)) + vec3(dot(uSH[3], b), dot(uSH[4], b), dot(uSH[5], b)) + uSH[6].rgb * (n.x * n.x - n.y * n.y);
+}
+
+// One directional light and what comes from everywhere. Lit follows the approximation of GGX in Unity's talk
 // "Optimizing PBR for Mobile" (SIGGRAPH 2015), Simple Lit is Blinn-Phong; checked against Unity's output.
 vec3 lit(vec4 c, vec3 bump) {
   vec3 n = normalize(vNormal), look = normalize(vLook);
@@ -306,13 +313,17 @@ vec3 lit(vec4 c, vec3 bump) {
   float nl = clamp(dot(n, uLightDir), 0.0, 1.0), nh = clamp(dot(n, h), 0.0, 1.0), lh = clamp(dot(uLightDir, h), 0.0, 1.0), smoothness = uLit == 1 && uHasSpecular ? map.a : uSmoothness * map.a;
   if (uLit == 1) {
     vec3 shine = uHighlights ? uSpecularColor * map.rgb * pow(nh, exp2(10.0 * smoothness + 1.0)) : vec3(0.0);
-    return c.rgb * (uAmbient + uLightColor * nl) + uLightColor * shine;
+    return c.rgb * (ambient(n) + uLightColor * nl) + uLightColor * shine;
   }
   float metallic = uHasSpecular ? map.r : uMetallic, rough = max((1.0 - smoothness) * (1.0 - smoothness), 0.0078125);
   vec3 diffuse = c.rgb * 0.96 * (1.0 - metallic) * (uPreserve ? c.a : 1.0), mirror = mix(vec3(0.04), c.rgb, metallic);
   float d = nh * nh * (rough * rough - 1.0) + 1.00001;
   float shine = rough * rough / (d * d * max(0.1, lh * lh) * (rough * 4.0 + 2.0));
-  return diffuse * uAmbient + (diffuse + mirror * shine) * uLightColor * nl;
+  float rim = 1.0 - clamp(dot(n, look), 0.0, 1.0), dull = 1.0 - smoothness;
+  rim *= rim; rim *= rim;
+  vec3 seen = textureLod(uMirror, reflect(-look, n), dull * (1.7 - 0.7 * dull) * 6.0).rgb;
+  vec3 around = seen / (max(dull * dull, 0.0078125) * max(dull * dull, 0.0078125) + 1.0) * mix(mirror, vec3(clamp(smoothness + 1.0 - 0.96 * (1.0 - metallic), 0.0, 1.0)), rim);
+  return diffuse * ambient(n) + around + (diffuse + mirror * shine) * uLightColor * nl;
 }
 
 void main() {

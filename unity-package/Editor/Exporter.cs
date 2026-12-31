@@ -535,9 +535,9 @@ namespace ParticleWeb
             var file = shaders[shader.name] = new ShaderFile { name = shader.name };
             file.source = Includes(text, new[] { Folder(path) }, file);
         }
-        static string Folder(string path) { return Path.GetDirectoryName(path).Replace('\\', '/'); }
+        internal static string Folder(string path) { return Path.GetDirectoryName(path).Replace('\\', '/'); }
         /// <summary>Where a path of the project is on the disk; null if there is no such file.</summary>
-        static string Disk(string path) { try { var full = Path.GetFullPath(path); return File.Exists(full) ? full : null; } catch (Exception) { return null; } }
+        internal static string Disk(string path) { try { var full = Path.GetFullPath(path); return File.Exists(full) ? full : null; } catch (Exception) { return null; } }
         static readonly Regex IncludeName = new Regex(@"\.(hlsl|cginc|glslinc|cg|hlslinc|inc)$", RegexOptions.IgnoreCase);
         /// <summary>
         /// Takes along what a file includes, and that in turn. Gives back the text of the file: the web version keeps all of them in one place, so files of the same name

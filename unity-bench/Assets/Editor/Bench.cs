@@ -15,7 +15,7 @@ public static class Bench
 {
     // ---- cases
     [Serializable] class CaseFile { public ShaderFile[] shaders; public MeshData[] meshes; public ModelData[] models; public OutlineData[] outlines; public string[] sortingLayers; public int size; public float fov; public LightData light; public Case[] cases; }
-    [Serializable] class Case { public string id; public Sys[] systems; public int[] steps; public Cam camera; public string background; public string prefab; public bool play; /* Depth Texture Mode After Transparents, and no Opaque Texture */ public bool late; public Move move; /* of the objects without a particle system, on top */ public Move sourceMove; }
+    [Serializable] class Case { public string id; public Sys[] systems; public int[] steps; public Cam camera; public string background; public string prefab; public bool play; /* Depth Texture Mode After Transparents, and no Opaque Texture */ public bool late; /* What light comes from everywhere: '' for one colour */ public string around; public Move move; /* of the objects without a particle system, on top */ public Move sourceMove; }
     /// <summary>The whole effect goes this way: velocity * t + acceleration * t * t.</summary>
     [Serializable] class Move { public Vector3 velocity, acceleration; }
     [Serializable] class LightData { public Vector2 rotation; public string color, ambient; public float intensity; }
@@ -24,7 +24,7 @@ public static class Bench
     [Serializable] class Shot { public int step; public Parts[] systems; }
     /// <summary>12 numbers per particle, world space: position, velocity, size, rotation (degrees), colour.</summary>
     [Serializable] class Parts { public int count; public float[] data; public Vector3 center; /* 8 per vertex of the trails: position, u, colour */ public float[] trail; /* Seconds each particle has left. */ public float[] life; }
-    [Serializable] class Result { public string id; public string error; public Shot[] shots; /* Of the materials of each system and of its trails, see TieOrder. */ public int[] ranks; /* What was there to read of the scene. */ public SceneMaps maps; }
+    [Serializable] class Result { public string id; public string error; public Shot[] shots; /* Of the materials of each system and of its trails, see TieOrder. */ public int[] ranks; /* What was there to read of the scene. */ public SceneMaps maps; public Surroundings around; public Global[] globals; }
     [Serializable] class Report { public string cpu = SystemInfo.processorType.Contains("AMD") ? "amd" : "intel"; public string unity, pipeline, colorSpace, graphics; public Result[] results; }
 
     static string root; static MeshData[] meshes; static ModelData[] models; static OutlineData[] outlines; static ShaderFile[] shaders;
@@ -118,7 +118,7 @@ public static class Bench
         foreach (var c in cases.Except(play))
         {
             var r = new Result { id = c.id, error = "" };
-            try { seen = null; r.shots = Capture(c, file, output); r.maps = seen; }
+            try { seen = null; about = null; r.shots = Capture(c, file, output); r.maps = seen; r.around = about; r.globals = c.id.StartsWith("shader-globals") ? told : null; }
             catch (Exception e) { r.error = e.ToString(); Debug.LogError("BENCH " + c.id + ": " + e); }
             results.Add(r);
         }
@@ -280,13 +280,39 @@ public static class Bench
         // No reflections of the surroundings: the web version has none. The intensity stays, for URP makes _GlossyEnvironmentColor of it.
         RenderSettings.skybox = null; RenderSettings.ambientMode = AmbientMode.Flat; RenderSettings.ambientLight = Parsed(file.light.ambient);
         RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom; RenderSettings.customReflectionTexture = null; RenderSettings.reflectionIntensity = 1;
+        Surround(c.around);
+        // For shader-globals.
+        Shader.SetGlobalColor("_BenchColor", new Color(0.8f, 0.5f, 0.3f)); Shader.SetGlobalVector("_BenchVector", new Vector4(0.2f, 0.7f, 0.4f, 1)); Shader.SetGlobalFloat("_BenchPower", 0.5f);
+        Shader.SetGlobalMatrix("_BenchTurn", Matrix4x4.TRS(new Vector3(0.1f, 0.2f, 0), Quaternion.Euler(0, 0, 30), new Vector3(0.5f, 0.7f, 0.9f)));
         // Half float, as URP's own HDR colour buffer: an 8-bit target would clamp at 1 and average edges in sRGB.
         var rt = new RenderTexture(file.size, file.size, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear) { antiAliasing = 4 };
         cam.targetTexture = rt;
         return cam;
     }
 
-    static SceneMaps seen;
+    static void Surround(string how)
+    {
+        if (how == "gradient") { RenderSettings.ambientMode = AmbientMode.Trilight; RenderSettings.ambientSkyColor = new Color(0.3f, 0.5f, 0.9f); RenderSettings.ambientEquatorColor = new Color(0.8f, 0.4f, 0.2f); RenderSettings.ambientGroundColor = new Color(0.1f, 0.5f, 0.1f); }
+        if (how == "sky")
+        {
+            RenderSettings.skybox = new Material(Shader.Find("Skybox/Procedural")); RenderSettings.ambientMode = AmbientMode.Skybox; RenderSettings.ambientIntensity = 1; RenderSettings.ambientLight = new Color(0.212f, 0.227f, 0.259f);
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox; RenderSettings.defaultReflectionResolution = 128; DynamicGI.UpdateEnvironment();
+        }
+        if (how == "custom")
+        {
+            var p = new SphericalHarmonicsL2();
+            for (int c = 0; c < 3; c++) for (int k = 0; k < 9; k++) p[c, k] = (k == 0 ? 0.3f : 0.12f * Mathf.Sin(c * 5 + k * 2.3f)) * (1 + c * 0.2f);
+            RenderSettings.ambientMode = AmbientMode.Custom; RenderSettings.ambientProbe = p;
+            // Every side and every level has its own colour, some brighter than 1.
+            var cube = new Cubemap(64, TextureFormat.RGBAHalf, true) { filterMode = FilterMode.Trilinear };
+            for (int level = 0, n = 64; n >= 1; level++, n /= 2) for (int side = 0; side < 6; side++)
+                cube.SetPixels(Enumerable.Range(0, n * n).Select(i => new Color(0.1f + side * 0.25f, (i % n + 0.5f) / n * 0.8f, (i / n + 0.5f) / n * (1 - level * 0.12f))).ToArray(), (CubemapFace)side, level);
+            cube.Apply(false);
+            RenderSettings.customReflectionTexture = cube; RenderSettings.reflectionIntensity = 0.7f;
+        }
+    }
+
+    static SceneMaps seen; static Surroundings about; static Global[] told;
     static Shot[] Capture(Case c, CaseFile file, string output)
     {
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -317,6 +343,8 @@ public static class Bench
             shots.Add(Shoot(c, file, output, cam, target, systems));
         }
         if (c.late) seen = SceneMaps.Of(cam);
+        told = Global.Of(systems.SelectMany(p => p.GetComponent<ParticleSystemRenderer>().sharedMaterials));
+        if (!string.IsNullOrEmpty(c.around)) about = Surroundings.Of(systems);
         var rt = cam.targetTexture;
         cam.targetTexture = null;
         rt.Release();

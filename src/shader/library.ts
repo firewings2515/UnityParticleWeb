@@ -72,6 +72,9 @@ UNITY_ARGS_TEXCUBE(name) TextureCube name, SamplerState sampler##name
 UNITY_PASS_TEXCUBE(name) name, sampler##name
 UNITY_SAMPLE_TEXCUBE(name, uv) name.Sample(sampler##name, uv)
 UNITY_SAMPLE_TEXCUBE_LOD(name, uv, lod) name.SampleLevel(sampler##name, uv, lod)
+UNITY_SAMPLE_TEXCUBE_SAMPLER(name, other, uv) name.Sample(sampler##other, uv)
+UNITY_SAMPLE_TEXCUBE_SAMPLER_LOD(name, other, uv, lod) name.SampleLevel(sampler##other, uv, lod)
+UNITY_PASS_TEXCUBE_SAMPLER(name, other) name, sampler##other
 TEXTURE2D_ARRAY_PARAM(t, s) Texture2DArray t, SamplerState s
 TEXTURE3D_PARAM(t, s) Texture3D t, SamplerState s
 TEXTURECUBE_PARAM(t, s) TextureCube t, SamplerState s
@@ -113,7 +116,6 @@ UNITY_MATRIX_MV UNITY_MATRIX_V
 UNITY_MATRIX_T_MV transpose(UNITY_MATRIX_MV)
 UNITY_MATRIX_IT_MV transpose(UNITY_MATRIX_I_V)
 UNITY_LIGHTMODEL_AMBIENT float4(0, 0, 0, 0)
-_GlossyEnvironmentColor unity_AmbientSky
 unity_MatrixVP UNITY_MATRIX_VP
 unity_MatrixV UNITY_MATRIX_V
 _Object2World unity_ObjectToWorld
@@ -156,7 +158,11 @@ static const float4 unity_WorldTransformParams = { 0, 0, 0, 1 };
 float4x4 unity_CameraProjection, unity_CameraInvProjection, unity_CameraToWorld, unity_WorldToCamera;
 static const float4 unity_FogColor = { 0.2140411, 0.2140411, 0.2140411, 1 };
 static const float4 unity_FogParams = { 0, 0, 0, 0 };
-float4 _MainLightPosition, _MainLightColor, unity_AmbientSky, unity_AmbientEquator, unity_AmbientGround;
+float4 _MainLightPosition, _MainLightColor, unity_AmbientSky, unity_AmbientEquator, unity_AmbientGround, _GlossyEnvironmentColor;
+float4 unity_SHAr, unity_SHAg, unity_SHAb, unity_SHBr, unity_SHBg, unity_SHBb, unity_SHC;
+TextureCube unity_SpecCube0, unity_SpecCube1, _GlossyEnvironmentCubeMap; SamplerState samplerunity_SpecCube0, samplerunity_SpecCube1, sampler_GlossyEnvironmentCubeMap;
+// Their brightness is undone already.
+static const float4 unity_SpecCube0_HDR = { 1, 1, 0, 0 }, unity_SpecCube1_HDR = { 1, 1, 0, 0 }, _GlossyEnvironmentCubeMap_HDR = { 1, 1, 0, 0 };
 sampler2D _CameraDepthTexture, _CameraOpaqueTexture;
 
 struct appdata_base { float4 vertex : POSITION; float3 normal : NORMAL; float4 texcoord : TEXCOORD0; };
@@ -273,7 +279,10 @@ float3 GetViewDirectionTangentSpace(float4 t, float3 n, float3 v) {
   return mul(float3x3(rcp(length(n)) * t.xyz, rcp(length(n)) * side, unit), v);
 }
 float2 ParallaxOffset1Step(float h, float a, float3 view) { float3 v = normalize(view); v.z += 0.42; return (h * a - a / 2.0) * (v.xy / v.z); }
-float3 SampleSH(float3 n) { return unity_AmbientSky.rgb; }
+float3 SHEvalLinearL0L1(float4 n) { return float3(dot(unity_SHAr, n), dot(unity_SHAg, n), dot(unity_SHAb, n)); }
+float3 SHEvalLinearL2(float4 n) { float4 b = n.xyzz * n.yzzx; return float3(dot(unity_SHBr, b), dot(unity_SHBg, b), dot(unity_SHBb, b)) + unity_SHC.rgb * (n.x * n.x - n.y * n.y); }
+// Below 0 where the light from one side outweighs the rest; URP leaves it so.
+float3 SampleSH(float3 n) { return SHEvalLinearL0L1(float4(n, 1.0)) + SHEvalLinearL2(float4(n, 1.0)); }
 float3 LightingLambert(float3 c, float3 l, float3 n) { return c * saturate(dot(n, l)); }
 
 float3 UnpackNormal(float4 c) { float3 n; n.xy = c.xy * 2.0 - 1.0; n.z = max(1.0e-16, sqrt(1.0 - saturate(dot(n.xy, n.xy)))); return n; }
@@ -383,7 +392,16 @@ float AlphaDiscard(float a, float cutoff, float offset = 0.0) {
 #endif
   return a;
 }
-// One directional light and flat ambient light, nothing to mirror: as the materials of URP are drawn here (particleMaterial.ts).
+float3 GlossyEnvironmentReflection(float3 r, float rough, float occlusion) {
+#ifdef _ENVIRONMENTREFLECTIONS_OFF
+  return _GlossyEnvironmentColor.rgb * occlusion;
+#else
+  return unity_SpecCube0.SampleLevel(samplerunity_SpecCube0, r, rough * (1.7 - 0.7 * rough) * 6.0).rgb * occlusion;
+#endif
+}
+float3 GlossyEnvironmentReflection(float3 r, float3 p, float rough, float occlusion) { return GlossyEnvironmentReflection(r, rough, occlusion); }
+float3 GlossyEnvironmentReflection(float3 r, float3 p, float rough, float occlusion, float2 screen) { return GlossyEnvironmentReflection(r, rough, occlusion); }
+// One directional light and what comes from everywhere: as the materials of URP are drawn here (particleMaterial.ts).
 float4 UniversalFragmentPBR(InputData i, SurfaceData s) {
 #ifdef _SPECULAR_SETUP
   float3 mirror = s.specular, diffuse = s.albedo * (1.0 - max(s.specular.r, max(s.specular.g, s.specular.b)));
@@ -401,8 +419,6 @@ float4 UniversalFragmentPBR(InputData i, SurfaceData s) {
   shine = 0.0;
 #endif
   float3 around = diffuse * i.bakedGI;
-#ifdef _ENVIRONMENTREFLECTIONS_OFF
-  // Without the reflections of the surroundings, URP takes their mean colour. With them there is nothing to see here.
   float rim = 1.0 - saturate(dot(i.normalWS, i.viewDirectionWS));
   rim *= rim; rim *= rim;
 #ifdef _SPECULAR_SETUP
@@ -410,8 +426,7 @@ float4 UniversalFragmentPBR(InputData i, SurfaceData s) {
 #else
   float most = 1.0 - 0.96 * (1.0 - s.metallic);
 #endif
-  around += _GlossyEnvironmentColor.rgb / (rough * rough + 1.0) * lerp(mirror, saturate(s.smoothness + most).xxx, rim);
-#endif
+  around += GlossyEnvironmentReflection(reflect(-i.viewDirectionWS, i.normalWS), 1.0 - s.smoothness, 1.0) / (rough * rough + 1.0) * lerp(mirror, saturate(s.smoothness + most).xxx, rim);
   return float4(around * s.occlusion + (diffuse + mirror * shine) * _MainLightColor.rgb * nl + s.emission, s.alpha);
 }
 float4 UniversalFragmentPBR(InputData i, float3 albedo, float metallic, float3 specular, float smoothness, float occlusion, float3 emission, float alpha) {

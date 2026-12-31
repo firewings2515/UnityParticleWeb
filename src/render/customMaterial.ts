@@ -3,8 +3,9 @@ import { VERTEX_STREAMS, type MaterialConfig, type ParticleSystemConfig, type Ve
 import { propertyOf, loaded, renderQueue, shaderResult, type Result } from '../shader/registry';
 import { renderState } from '../shader/shaderlab';
 import type { Translated } from '../shader/translate';
+import { LIBRARY } from '../shader/library';
 import { createParticleMaterial, trailShader, vertexShader } from './particleMaterial';
-import { sceneMissing, sceneUniforms, type AnyCamera } from './scenePass';
+import { ambientColors, sceneMissing, sceneUniforms, type AnyCamera } from './scenePass';
 import { getTexture } from './textures';
 import { lookOf } from '../core/textureRef';
 
@@ -126,6 +127,17 @@ const EQUATIONS = [THREE.AddEquation, THREE.SubtractEquation, THREE.ReverseSubtr
 const DEPTHS = [THREE.AlwaysDepth, THREE.NeverDepth, THREE.LessDepth, THREE.EqualDepth, THREE.LessEqualDepth, THREE.GreaterDepth, THREE.NotEqualDepth, THREE.GreaterEqualDepth, THREE.AlwaysDepth];
 const SIDES = [THREE.DoubleSide, THREE.BackSide, THREE.FrontSide];
 
+/** What is mirrored, by the names it has in shaders. */
+const AROUND = ['unity_SpecCube0', 'unity_SpecCube1', '_GlossyEnvironmentCubeMap'];
+/** A variable that scripts set for all shaders at once (Globals.cs): one, four or sixteen numbers, none for a texture. */
+export interface Global { name: string; value: number[] }
+let globals = new Map<string, number[]>();
+export const setGlobals = (list: readonly Global[] = []) => { globals = new Map(list.filter(g => g.value.length).map(g => [g.name, g.value])); };
+/** What a shader reads that neither its material nor this project sets: only a script can have. */
+export const outside = (m: MaterialConfig): string[] => {
+  const { ok } = shaderResult(m), props = new Set(loaded(m.shader)?.shader?.props.map(p => p.name));
+  return [...new Set((ok?.passes ?? []).flatMap(p => p.uniforms.map(u => u.name)))].filter(n => !props.has(n) && !props.has(n.replace(/_(ST|TexelSize|HDR)$/, '')) && !new RegExp(`\\b${n}\\b`).test(LIBRARY) && !/^_Camera(Depth|Opaque)Texture/.test(n) && !AROUND.includes(n));
+};
 interface Made { result: Result; pass: number; streams: string }
 const TRAIL: VertexStream[] = ['Position', 'Normal', 'Color', 'UV'];
 
@@ -170,6 +182,7 @@ export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: n
   };
   for (const { name, glsl, kind } of t.uniforms) {
     const p = props.get(name);
+    if (kind === 'cube' && AROUND.includes(name)) { u[glsl].value = sceneUniforms.uMirror.value; continue; }
     if (kind === 'cube') { const at = p && textureOf(p); u[glsl].value = at?.texture && lookOf(at.texture).cube ? getTexture(at.texture, at.linear) : plainCube(); continue; }
     if (kind === 'texture') {
       if (name === '_CameraDepthTexture') u[glsl].value = sceneUniforms.uSceneDepth.value;
@@ -190,6 +203,7 @@ export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: n
       const at = textureOf(tex), all = at.texture ? getTexture(at.texture, at.linear).image as { width?: number; height?: number } | { width?: number; height?: number }[] | undefined : undefined, i = Array.isArray(all) ? all[0] : all, w = i?.width || 1, h = i?.height || 1;
       set(glsl, kind, [1 / w, 1 / h, w, h]);
     }
+    else { const v = globals.get(name); if (kind === 'matrix') u[glsl].value = v?.length === 16 ? v : new Array(16).fill(0); else set(glsl, kind, v ?? []); }
   }
   const has = (name: string, v: number[]) => setOwn(u, name, v);
   has('_Time', [time / 20, time, time * 2, time * 3]);
@@ -230,9 +244,11 @@ export function syncCamera(mat: THREE.ShaderMaterial, camera: AnyCamera) {
   has('_WorldSpaceCameraPos', [at[12], at[13], -at[14]]);
   has('_ProjectionParams', [-1, near, far, 1 / far]); has('_ScreenParams', [w, h, 1 + 1 / w, 1 + 1 / h]); has('_ScaledScreenParams', [w, h, 1 + 1 / w, 1 + 1 / h]);
   has('_ZBufferParams', [x, 1, x / far, 1 / far]); has('unity_OrthoParams', camera instanceof THREE.OrthographicCamera ? [camera.right / camera.zoom, camera.top / camera.zoom, 0, 1] : [0, 0, 0, 0]);
-  const { uLightDir: d, uLightColor: c, uAmbient: a } = sceneUniforms, ambient = [a.value.r, a.value.g, a.value.b, 1];
+  const { uLightDir: d, uLightColor: c, uSH, uMirror } = sceneUniforms;
   has('_MainLightPosition', [d.value.x, d.value.y, d.value.z, 0]); has('_MainLightColor', [c.value.r, c.value.g, c.value.b, 1]);
-  has('unity_AmbientSky', ambient); has('unity_AmbientEquator', ambient); has('unity_AmbientGround', ambient);
+  has('unity_AmbientSky', ambientColors.sky); has('unity_AmbientEquator', ambientColors.equator); has('unity_AmbientGround', ambientColors.ground); has('_GlossyEnvironmentColor', ambientColors.gloss);
+  ['unity_SHAr', 'unity_SHAg', 'unity_SHAb', 'unity_SHBr', 'unity_SHBg', 'unity_SHBb', 'unity_SHC'].forEach((name, i) => has(name, uSH.value[i].toArray()));
+  for (const name of AROUND) if (u[`h${name}`]) u[`h${name}`].value = uMirror.value;
   for (const [name, tex] of [['_CameraDepthTexture', sceneUniforms.uSceneDepth.value], ['_CameraOpaqueTexture', sceneUniforms.uSceneColor.value]] as const) if (u[`h${name}`]) u[`h${name}`].value = tex;
   const size = (x: number, y: number) => [1 / x, 1 / y, x, y];
   has('_CameraDepthTexture_TexelSize', sceneMissing.depth ? size(4, 4) : size(w, h)); has('_CameraOpaqueTexture_TexelSize', sceneMissing.opaque ? size(4, 4) : size(Math.max(1, w >> 1), Math.max(1, h >> 1)));
