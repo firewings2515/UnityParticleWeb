@@ -6,8 +6,8 @@ const WORD = /[A-Za-z_]\w*/y;
 /** The part of the C preprocessor that shaders use. `files` holds what may be included, by the last part of its path. */
 export class Preprocessor {
   readonly macros = new Map<string, Macro>();
-  /** Files that were asked for and are not known. */
-  readonly missing = new Set<string>();
+  /** Files that were asked for and are not known, each with the files that led there, the outermost first. */
+  readonly missing = new Map<string, readonly string[]>();
   /** Files of Unity's own that were asked for: what they offer is in library.ts, as far as it goes. */
   readonly skipped: string[] = [];
   readonly pragmas: string[] = [];
@@ -25,8 +25,9 @@ export class Preprocessor {
     this.macros.set(m[1], { args: m[2] ? m[3].split(',').map(a => a.trim()).filter(Boolean) : null, body: m[4].trim() });
   }
 
-  run(source: string, depth = 0): string {
-    if (depth > 16) throw new ShaderError('#include 巢狀太深');
+  /** `chain`: the files that led to this one, itself last. */
+  run(source: string, chain: readonly string[] = []): string {
+    if (chain.length > 32) { const last = chain.at(-1)!, before = chain.lastIndexOf(last, -2); throw new ShaderError(before < 0 ? '#include 巢狀超過 32 層' : `#include 循環引用：${chain.slice(before).join(' → ')}`, 'unity'); }
     this.spend(source.length);
     const out: string[] = [], stack: { on: boolean; done: boolean; outer: boolean }[] = [];
     let on = true, held = '';
@@ -49,11 +50,11 @@ export class Preprocessor {
         else if (word === 'undef') this.macros.delete(rest.trim());
         else if (word === 'pragma') this.pragmas.push(rest.trim());
         else if (word === 'include' || word === 'include_with_pragmas') {
-          const path = /["<]([^">]+)[">]/.exec(rest)?.[1] ?? rest, name = path.split('/').at(-1)!, text = this.files.get(name);
+          const path = /["<]([^">]+)[">]/.exec(rest)?.[1] ?? rest, name = path.split(/[\\/]/).at(-1)!, text = this.files.get(name);
           // A path into Unity's packages never means a file of one's own that is called the same.
           if (this.known(path)) { this.skipped.push(path); continue; }
-          if (text !== undefined) { if (!this.seen.has(name)) { if (/#\s*pragma\s+once/.test(text)) this.seen.add(name); out.push(this.run(text, depth + 1)); } }
-          else this.missing.add(path);
+          if (text !== undefined) { if (!this.seen.has(name)) { if (/#\s*pragma\s+once/.test(text)) this.seen.add(name); out.push(this.run(text, [...chain, name])); } }
+          else if (!this.missing.has(path)) this.missing.set(path, chain);
         } else if (word === 'error') throw new ShaderError(`shader 裡的 #error：${rest}`);
       }
       // Kept by the lines above it only if they are on.

@@ -107,17 +107,18 @@ export class Playback {
 }
 
 /** Numbers of particles over a whole recording. `first` is the first frame where they differ, -1 if none does, and `at` what they are there. */
-export interface Tally { first: number; at: [web: number, unity: number]; web: number; unity: number }
+export interface Tally { first: number; at: [web: number, unity: number]; web: number; unity: number; /** Frames where they differ, of how many. */ wrong: number; frames: number }
 
 /** Runs `sims` through all frames of a recording and compares how many particles there are; stops after each frame, as it may take a while. */
 export function* tally(sims: ParticleSim[], fps: number, notes: Notes, match: readonly number[]): Generator<void, (Tally | null)[]> {
-  const clock = new Playback(sims), out = match.map((k): Tally | null => k < 0 ? null : { first: -1, at: [0, 0], web: 0, unity: 0 }), width = notes.layers.length;
+  const clock = new Playback(sims), out = match.map((k): Tally | null => k < 0 ? null : { first: -1, at: [0, 0], web: 0, unity: 0, wrong: 0, frames: 0 }), width = notes.layers.length;
   for (let frame = 0; frame * width < notes.counts.length; frame++) {
     clock.show(frame, fps);
     out.forEach((t, i) => {
       if (!t) return;
       const web = sims[i].place.active ? sims[i].count : 0, unity = notes.counts[frame * width + match[i]];
-      t.web += web; t.unity += unity;
+      t.web += web; t.unity += unity; t.frames++;
+      if (web !== unity) t.wrong++;
       if (web !== unity && t.first < 0) { t.first = frame; t.at = [web, unity]; }
     });
     yield;

@@ -63,6 +63,15 @@ TEXTURE2D_ARRAY_FLOAT(name) Texture2DArray name
 TEXTURE3D(name) Texture3D name
 TEXTURE3D_FLOAT(name) Texture3D name
 TEXTURECUBE(name) TextureCube name
+TEXTURECUBE_FLOAT(name) TextureCube name
+TEXTURECUBE_HALF(name) TextureCube name
+SAMPLE_TEXTURECUBE_BIAS(t, s, uv, bias) t.SampleBias(s, uv, bias)
+UNITY_DECLARE_TEXCUBE(name) TextureCube name; SamplerState sampler##name
+UNITY_DECLARE_TEXCUBE_NOSAMPLER(name) TextureCube name
+UNITY_ARGS_TEXCUBE(name) TextureCube name, SamplerState sampler##name
+UNITY_PASS_TEXCUBE(name) name, sampler##name
+UNITY_SAMPLE_TEXCUBE(name, uv) name.Sample(sampler##name, uv)
+UNITY_SAMPLE_TEXCUBE_LOD(name, uv, lod) name.SampleLevel(sampler##name, uv, lod)
 TEXTURE2D_ARRAY_PARAM(t, s) Texture2DArray t, SamplerState s
 TEXTURE3D_PARAM(t, s) Texture3D t, SamplerState s
 TEXTURECUBE_PARAM(t, s) TextureCube t, SamplerState s
@@ -77,6 +86,9 @@ SAMPLE_TEXTURECUBE(t, s, uv) t.Sample(s, uv)
 SAMPLE_TEXTURECUBE_LOD(t, s, uv, lod) t.SampleLevel(s, uv, lod)
 UnityStereoTransformScreenSpaceTex(uv) uv
 UNITY_VPOS_TYPE float4
+FRONT_FACE_TYPE bool
+FRONT_FACE_SEMANTIC SV_IsFrontFace
+IS_FRONT_VFACE(v, front, back) ((v) ? (front) : (back))
 DECLARE_LIGHTMAP_OR_SH(lm, sh, n) float3 sh : TEXCOORD##n
 OUTPUT_LIGHTMAP_UV(uv, st, o)
 OUTPUT_SH(n, o) o.xyz = SampleSH(n)
@@ -234,6 +246,9 @@ float Linear01Depth(float d, float4 z) { return 1.0 / (z.x * d + z.y); }
 float Linear01Depth(float d) { return 1.0 / (_ZBufferParams.x * d + _ZBufferParams.y); }
 float SampleSceneDepth(float2 uv) { return tex2Dlod(_CameraDepthTexture, float4(uv, 0, 0)).r; }
 float3 SampleSceneColor(float2 uv) { return tex2D(_CameraOpaqueTexture, uv).rgb; }
+
+float3 DecodeHDREnvironment(float4 c, float4 how) { return how.x * pow(abs(max(how.w * (c.a - 1.0) + 1.0, 0.0)), how.y) * c.rgb; }
+float3 DecodeHDR(float4 c, float4 how) { return DecodeHDREnvironment(c, how); }
 
 float ComputeFogFactor(float z) { return 0.0; }
 float InitializeInputDataFog(float4 p, float f) { return 0.0; }

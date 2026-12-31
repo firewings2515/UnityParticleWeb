@@ -25,9 +25,10 @@ try {
       if (life && !other && !known) {
         const run = judge(c.systems, placeAll(c.systems), c.systems.map((_, i) => i + 1), tape, match);
         let r; do r = run.next(); while (!r.done);
-        const wrong = r.value.filter(v => v !== 'life' && v !== 'same').length;
+        const wrong = r.value.filter(v => !['life', 'same'].includes(v?.verdict)).length, first = r.value.findIndex(v => !['life', 'same'].includes(v?.verdict)), v = r.value[first];
         all += r.value.length; bad += wrong;
         console.log(`${wrong ? '✗' : '✓'} ${c.id} ${mode} 套用 Unity 的壽命：${r.value.length - wrong} / ${r.value.length} 層，${tape.steps} 步的粒子數全部相同`);
+        if (v) console.log(`    ${c.systems[first].name}：原始 ${v.raw.wrong} 步不同，套用壽命後 ${v.fitted?.wrong}，最早第 ${v.fitted?.first} 步（Web ${v.fitted?.at[0]}、Unity ${v.fitted?.at[1]}），最大差 ${v.fitted?.most}，未配對 Web ${v.unpaired?.web}、Unity ${v.unpaired?.unity}，壽命超出 ${v.outside}`);
       }
     } else {
       const every = checkSteps(c.systems, tape, match, c.systems.map(() => 1)), judged = every.map((_, i) => mode === 'play' || !c.systems[i].main.prewarm), list = every.filter((_, i) => judged[i]), at = match.filter((_, i) => judged[i]);

@@ -115,7 +115,7 @@ namespace ParticleWeb
             var shaders = Shaders(data, systems.SelectMany(Used), folder, warnings);
             if (systems.SelectMany(Used).Where(Builder.Own).Any(m => ReadsDepth(data, m.shader)) && Off("m_RequireDepthTexture")) warnings.Add("有 shader 會讀場景深度，需要在 URP Asset 勾選 Depth Texture（或在相機上開啟）。");
             string name = Safe(data.name, "Effect");
-            var textures = new Dictionary<string, Texture2D>();
+            var textures = new Dictionary<string, Texture>();
             foreach (var r in systems.SelectMany(Used).SelectMany(m => Maps(m, shaders)).Concat(systems.SelectMany(ShapeMap)).Concat(SourceMaps(data)).Distinct()) textures[r] = SaveTexture(data, r, folder, textures.Values);
             // Unity can only emit from a texture that scripts may read.
             foreach (var r in systems.Where(s => s.shape != null && s.shape.enabled && !string.IsNullOrEmpty(s.shape.texture)).Select(s => s.shape.texture).Distinct())
@@ -128,7 +128,8 @@ namespace ParticleWeb
             var meshes = new Dictionary<string, Mesh>();
             foreach (var m in data.meshes ?? new MeshData[0]) meshes[m.@ref] = SaveMesh(Builder.NewMesh(m), folder, Safe(m.name, "Mesh"), meshes.Values);
             Mesh MeshOf(string r) { return r != null && meshes.TryGetValue(r, out var m) ? m : throw new Exception("設定檔裡沒有需要的網格。請在網頁按「匯出 Unity」，不要用「儲存」。"); }
-            Texture2D TextureOf(string r) { return r != null && textures.TryGetValue(r, out var t) ? t : null; }
+            Texture AnyOf(string r) { return r != null && textures.TryGetValue(r, out var t) ? t : null; }
+            Texture2D TextureOf(string r) { return AnyOf(r) as Texture2D; }
 
             var materials = new Dictionary<string, Material>();
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -167,7 +168,7 @@ namespace ParticleWeb
                         if (materials.TryGetValue(key, out var material)) return material;
                         string file = Safe(called, "Particle System"), free = file;
                         for (int i = 2; !used.Add(free); i++) free = file + " " + i;
-                        return materials[key] = SaveMaterial(Builder.Material(m, TextureOf, n => shaders[n]), folder + "/" + free + ".mat");
+                        return materials[key] = SaveMaterial(Builder.Material(m, AnyOf, n => shaders[n]), folder + "/" + free + ".mat");
                     }
                     var both = Used(s).Select((m, i) => Get(m, i == 0 ? s.name : s.name + " Trail")).ToArray();
                     var made = Builder.System(s, both[0], both.Length > 1 ? both[1] : null, warnings, TextureOf, MeshOf, sprite => Sources.SaveSprite(sprite, folder), data.outlines).transform;
@@ -247,7 +248,7 @@ namespace ParticleWeb
         }
         static ShaderFile ShaderText(EffectData data, string name) { return data.shaders?.FirstOrDefault(s => s.name == name); }
         static bool ReadsDepth(EffectData data, string name) { return Regex.IsMatch(Whole(data.shaders, name), "_CameraDepthTexture|SCENE_DEPTH|SampleSceneDepth"); }
-        static bool Include(ShaderFile s) { return Regex.IsMatch(s.name, @"\.(hlsl|cginc|glslinc|cg)$"); }
+        static bool Include(ShaderFile s) { return Regex.IsMatch(s.name, @"\.(hlsl|cginc|glslinc|cg|hlslinc|inc)$"); }
         internal const string IncludePath = @"(#[ \t]*include(?:_with_pragmas)?[ \t]*)[""<](?!Packages/com\.unity\.)([^"">\r\n]+)["">]";
         /// <summary>A shader with all that it includes from the effect.</summary>
         public static string Whole(ShaderFile[] files, string name)
@@ -286,6 +287,7 @@ namespace ParticleWeb
                 for (int i = 2; found.Values.Any(s => AssetDatabase.GetAssetPath(s) == path); i++) path = folder + "/" + Safe(name.Split('/').Last(), "Shader") + " " + i + ".shader";
                 var there = Shader.Find(name);
                 if (there && (text == null || AssetDatabase.GetAssetPath(there) != path)) { found[name] = there; if (text != null) warnings.Add("專案裡已經有 shader「" + name + "」，直接使用它，沒有用設定檔裡的。"); continue; }
+                if (string.IsNullOrEmpty(text?.source)) throw new Exception("設定檔裡沒有 shader「" + name + "」的原始碼（Shader Graph 或 Unity 內建的），請先把它放進專案。");
                 foreach (var s in data.shaders.Where(Include)) Write(folder + "/" + Safe(s.name, "Include.hlsl"), Flat(data.shaders, s.source));
                 var source = Flat(data.shaders, text.source);
 #if UNITY_6000_0_OR_NEWER
@@ -350,13 +352,13 @@ namespace ParticleWeb
             var t = data.textures == null ? null : data.textures.FirstOrDefault(x => x.@ref == reference);
             point = t != null && t.point;
             if (t != null) { file = Safe(t.name, "Texture") + suffix + ".png"; return System.Convert.FromBase64String(t.png); }
-            var m = Regex.Match(reference, "^data:image/(png|jpeg)(;(wrapu|wrapv|filter|mips)=\\w+)*;base64,");
+            var m = Regex.Match(reference, "^data:image/(png|jpeg)(;(wrapu|wrapv|filter|mips|cube)=\\w+)*;base64,");
             if (!m.Success) throw new Exception("設定檔裡沒有貼圖「" + (reference.Length > 60 ? reference.Substring(0, 60) + "…" : reference) + "」。請在網頁按「匯出 Unity」，不要用「儲存」。");
             file = "Texture" + suffix + (m.Groups[1].Value == "png" ? ".png" : ".jpg");
             return System.Convert.FromBase64String(reference.Substring(m.Length));
         }
 
-        static Texture2D SaveTexture(EffectData data, string reference, string folder, IEnumerable<Texture2D> taken)
+        static Texture SaveTexture(EffectData data, string reference, string folder, IEnumerable<Texture> taken)
         {
             var bytes = Bytes(data, reference, out var file, out bool point);
             string path = folder + "/" + file;
@@ -384,9 +386,10 @@ namespace ParticleWeb
                 if (Look("wrapv") is string v) importer.wrapModeV = (TextureWrapMode)Enum.Parse(typeof(TextureWrapMode), v, true);
                 if (Look("filter") is string f) importer.filterMode = (FilterMode)Enum.Parse(typeof(FilterMode), f, true);
                 if (Look("mips") == "0") importer.mipmapEnabled = false;
+                if (Look("cube") == "1") { importer.textureShape = TextureImporterShape.TextureCube; importer.generateCubemap = TextureImporterGenerateCubemap.AutoCubemap; }
                 importer.SaveAndReimport();
             }
-            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            return AssetDatabase.LoadAssetAtPath<Texture>(path);
         }
 
         static Mesh SaveMesh(Mesh made, string folder, string name, IEnumerable<Mesh> taken)

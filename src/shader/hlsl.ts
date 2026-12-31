@@ -6,7 +6,7 @@ import { ShaderError } from './shaderlab';
 type Base = 'float' | 'int' | 'uint' | 'bool';
 export type Type =
   | { k: 'num'; base: Base; n: number; /** Rows of a matrix. */ rows?: number }
-  | { k: 'struct'; name: string } | { k: 'array'; of: Type; size: number } | { k: 'tex' } | { k: 'sampler' } | { k: 'void' };
+  | { k: 'struct'; name: string } | { k: 'array'; of: Type; size: number } | { k: 'tex'; cube?: boolean } | { k: 'sampler' } | { k: 'void' };
 const num = (base: Base, n = 1): Type => ({ k: 'num', base, n });
 const F = num('float'), F2 = num('float', 2), F3 = num('float', 3), F4 = num('float', 4), I = num('int'), B = num('bool'), VOID: Type = { k: 'void' };
 
@@ -49,8 +49,9 @@ export interface Field { name: string; type: Type; semantic: string; flat: boole
 
 const QUALIFIERS = new Set(['const', 'static', 'uniform', 'extern', 'inline', 'precise', 'row_major', 'column_major', 'nointerpolation', 'linear', 'centroid', 'noperspective', 'sample', 'in', 'out', 'inout', 'volatile', 'shared', 'groupshared', 'unorm', 'snorm', 'globallycoherent', 'half_precision']);
 const BASES: Record<string, Base> = { float: 'float', half: 'float', fixed: 'float', real: 'float', double: 'float', min16float: 'float', min10float: 'float', int: 'int', min16int: 'int', min12int: 'int', uint: 'uint', dword: 'uint', min16uint: 'uint', bool: 'bool' };
+const CUBES = /^(?:samplerCUBE|TextureCube)(?:_float|_half)?$/;
 const TEXTURES = /^(?:sampler2D(?:_float|_half)?|sampler|Texture2D(?:_float|_half)?)$/, STATES = /^(?:SamplerState|SamplerComparisonState|sampler_state)$/;
-const UNSUPPORTED = /^(?:Texture(?:3D|Cube|1D|2DArray|2DMS|CubeArray)|sampler(?:3D|CUBE|1D)|Texture2DArray|(?:RW)?(?:StructuredBuffer|Buffer|ByteAddressBuffer|Texture\w*)|AppendStructuredBuffer|InputPatch|OutputPatch|TriangleStream|LineStream|PointStream)$/;
+const UNSUPPORTED = /^(?:Texture(?:3D|1D|2DArray|2DMS|CubeArray)|sampler(?:3D|1D)|Texture2DArray|(?:RW)?(?:StructuredBuffer|Buffer|ByteAddressBuffer|Texture\w*)|AppendStructuredBuffer|InputPatch|OutputPatch|TriangleStream|LineStream|PointStream)$/;
 
 /** `float a[] = { 1, 2 }`: as many as are given. */
 function sized(t: Type, init?: Expr): Type {
@@ -85,6 +86,7 @@ class Parser {
       const b = BASES[this.t[i + 2].v] ?? 'float', n = +this.t[i + 4].v;
       return t.v === 'vector' ? { type: num(b, n), next: i + 6 } : { type: { k: 'num', base: b, rows: n, n: +this.t[i + 6].v }, next: i + 8 };
     }
+    if (CUBES.test(t.v)) return { type: { k: 'tex', cube: true }, next: this.t[i + 1].v === '<' ? i + 4 : i + 1 };
     if (TEXTURES.test(t.v)) return { type: { k: 'tex' }, next: this.t[i + 1].v === '<' ? i + 4 : i + 1 };
     if (STATES.test(t.v)) return { type: { k: 'sampler' }, next: i + 1 };
     if (UNSUPPORTED.test(t.v)) return { type: { k: 'struct', name: `!${t.v}` }, next: this.t[i + 1].v === '<' ? this.t.findIndex((x, k) => k > i && x.v === '>') + 1 : i + 1 };
@@ -206,7 +208,7 @@ export const mangle = (name: string) => `h${name}`.replace(/__/g, '_z_').replace
 export function glslType(t: Type): string {
   if (t.k === 'num') { if (t.rows) return `mat${t.rows}x${t.n}`; const b = t.base; return t.n === 1 ? b : (b === 'float' ? 'vec' : b === 'int' ? 'ivec' : b === 'uint' ? 'uvec' : 'bvec') + t.n; }
   if (t.k === 'array') return `${glslType(t.of)}[${t.size}]`;
-  return t.k === 'struct' ? mangle(t.name) : t.k === 'tex' ? 'sampler2D' : 'void';
+  return t.k === 'struct' ? mangle(t.name) : t.k === 'tex' ? t.cube ? 'samplerCube' : 'sampler2D' : 'void';
 }
 export function zero(t: Type, structs: Map<string, Field[]>): string {
   if (t.k === 'num') return `${glslType(t)}(${t.base === 'bool' ? 'false' : t.base === 'uint' ? '0u' : t.base === 'int' ? '0' : '0.0'})`;
@@ -308,7 +310,7 @@ export class Module {
 
 interface Out { s: string; t: Type; /** A whole number written out, which may become any other kind. */ lit?: number }
 const isNum = (t: Type): t is Extract<Type, { k: 'num' }> => t.k === 'num';
-const same = (a: Type, b: Type): boolean => a.k === b.k && (a.k === 'num' ? a.base === (b as typeof a).base && a.n === (b as typeof a).n && a.rows === (b as typeof a).rows : a.k === 'struct' ? a.name === (b as typeof a).name : a.k === 'array' ? a.size === (b as typeof a).size && same(a.of, (b as typeof a).of) : true);
+const same = (a: Type, b: Type): boolean => a.k === b.k && (a.k === 'tex' ? !a.cube === !(b as typeof a).cube : a.k === 'num' ? a.base === (b as typeof a).base && a.n === (b as typeof a).n && a.rows === (b as typeof a).rows : a.k === 'struct' ? a.name === (b as typeof a).name : a.k === 'array' ? a.size === (b as typeof a).size && same(a.of, (b as typeof a).of) : true);
 const RANKS: Base[] = ['bool', 'int', 'uint', 'float'];
 const COMPONENTS = /^(?:[xyzw]{1,4}|[rgba]{1,4})$/;
 
@@ -355,7 +357,7 @@ export class Writer {
   useStruct(t: Type): void {
     if (t.k === 'array') return this.useStruct(t.of);
     if (t.k !== 'struct') return;
-    if (t.name[0] === '!') throw new ShaderError(`不支援 ${t.name.slice(1)}${/cube/i.test(t.name) ? '（Cubemap，環境反射用的貼圖）' : ''}`);
+    if (t.name[0] === '!') throw new ShaderError(`不支援 ${t.name.slice(1)}`);
     if (this.seenStructs.has(t.name)) return;
     this.seenStructs.add(t.name);
     const fields = this.m.structs.get(t.name)!;
@@ -594,7 +596,7 @@ export class Writer {
   }
   private sample(map: Expr, how: 'plain' | 'lod' | 'bias' | 'grad', uv: string, extra: string[]): Out {
     const o = this.e(map);
-    if (o.t.k !== 'tex') throw new ShaderError('只支援 2D 貼圖');
+    if (o.t.k !== 'tex') throw new ShaderError('只支援 2D 貼圖與 Cubemap');
     // Outside of the fragment shader there is nothing to pick a mipmap by.
     if (!this.fragment && how !== 'lod') { how = 'lod'; extra = ['0.0']; }
     const s = how === 'lod' ? `textureLod(${o.s}, ${uv}, ${extra[0]})` : how === 'grad' ? `textureGrad(${o.s}, ${uv}, ${extra.join(', ')})` : `texture(${o.s}, ${uv}${how === 'bias' ? `, ${extra[0]}` : ''})`;
@@ -606,11 +608,12 @@ export class Writer {
     const { f, args } = e;
     if (e.on) {
       const at = (i: number, t: Type) => { if (!args[i]) throw new ShaderError(`${f} 的參數不夠`); return this.to(this.e(args[i]), t); };
-      const tex = e.on, wrap = this.sampler(args), name = this.e(tex).s;
-      if (f === 'Sample') return this.sample(tex, 'plain', wrap(at(1, F2), name), []);
-      if (f === 'SampleLevel') return this.sample(tex, 'lod', wrap(at(1, F2), name), [at(2, F)]);
-      if (f === 'SampleBias') return this.sample(tex, 'bias', wrap(at(1, F2), name), [at(2, F)]);
-      if (f === 'SampleGrad') return this.sample(tex, 'grad', wrap(at(1, F2), name), [at(2, F2), at(3, F2)]);
+      const tex = e.on, { s: name, t: kind } = this.e(tex), cube = kind.k === 'tex' && !!kind.cube, wrap = cube ? (uv: string) => uv : this.sampler(args), P = cube ? F3 : F2;
+      if (cube && f === 'Load') throw new ShaderError('不支援 Cubemap 的 Load');
+      if (f === 'Sample') return this.sample(tex, 'plain', wrap(at(1, P), name), []);
+      if (f === 'SampleLevel') return this.sample(tex, 'lod', wrap(at(1, P), name), [at(2, F)]);
+      if (f === 'SampleBias') return this.sample(tex, 'bias', wrap(at(1, P), name), [at(2, F)]);
+      if (f === 'SampleGrad') return this.sample(tex, 'grad', wrap(at(1, P), name), [at(2, P), at(3, P)]);
       if (f === 'Load') { const p = at(0, num('int', 3)); return { s: `texelFetch(${name}, (${p}).xy, (${p}).z)`, t: F4 }; }
       throw new ShaderError(`不支援貼圖的 ${f}`);
     }
@@ -646,6 +649,9 @@ export class Writer {
       case 'mul': return need(2), this.mul(o[0], o[1]);
       case 'asuint': case 'asint': { need(1); const t = this.common(o[0]); if (t.base !== 'float') return { s: this.to(o[0], num(f === 'asint' ? 'int' : 'uint', t.n)), t: num(f === 'asint' ? 'int' : 'uint', t.n) }; return { s: `${f === 'asint' ? 'floatBitsToInt' : 'floatBitsToUint'}(${o[0].s})`, t: num(f === 'asint' ? 'int' : 'uint', t.n) }; }
       case 'asfloat': { need(1); const t = this.common(o[0]); return { s: t.base === 'float' ? o[0].s : `${t.base === 'int' ? 'intBitsToFloat' : 'uintBitsToFloat'}(${o[0].s})`, t: num('float', t.n) }; }
+      case 'texCUBE': { if (args.length === 4) return this.sample(args[0], 'grad', this.to(o[1], F3), [this.to(o[2], F3), this.to(o[3], F3)]); need(2); return this.sample(args[0], 'plain', this.to(o[1], F3), []); }
+      case 'texCUBElod': case 'texCUBEbias': { need(2); const p = this.to(o[1], F4); return this.sample(args[0], f === 'texCUBElod' ? 'lod' : 'bias', `(${p}).xyz`, [`(${p}).w`]); }
+      case 'texCUBEgrad': need(4); return this.sample(args[0], 'grad', this.to(o[1], F3), [this.to(o[2], F3), this.to(o[3], F3)]);
       case 'tex2D': { if (args.length === 4) return this.sample(args[0], 'grad', this.to(o[1], F2), [this.to(o[2], F2), this.to(o[3], F2)]); need(2); return this.sample(args[0], 'plain', this.to(o[1], F2), []); }
       case 'tex2Dlod': case 'tex2Dbias': { need(2); const p = this.to(o[1], F4); return this.sample(args[0], f === 'tex2Dlod' ? 'lod' : 'bias', `(${p}).xy`, [`(${p}).w`]); }
       case 'tex2Dgrad': need(4); return this.sample(args[0], 'grad', this.to(o[1], F2), [this.to(o[2], F2), this.to(o[3], F2)]);
@@ -693,7 +699,7 @@ export class Writer {
 }
 
 const literal = (v: number) => { const s = Number.isInteger(v) && Math.abs(v) < 1e15 ? v.toFixed(1) : String(v); return v < 0 ? `(${s})` : /^\d+e/.test(s) ? s.replace('e', '.0e') : s; };
-export const show = (t: Type): string => (t.k === 'num' ? `${t.base}${t.rows ? `${t.rows}x${t.n}` : t.n > 1 ? t.n : ''}` : t.k === 'struct' ? t.name.replace('!', '') : t.k === 'array' ? `${show(t.of)}[${t.size}]` : t.k === 'tex' ? '貼圖' : t.k === 'sampler' ? '取樣器' : 'void');
+export const show = (t: Type): string => (t.k === 'num' ? `${t.base}${t.rows ? `${t.rows}x${t.n}` : t.n > 1 ? t.n : ''}` : t.k === 'struct' ? t.name.replace('!', '') : t.k === 'array' ? `${show(t.of)}[${t.size}]` : t.k === 'tex' ? t.cube ? 'Cubemap' : '貼圖' : t.k === 'sampler' ? '取樣器' : 'void');
 
 /** What the written code calls. */
 export const HELPERS = (fragment: boolean) => /* glsl */ `

@@ -107,9 +107,22 @@ export function keepTextures(used: Set<string>) {
   for (const [ref, tex] of cache) if (ref.startsWith(PIXELFX) && !used.has(ref)) { tex.dispose(); cache.delete(ref); }
 }
 
+interface Shown { complete?: boolean; width?: number }
+/** The sides of a cube from the picture that holds them in a row. Until that is read there are none, which shows as black. */
+function cubeOf(ref: string): THREE.CubeTexture {
+  const tex = new THREE.CubeTexture();
+  fetch(ref).then(r => r.blob()).then(async blob => {
+    const how = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } as const, all = await createImageBitmap(blob, how), n = all.height;
+    if (all.width !== n * 6) throw new Error(`Cubemap 要六個面橫排成一張（寬是高的 6 倍），這張是 ${all.width} × ${n}`);
+    tex.image = await Promise.all([0, 1, 2, 3, 4, 5].map(i => createImageBitmap(all, i * n, 0, n, n, how)));
+    tex.needsUpdate = true;
+  }).catch(e => { tex.image = Array.from({ length: 6 }, () => new ImageData(1, 1)); tex.needsUpdate = true; onError(`貼圖載入失敗：${e.message}`); });
+  return tex;
+}
+
 /** Resolves once every texture has its pixels. */
 export async function texturesReady(refs: string[], data: string[] = []) {
-  const ready = (t: THREE.Texture) => { const i = t.image as { complete?: boolean; width?: number } | null; return !!i && i.complete !== false && !!i.width; };
+  const ready = (t: THREE.Texture) => { const all = t.image as Shown | Shown[] | null, i = Array.isArray(all) ? all[0] : all; return !!i && i.complete !== false && !!i.width; };
   const done = (ref: string, asData = false) => { const t = getTexture(ref, asData); return ready(t) && (!ref.startsWith(PIXELFX) || (t.image as { width: number }).width > 1); };
   for (let i = 0; !(refs.every(k => done(k)) && data.every(k => done(k, true))); i++) {
     if (i > 600) throw new Error('貼圖載入逾時');
@@ -154,7 +167,8 @@ export function getTexture(ref: string, data = false): THREE.Texture {
   if (hit) return hit;
   if (ref.startsWith(PIXELFX)) return pixelfx(ref);
   let tex: THREE.Texture;
-  if (ref.startsWith('builtin:')) {
+  if (lookOf(ref).cube) tex = cubeOf(ref);
+  else if (ref.startsWith('builtin:')) {
     const p = builtin(ref.slice(8));
     if (!p) return white;
     // Bottom row first, as GL expects.

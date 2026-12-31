@@ -22,7 +22,8 @@ function tapeOf(s: ParticleSystemConfig, seed: number, steps = 120): Tape {
   }
   return { steps, lives: (k: number) => all[k], get: (k: number) => ({ count: all[k].length }) } as unknown as Tape;
 }
-const why = (web: ParticleSystemConfig, tape: Tape) => { const g = judge([web], placeAll([web]), [1], tape, [0]); for (;;) { const r = g.next(); if (r.done) return r.value[0]; } };
+const full = (web: ParticleSystemConfig, tape: Tape) => { const g = judge([web], placeAll([web]), [1], tape, [0]); for (;;) { const r = g.next(); if (r.done) return r.value[0]; } };
+const why = (web: ParticleSystemConfig, tape: Tape) => full(web, tape)!.verdict;
 
 describe('Why numbers of particles differ', () => {
   it('knows when only random lifetimes are behind it', () => {
@@ -41,6 +42,19 @@ describe('Why numbers of particles differ', () => {
     const s = make(s => { s.emission.rateOverTime = between(5, 30); });
     expect(chance(s)).toEqual({ life: true, other: true });
     expect(why(s, tapeOf(s, 99))).toBe('chance');
+  });
+  it('tells raw steps from those that are left with the lifetimes of Unity', () => {
+    const s = make(), r = full(s, tapeOf(s, 99))!;
+    expect(r.raw.wrong).toBeGreaterThan(0); expect(r.raw.first).toBeGreaterThan(0); expect(r.raw.at[0] - r.raw.at[1]).not.toBe(0); expect(r.raw.most).not.toBe(0);
+    expect(r.fitted).toEqual({ wrong: 0, first: -1, at: [0, 0], most: 0 }); expect(r.unpaired).toEqual({ web: 0, unity: 0 }); expect(r.outside).toBe(0);
+  });
+  it('counts births that only one had, and lifetimes that cannot be', () => {
+    const s = make(), extra = tapeOf(make(s => { s.emission.bursts = [{ ...defaultBurst(), time: 0.3, count: constant(4) }]; }), 99, 60), r = full(s, extra)!;
+    expect(r.unpaired!.unity).toBe(4); expect(r.fitted!.wrong).toBeGreaterThan(0); expect(r.fitted!.most).toBeLessThan(0);
+    expect(full(make(s => { s.emission.bursts = [{ ...defaultBurst(), time: 0.3, count: constant(4) }]; }), tapeOf(s, 99, 60))!.unpaired!.web).toBe(4);
+    expect(full(s, tapeOf(make(s => { s.main.startLifetime = between(0.2, 1.4); }), 99))!.outside).toBeGreaterThan(5);
+    const fixed = make(s => { s.main.startLifetime = constant(0.5); });
+    expect(full(fixed, tapeOf(make(s => { s.main.startLifetime = constant(0.6); }), 99))).toMatchObject({ fitted: null, verdict: 'wrong' });
   });
   it('can be started over', () => {
     const s = make(), tape = tapeOf(s, 99), place = placeAll([s])[0], sim = new ParticleSim(s, 1, place), run = () => { sim.reset(); return Array.from({ length: 60 }, () => (sim.step(), sim.count)); };

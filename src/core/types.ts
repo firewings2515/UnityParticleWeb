@@ -416,4 +416,8 @@ export interface EffectFile {
   /** Unity .shader files that the materials use, and the files that those include. */
   shaders: ShaderFile[];
 }
-export interface ShaderFile { /** What the file calls the shader; for an included file, its own name. */ name: string; source: string }
+export interface ShaderFile {
+  /** What the file calls the shader; for an included file, its own name. */ name: string; source: string;
+  /** Why there is no source: made in Shader Graph, or Unity has none to give. */ kind?: 'graph' | 'none';
+  /** Files that this one includes and that did not come along, as the exporter for Unity saw it: not in the project, one of Unity's own, or not to be read. */ lost?: { path: string; why: 'missing' | 'unity' | 'unreadable' }[];
+}

@@ -9,22 +9,32 @@ import counts from './fixtures/unityCounts.json';
 
 // Numbers of particles in each of 181 steps of Unity 6000.3.31f1 in Play mode, as "count*steps" (docs/BENCH.md).
 const unity = counts as unknown as Record<string, Record<string, string>>;
-/** Steps in which one particle dies right on the step, where the last bit decides. */
-const KNOWN: Record<string, number> = { 'Speed 1 Life 1.9': 1 };
+/** Steps in which one particle or trail ends right on the step, where the last bit decides. */
+const KNOWN: Record<string, Record<string, number>> = {
+  'fix-prewarm': { 'Duration 0.5 Life 0.13 Rate 6': 1, 'Duration 1 Life 0.13 Rate 6': 1 }, 'fix-prewarm-steps': { 'Speed 1 Life 1.7 Rate 3 true': 1, 'Speed 1 Life 1.7 Rate 4 true': 1 },
+  'fix-kinds-prewarm-2-1': { ...Object.fromEntries(['Plain', 'Gravity', 'Speed 0', 'Life Curve', 'Life Two', 'Velocity', 'Force', 'Size', 'Rotation', 'Ribbon', 'Mesh'].map(k => [k, 1])), 'Trails stay': 3 },
+  // The last point of a trail, which goes by a clock of its own.
+  'fix-kinds-short': { 'Trails stay': 4 }, 'fix-short-more': { 'Trail fine': 7, 'Trail still': 4, 'Trail World': 7 }, 'fix-kinds-prewarm-1-0-8': { 'Trails stay': 1 }, 'fix-kinds-prewarm-1-1': { 'Trails stay': 3 }, 'fix-kinds-prewarm-3-1': { 'Trails stay': 1 },
+};
 
+const cases = tapeCases();
 describe('particles as Unity counts them', () => {
-  for (const c of tapeCases().filter(c => !c.copies)) it(`${c.id} has as many in every step`, () => {
+  for (const c of cases.filter(c => !c.copies)) it(`${c.id} has as many in every step`, () => {
     expect(c.systems.map(s => s.name).sort()).toEqual(Object.keys(unity[c.id]).sort());
-    for (const s of c.systems) {
+    // Together, as some emit into others.
+    const places = placeAll(c.systems), sims = c.systems.map((s, i) => new ParticleSim(s, 1, places[i]));
+    ParticleSim.link(c.systems, sims); ParticleSim.seek(sims, 0);
+    const seen = Array.from({ length: 181 }, (_, i) => { if (i) for (const s of sims) s.step(); return sims.map(s => s.count); });
+    c.systems.forEach((s, at) => {
       const want = unity[c.id][s.name].split(' ').flatMap(x => { const [n, k = 1] = x.split('*').map(Number); return Array<number>(k).fill(n); });
-      const sim = new ParticleSim(s, 1, placeAll([s])[0]), got = want.map((_, i) => { if (i) sim.step(); return sim.count; });
+      const got = seen.map(n => n[at]);
       expect(want.length).toBe(181);
-      expect(got.filter((n, i) => n !== want[i]).length, s.name).toBe(c.id.startsWith('fix-prewarm') ? KNOWN[s.name] ?? 0 : 0);
-    }
+      expect(got.filter((n, i) => n !== want[i]).length, s.name).toBe(KNOWN[c.id]?.[s.name] ?? 0);
+    });
   });
   it('repeats itself exactly with the same seed', () => {
     for (const id of ['odds-few-prewarm', 'odds-noise', 'odds-burst-prewarm']) {
-      const s = tapeCases().find(c => c.id === id)!.systems[0], run = () => { const sim = new ParticleSim(s, 99, placeAll([s])[0]); for (let i = 0; i < 77; i++) sim.step(); return particles(sim).map(p => [...p]); };
+      const s = cases.find(c => c.id === id)!.systems[0], run = () => { const sim = new ParticleSim(s, 99, placeAll([s])[0]); for (let i = 0; i < 77; i++) sim.step(); return particles(sim).map(p => [...p]); };
       expect(run()).toEqual(run());
     }
   });

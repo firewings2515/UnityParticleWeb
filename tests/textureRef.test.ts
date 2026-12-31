@@ -8,7 +8,8 @@ describe('Texture settings in a reference', () => {
   it('goes there and back, and says nothing about the defaults', () => {
     const all = withLook(PNG, { wrapU: 'Clamp', wrapV: 'MirrorOnce', filter: 'Point', mips: false });
     expect(all).toBe('data:image/png;wrapu=clamp;wrapv=mirroronce;filter=point;mips=0;base64,AAAA');
-    expect(lookOf(all)).toEqual({ wrapU: 'Clamp', wrapV: 'MirrorOnce', filter: 'Point', mips: false });
+    expect(lookOf(all)).toEqual({ wrapU: 'Clamp', wrapV: 'MirrorOnce', filter: 'Point', mips: false, cube: false });
+    expect(lookOf(withLook(PNG, { cube: true })).cube).toBe(true);
     expect(IMAGE_REF.test(all)).toBe(true);
     expect(withLook(all, { wrapU: 'Repeat', wrapV: 'Repeat', filter: 'Bilinear', mips: true })).toBe(PNG);
     expect(withLook('builtin:Glow', { filter: 'Point' })).toBe('builtin:Glow');

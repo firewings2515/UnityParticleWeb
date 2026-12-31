@@ -1,4 +1,4 @@
-import { between, constant, curve, defaultBurst, gradient, key, linearKeys, over, rgba, solid } from '../core/defaults';
+import { between, constant, curve, defaultBurst, emptyNode, gradient, key, linearKeys, over, rgba, solid } from '../core/defaults';
 import type { MaterialConfig, MaterialProperty, MinMaxCurve, ParticleSystemConfig, ShaderFile, Vec3, VertexStream } from '../core/types';
 import { VERTEX_STREAMS } from '../core/types';
 import { withLook, type TextureLook } from '../core/textureRef';
@@ -6,7 +6,10 @@ import { loaded } from '../shader/registry';
 import type { BenchCase } from './cases';
 import classic from './shaders/Classic.shader?raw';
 import coords from './shaders/Coords.shader?raw';
+import cubeShader from './shaders/Cube.shader?raw';
 import dissolve from './shaders/Dissolve.shader?raw';
+import face from './shaders/Face.shader?raw';
+import facePasses from './shaders/FacePasses.shader?raw';
 import language from './shaders/Language.shader?raw';
 import instanced from './shaders/Instanced.shader?raw';
 import passes from './shaders/Passes.shader?raw';
@@ -31,6 +34,8 @@ const BALL = (() => {
   }
   return `data:model/obj;name=Ball;base64,${btoa([...v, ...t, ...n, ...f].join('\n'))}`;
 })();
+/** Two triangles apart from each other, one the other way round. */
+const SIDES = `data:model/obj;name=Sides;base64,${btoa('v -0.5 -0.4 0\nv -0.05 -0.4 0\nv -0.3 0.4 0\nv 0.05 -0.4 0\nv 0.5 -0.4 0\nv 0.3 0.4 0\nvn 0 0 -1\nvt 0 0\nf 1/1/1 2/1/1 3/1/1\nf 4/1/1 6/1/1 5/1/1')}`;
 const nameOf = (source: string) => /^\s*(?:\/\/[^\n]*\s*)*Shader\s+"([^"]+)"/.exec(source)![1];
 
 /** Shaders by others, made with Amplify Shader Editor. They are not part of the repository: docs/BENCH.md tells where they are from. */
@@ -53,13 +58,15 @@ export async function loadSamples(read: (path: string) => Promise<ArrayBuffer | 
     .map(({ name, source }) => ({ name, source: source.replace(/^\uFEFF/, '').replace(/(^|\n)([ \t]*)Shader\s*"[^"]*"/, `$1$2Shader "${name}"`) }));
 }
 const UNMARKED = sheetShader.replace('[MainTexture] ', '').replace('Bench/Sheet', 'Bench/Unmarked');
-export const benchShaders = (): ShaderFile[] => [...[streams, dissolve, shield, language, instanced, passes, coords, classic, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
+/** One that asks for another picture where none is given. */
+const PLAINS = ['white', 'black', 'gray', 'bump', 'red'], cubeFor = (plain: string) => cubeShader.replace('Cube) = ""', `Cube) = "${plain}"`).replace('Bench/Cube', `Bench/Cube-${plain}`);
+export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
 
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
 
-export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig, wall: () => ParticleSystemConfig, maps: { LETTER: string; RAMP: string; BUMPS: string; NOISE: string }, oblique: BenchCase['camera'], roll: BenchCase['camera']) {
-  const G = '自訂 Shader', { LETTER, RAMP, BUMPS, NOISE } = maps;
+export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig, wall: () => ParticleSystemConfig, maps: { LETTER: string; RAMP: string; BUMPS: string; NOISE: string; SIX: string }, oblique: BenchCase['camera'], roll: BenchCase['camera']) {
+  const G = '自訂 Shader', { LETTER, RAMP, BUMPS, NOISE, SIX } = maps;
   const look = (m: MaterialConfig, source: string, v: Values) => { m.shader = nameOf(source); m.properties = values(v); };
   const draw = (source: string, v: Values, edit: Edit = () => {}) => one(s => { look(s.renderer.material, source, v); edit(s); });
   const send = (...list: VertexStream[]): Edit => s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Color', 'UV', ...list]; };
@@ -229,6 +236,29 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   for (const k of ['PLAIN', 'GRAY', 'NORMAL', 'LIGHT', 'SCREEN', 'MATH']) add(`shader-classic-${k.toLowerCase()}`, G, `CG 寫法，MODE_${k}`, [draw(classic, { _MainTex: k === 'PLAIN' || k === 'GRAY' ? LETTER : '', _TintColor: [0.8, 0.5, 0.3, 0.45] }, all(k === 'NORMAL' || k === 'LIGHT' ? ball : () => {}, s => { s.renderer.material.keywords = [`MODE_${k}`]; }))], [1]);
   add('shader-classic-rim', G, 'CG 寫法，兩個關鍵字', [draw(classic, { _TintColor: [0.5, 0.2, 0.2, 0.5], _Cull: 2 }, all(ball, s => { s.renderer.material.keywords = ['RIM_ON', 'MODE_GRAY']; }))], [1]);
   for (const [how, id] of ['pbr', 'blinn', 'hand', 'unlit'].entries()) add(`shader-shine-${id}`, G, `URP 光照函式，${id}`, [draw(shine, { _How: how }, ball)], [1], { camera: oblique });
+  // Cube maps: every side, the seams between them, what a surface mirrors.
+  for (const [id, title, v, camera] of [['normal', '依法線', { _How: 0 }, undefined], ['normal-top', '依法線，從上往下', { _How: 0 }, { position: xyz(0.5, 7, 1), target: xyz(0, 1.5, 0) }], ['normal-behind', '依法線，從後面往上', { _How: 0 }, { position: xyz(-2, -2, 5), target: xyz(0, 1.5, 0) }], ['mirror', '反射', { _How: 1 }, oblique],
+    ['small', 'Lod 3', { _How: 2, _Lod: 3 }, oblique], ['between', 'Lod 1.5', { _How: 2, _Lod: 1.5 }, oblique], ['old', 'samplerCUBE', { _How: 3, _Lod: 2 }, oblique], ['packed', '_HDR', { _How: 4 }, undefined]] as [string, string, Values, BenchCase['camera'] | undefined][])
+    add(`shader-cube-${id}`, G, `Cubemap，${title}`, [draw(cubeShader, { ...v, _Sky: SIX }, ball)], [1], camera ? { camera } : {});
+  add('shader-cube-linear', G, 'Cubemap，存的是數值', [draw(cubeShader, { _How: 0, _Sky: { map: SIX, linear: true } }, ball)], [1]);
+  add('shader-cube-point', G, 'Cubemap，Point', [draw(cubeShader, { _How: 0, _Sky: withLook(SIX, { filter: 'Point' }) }, ball)], [1]);
+  add('shader-cube-none', G, 'Cubemap，沒有指定', [draw(cubeShader, { _How: 0 }, ball)], [1]);
+
+  for (const plain of PLAINS) add(`shader-cube-none-${plain}`, G, `Cubemap，沒有指定，預設「${plain}」`, [draw(cubeFor(plain), { _How: 0 }, ball)], [1]);
+
+  // Which side is seen, however it came to be that way round.
+  const sides: Edit = s => { s.renderer.renderMode = 'Mesh'; s.renderer.mesh = SIDES; }, CULL = ['off', 'front', 'back'];
+  for (const [ask, id] of ['vface', 'system', 'macro'].entries()) for (const [cull, c] of CULL.entries()) for (const clear of [0, 1])
+    add(`shader-face-${id}-${c}${clear ? '-clear' : ''}`, G, `正反面，${id}，Cull ${c}${clear ? '，半透明' : ''}`, [draw(face, { _Ask: ask, _Cull: cull, _Clear: clear }, sides)], [1]);
+  const WAYS: [string, Edit][] = [['mirror', all(sides, s => { s.transform.scale = xyz(-1, 1, 1); })], ['mirror-off', all(sides, s => { s.transform.scale = xyz(-1, 1, 1); s.renderer.enableGPUInstancing = false; })], ['mirror-two', all(sides, s => { s.transform.scale = xyz(-1, -1, 1); })],
+    ['size', all(sides, s => { Object.assign(s.main, { startSize3D: true, startSizeX: constant(-2), startSizeY: constant(2), startSizeZ: constant(2) }); })], ['flip', all(sides, s => { s.renderer.flip = xyz(1, 0, 0); })], ['still', all(sides, s => { s.renderer.enableGPUInstancing = false; })],
+    ['billboard', () => {}], ['billboard-flip', s => { s.renderer.flip = xyz(1, 0, 0); }], ['billboard-mirror', s => { s.transform.scale = xyz(-1, 1, 1); }], ['stretch', s => { s.renderer.renderMode = 'Stretch'; s.main.startSpeed = constant(0.5); }],
+    ['local-turned', s => { s.renderer.alignment = 'Local'; s.transform.rotation = xyz(0, 150, 0); }]];
+  for (const [id, how] of WAYS) for (const [cull, c] of CULL.entries()) add(`shader-face-${id}-${c}`, G, `正反面，${id}，Cull ${c}`, [draw(face, { _Cull: cull }, how)], [1]);
+  for (const mirrored of [false, true]) add(`shader-face-parent${mirrored ? '-mirror' : ''}`, G, `正反面，父物件${mirrored ? '鏡像' : ''}`, [Object.assign(emptyNode('Turned'), mirrored ? { transform: { position: xyz(0, 0, 0), rotation: xyz(0, 0, 0), scale: xyz(-1, 1, 1) } } : {}), ...CULL.map((_, cull) => Object.assign(draw(face, { _Cull: cull }, all(sides, s => { s.main.startSize = constant(0.9); s.transform.position = xyz(cull - 1, 0, 0); s.main.scalingMode = 'Hierarchy'; })), { name: `Side ${cull}`, depth: 1 }))], [1]);
+  for (const [cull, c] of CULL.entries()) add(`shader-face-trail-${c}`, G, `正反面，拖尾，Cull ${c}`, [one(s => { s.main.startSpeed = constant(2); s.main.startSize = constant(0.6); s.transform.rotation = xyz(-30, 60, 0); s.trails.enabled = true; look(s.renderer.trailMaterial, face, { _Cull: cull }); })], [40]);
+  add('shader-face-passes', G, '正反面，兩個 Pass 各有自己的 Cull', [draw(facePasses, {}, ball)], [1], { camera: oblique });
+  add('shader-face-passes-sides', G, '正反面，兩個 Pass，三角形', [draw(facePasses, {}, sides)], [1]);
   const turnedMesh: Edit = s => {
     Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Cube', pivot: { x: 0.2, y: -0.1, z: 0 } }); s.transform.scale = { x: 1, y: 1.4, z: 0.8 };
     Object.assign(s.main, { startSize3D: true, startSizeX: constant(1.5), startSizeY: constant(0.9), startSizeZ: constant(1.2), startRotation3D: true, startRotationX: constant(30), startRotationY: constant(40), startRotationZ: constant(15), scalingMode: 'Hierarchy' });

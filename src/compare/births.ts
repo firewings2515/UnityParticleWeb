@@ -47,11 +47,13 @@ function reach(cfg: ParticleSystemConfig): [number, number] {
   return [Math.min(...all), Math.max(...all)];
 }
 
-/** Lets the particles of `sim` live as long as those of Unity, from the next reset on. One that Unity never showed goes missing only if it may have died that soon. */
+/** Lets the particles of `sim` live as long as those of Unity, from the next reset on, and tells how many births then had no counterpart. One that Unity never showed goes missing only if it may have died that soon. */
 export function follow(sim: ParticleSim, { list, ends, gone }: ReturnType<typeof births>) {
   const [shortest] = reach(sim.cfg);
+  let free: Birth[] = [], alone = 0;
   sim.fate = () => {
-    const free = [...list], dead = [...gone];
+    const dead = [...gone];
+    free = [...list]; alone = 0;
     let step = 0;
     return (born, life) => {
       let best = -1;
@@ -60,9 +62,13 @@ export function follow(sim: ParticleSim, { list, ends, gone }: ReturnType<typeof
       // The first sight of it would have been at the end of the step, or of the prewarming.
       while (step < ends.length - 1 && ends[step] < born - 1e-6) step++;
       const age = ends[step] - born, k = step ? -1 : dead.findIndex(l => l < age);
-      return k >= 0 ? dead.splice(k, 1)[0] : shortest < age ? null : life;
+      if (k >= 0) return dead.splice(k, 1)[0];
+      if (shortest < age) return null;
+      alone++;
+      return life;
     };
   };
+  return { unpaired: () => ({ web: alone, unity: free.length }) };
 }
 /** How far apart two times of birth may be, in the seconds of the scene. */
 const NEAR = FIXED_STEP / 4;
@@ -71,32 +77,53 @@ export type Verdict = 'same' | 'wrong' | 'life' | 'chance';
 /** What each verdict says of a layer whose numbers of particles are not the same. */
 export const VERDICTS: Record<Verdict, string> = { same: '相同', wrong: '不該不同', life: '只差在隨機壽命', chance: '有其他亂數，看平均差' };
 
+/** Steps of the simulation, 60 a second, at which the numbers of particles differ. */
+export interface Off { wrong: number; /** The first of them, -1 if none is, and what they are there. */ first: number; at: [web: number, unity: number]; /** The most that they are apart, Web less Unity. */ most: number }
+export interface Judgement {
+  verdict: Verdict;
+  raw: Off;
+  /** Once every particle lives as long as that of Unity; null where no lifetime is random. */
+  fitted: Off | null;
+  /** Births that only one of the two had; null where they cannot be told, as other particles emit them. */
+  unpaired: { web: number; unity: number } | null;
+  /** Lifetimes that Unity had and the settings do not allow. */
+  outside: number;
+}
+
 /** Why the numbers of particles differ, layer by layer; null where the recording has none. Stops after each step, as it may take a while. */
-export function* judge(systems: ParticleSystemConfig[], places: Placement[], seeds: readonly number[], tape: Tape, match: readonly number[]): Generator<void, (Verdict | null)[]> {
-  const strange = systems.map(() => false);
+export function* judge(systems: ParticleSystemConfig[], places: Placement[], seeds: readonly number[], tape: Tape, match: readonly number[]): Generator<void, (Judgement | null)[]> {
+  const outside = systems.map(() => 0), pairs: (ReturnType<typeof follow> | null)[] = systems.map(() => null), free = systems.map(c => chance(c).life);
   const run = (told: boolean) => {
     const sims = systems.map((s, i) => new ParticleSim(s, seeds[i], places[i]));
     ParticleSim.link(systems, sims);
-    if (told) sims.forEach((sim, i) => { if (match[i] >= 0 && places[i].active && !sim.fed && chance(systems[i]).life) {
+    if (told) sims.forEach((sim, i) => { if (match[i] >= 0 && places[i].active && !sim.fed) {
       const theirs = births(systems[i], places[i], tape, match[i]), [low, high] = reach(systems[i]);
-      strange[i] = theirs.list.some(b => b.life < low * 0.98 - 1e-3 || b.life > high * 1.02 + 1e-3);
-      follow(sim, theirs);
+      outside[i] = theirs.list.filter(b => b.life < low * 0.98 - 1e-3 || b.life > high * 1.02 + 1e-3).length;
+      pairs[i] = follow(sim, theirs);
     } });
     ParticleSim.seek(sims, 0);
     return sims;
   };
-  const all = [run(false), run(true)], off = all.map(l => l.map(() => 0));
+  const all = [run(false), run(true)], off = all.map(l => l.map((): Off => ({ wrong: 0, first: -1, at: [0, 0], most: 0 })));
   for (let step = 0; step < tape.steps; step++) {
     all.forEach((sims, w) => {
       if (step) for (const s of sims) s.step();
-      sims.forEach((s, i) => { if (match[i] >= 0 && (places[i].active ? s.count : 0) !== tape.get(step, match[i]).count) off[w][i]++; });
+      sims.forEach((s, i) => {
+        if (match[i] < 0) return;
+        const web = places[i].active ? s.count : 0, unity = tape.get(step, match[i]).count, o = off[w][i];
+        if (web === unity) return;
+        o.wrong++;
+        if (o.first < 0) { o.first = step; o.at = [web, unity]; }
+        if (Math.abs(web - unity) > Math.abs(o.most)) o.most = web - unity;
+      });
     });
     yield;
   }
   return systems.map((s, i) => {
     if (match[i] < 0) return null;
-    const { other } = chance(s);
+    const { other } = chance(s), raw = off[0][i], fitted = free[i] && pairs[i] ? off[1][i] : null;
     // From other particles: where those are is up to chance as well, and in what order they emit is not known.
-    return !off[0][i] ? 'same' : strange[i] ? 'wrong' : !off[1][i] ? 'life' : other || all[0][i].fed ? 'chance' : 'wrong';
+    const verdict: Verdict = !raw.wrong ? 'same' : outside[i] && free[i] ? 'wrong' : fitted && !fitted.wrong ? 'life' : other || all[0][i].fed ? 'chance' : 'wrong';
+    return { verdict, raw, fitted, unpaired: pairs[i]?.unpaired() ?? null, outside: outside[i] };
   });
 }
