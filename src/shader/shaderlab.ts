@@ -183,7 +183,7 @@ export function parseShader(file: string): ShaderSource {
     }
   };
   inside({}, {}, 0);
-  // The first one that does not ask for another pipeline; if all do, the first (measured, docs/BENCH.md).
+  // The first one that does not ask for another pipeline; if all do, the first (measured, docs/unity/).
   const sub = subs.find(s => !s.tags.renderpipeline || s.tags.renderpipeline === 'UniversalPipeline') ?? subs[0];
   if (sub && /#\s*pragma\s+surface\b/.test(sub.common)) throw new ShaderError('這是 Built-in 的 Surface Shader，URP 不支援（Unity 裡也是洋紅色）');
   if (!sub?.passes.length) throw new ShaderError('檔案裡沒有可以執行的 Pass');
@@ -191,7 +191,7 @@ export function parseShader(file: string): ShaderSource {
   return { name, props, queue: (QUEUES[q?.[1].toLowerCase() ?? ''] ?? 2000) + (q?.[2] ? +q[2].replace(/\s/g, '') : 0), passes: sub.passes, amplify };
 }
 
-/** What URP draws of a shader along with the scene: one pass at most for each of these, in this order (measured, docs/BENCH.md). */
+/** What URP draws of a shader along with the scene: one pass at most for each of these, in this order (measured, docs/unity/). */
 const DRAWN: readonly (readonly string[])[] = [['', 'SRPDefaultUnlit'], ['UniversalForward'], ['UniversalForwardOnly']];
 /** Passes of the Built-in Render Pipeline, over which URP paints its magenta. */
 const LEGACY = ['Always', 'ForwardBase', 'PrepassBase', 'Vertex', 'VertexLMRGBM', 'VertexLM'];

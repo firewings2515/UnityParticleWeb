@@ -627,9 +627,12 @@ export class Writer {
     const a = args[0], name = !a ? '' : a.k !== 'id' ? this.e(a).s : this.scopes.some(s => s.has(a.v)) ? this.find(a.v).s : a.v;
     // That of a picture itself, whatever the picture is called.
     if (/^sampler/.test(name) && this.m.globals.get(name.slice(7))?.type.k === 'tex') return uv => uv;
-    if (/clamp/i.test(name)) return (uv, tex) => `hz_clamp(${tex}, ${uv})`;
     // Unity reads the settings of such a sampler from its name, which has a filter and a wrap mode in it.
-    if (/linear|point/i.test(name) && /mirror/i.test(name)) { if (/point/i.test(name)) this.notes.add(`取樣器 ${name} 的 Point 改用貼圖自己的 Filter Mode`); return (uv, tex) => `${/mirror_?once/i.test(name) ? 'hz_once' : 'hz_mirror'}(${tex}, ${uv})`; }
+    const wraps = /linear|point/i.test(name) && /clamp|mirror|repeat/i.test(name);
+    if (wraps && /point/i.test(name)) this.notes.add(`取樣器 ${name} 的 Point 改用貼圖自己的 Filter Mode`);
+    if (/clamp/i.test(name)) return (uv, tex) => `hz_clamp(${tex}, ${uv})`;
+    if (wraps && /repeat/i.test(name)) return (uv, tex) => `hz_repeat(${tex}, ${uv})`;
+    if (wraps) return (uv, tex) => `${/mirror_?once/i.test(name) ? 'hz_once' : 'hz_mirror'}(${tex}, ${uv})`;
     if (/point|mirror/i.test(name) && !/^sampler_?_/.test(name)) this.notes.add(`取樣器 ${name} 改用貼圖自己的設定`);
     return uv => uv;
   }
@@ -640,7 +643,11 @@ export class Writer {
     if (o.t.k !== 'tex') throw new ShaderError('只支援 2D 貼圖與 Cubemap');
     // Outside of the fragment shader there is nothing to pick a mipmap by.
     if (!this.fragment && how !== 'lod') { how = 'lod'; extra = ['0.0']; }
-    const s = how === 'lod' ? `textureLod(${o.s}, ${uv}, ${extra[0]})` : how === 'grad' ? `textureGrad(${o.s}, ${uv}, ${extra.join(', ')})` : `texture(${o.s}, ${uv}${how === 'bias' ? `, ${extra[0]}` : ''})`;
+    // The jump from one end to the other is not one of the picture: its size on the screen goes by the place before that.
+    const again = /^hz_repeat\(\w[^,]*, ([\s\S]*)\)$/.exec(uv);
+    if (again && how === 'plain') { how = 'grad'; extra = [`dFdx(${again[1]})`, `dFdy(${again[1]})`]; }
+    if (again && how === 'bias') { how = 'grad'; extra = [`exp2(${extra[0]}) * dFdx(${again[1]})`, `exp2(${extra[0]}) * dFdy(${again[1]})`]; }
+    const s = again && how === 'lod' ? `hz_again_lod(${o.s}, ${again[1]}, ${extra[0]})` : again ? `hz_again(${o.s}, ${again[1]}, ${extra.join(', ')})` : how === 'lod' ? `textureLod(${o.s}, ${uv}, ${extra[0]})` : how === 'grad' ? `textureGrad(${o.s}, ${uv}, ${extra.join(', ')})` : `texture(${o.s}, ${uv}${how === 'bias' ? `, ${extra[0]}` : ''})`;
     // Unity's depth counts from 1 at the near plane down to 0.
     return { s: map.k === 'id' && map.v === '_CameraDepthTexture' ? `hz_depth(${s})` : s, t: F4 };
   }
@@ -745,6 +752,16 @@ export class Writer {
     const scored = fits.map(fn => ({ fn, c: o.reduce((s, x, i) => s + cost(x.t, fn.params[i].type), 0) })).sort((a, b) => a.c - b.c);
     const best = scored[0];
     if (!best || best.c === Infinity) throw new ShaderError(`函式 ${name} 的參數對不上（${o.map(x => show(x.t)).join('、')}）`);
+    // GLSL cannot hand on a sampler; which one it is gets worked out here.
+    if (best.fn.type.k === 'sampler') {
+      const { params, type, tokens, known, from } = best.fn, parser = new Parser(tokens, known), body: Stmt[] = [];
+      parser.i = from;
+      while (!parser.take('}')) body.push(parser.statement());
+      const last = body[0];
+      if (body.length !== 1 || last?.k !== 'return' || !last.e) throw new ShaderError(`函式 ${name} 要判斷後才知道回傳哪個取樣器，網頁不支援`);
+      const outer = this.scopes; this.scopes = [new Map(params.map((p, i) => [p.name, { type: p.type, s: o[i]?.s ?? '' }]))];
+      try { const e = last.e, s = e.k === 'id' && !this.scopes[0].has(e.v) ? e.v : this.e(e).s; return { s, t: type }; } finally { this.scopes = outer; }
+    }
     const { fn } = best, id = this.use(fn, fn.params.map((p, i) => (p.type.k === 'sampler' || p.type.k === 'state' ? o[i]?.s : p.type.k === 'map' ? o[i]?.map?.state : '') ?? '')), before: string[] = [], given: string[] = [];
     fn.params.forEach((p, i) => {
       if (p.type.k === 'sampler' || p.type.k === 'state') return;
@@ -771,6 +788,17 @@ ${t} hz_smooth(${t} a, ${t} b, ${t} x) { ${t} t = clamp((x - a) / (b - a), 0.0, 
 ${['int', 'ivec2', 'ivec3', 'ivec4'].map(t => `${t} hz_mod(${t} a, ${t} b) { return a - b * (a / b); }`).join('\n')}
 vec2 hz_mirror(sampler2D t, vec2 uv) { vec2 half_ = 0.5 / vec2(textureSize(t, 0)); return clamp(1.0 - abs(mod(uv, 2.0) - 1.0), half_, 1.0 - half_); }
 vec2 hz_once(sampler2D t, vec2 uv) { vec2 half_ = 0.5 / vec2(textureSize(t, 0)); return clamp(abs(uv), half_, 1.0 - half_); }
+vec2 hz_repeat(sampler2D t, vec2 uv) { return fract(uv); }
+// Repeats a picture whatever its own wrap mode is: within half a texel of an edge the opposite one shows through.
+${['lod', 'grad'].map(k => { const lod = k === 'lod', rest = lod ? 'l' : 'dx, dy', read = lod ? 'textureLod' : 'textureGrad'; return `vec4 hz_again${lod ? '_lod' : ''}(sampler2D t, vec2 uv, ${lod ? 'float l' : 'vec2 dx, vec2 dy'}) {
+  vec2 size = vec2(textureSize(t, 0)), at = fract(uv);
+  size = max(size / max(1.0, ${lod ? 'exp2(l)' : 'max(length(dx * size), length(dy * size))'}), vec2(1.0));
+  vec2 edge = 0.5 / size, near = clamp(at, edge, 1.0 - edge), far = mix(1.0 - edge, edge, step(0.5, at)), w = clamp(0.5 - min(at, 1.0 - at) * size, 0.0, 0.5);
+  vec4 c = ${read}(t, near, ${rest});
+  if (w.x > 0.0) c = mix(c, ${read}(t, vec2(far.x, near.y), ${rest}), w.x);
+  if (w.y > 0.0) c = mix(c, mix(${read}(t, vec2(near.x, far.y), ${rest}), ${read}(t, far, ${rest}), w.x), w.y);
+  return c;
+}`; }).join('\n')}
 vec2 hz_clamp(sampler2D t, vec2 uv) { vec2 half_ = 0.5 / vec2(textureSize(t, 0)); return clamp(uv, half_, 1.0 - half_); }
 // Outside of the picture there is nothing.
 vec4 hz_load(sampler2D t, ivec3 p, vec4 none) { return any(lessThan(p.xy, ivec2(0))) || any(greaterThanEqual(p.xy, textureSize(t, p.z))) ? none : texelFetch(t, p.xy, p.z); }

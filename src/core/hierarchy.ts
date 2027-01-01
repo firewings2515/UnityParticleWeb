@@ -53,7 +53,7 @@ export function placeAll(nodes: readonly Node[]): Placement[] {
 }
 export const placeAlone = (n: Pick<Node, 'active' | 'transform'>) => placeUnder(ORIGIN, n);
 
-/** How particles get from simulation space (Local) to the world, by Scaling Mode. Measured, docs/BENCH.md. */
+/** How particles get from simulation space (Local) to the world, by Scaling Mode. Measured, docs/unity/. */
 export interface Space {
   matrix: Mat3; inverse: Mat3; position: Vec3;
   /** Of the size of particles: x sideways, y up, z only for horizontal billboards. */

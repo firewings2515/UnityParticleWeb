@@ -11,7 +11,7 @@ function distance(c: TriggerCollider, p: Vec3): number {
   }
 }
 
-/** Whether a ball touches the collider anywhere on its way from `a` to `b` (measured, docs/BENCH.md). */
+/** Whether a ball touches the collider anywhere on its way from `a` to `b` (measured, docs/unity/). */
 export function touches(c: TriggerCollider, a: Vec3, b: Vec3, radius: number): boolean {
   const q = conj(quatEuler(c.rotation)), own = (p: Vec3) => rotate(q, { x: p.x - c.position.x, y: p.y - c.position.y, z: p.z - c.position.z });
   const from = own(a), to = own(b), at = (t: number) => distance(c, { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, z: from.z + (to.z - from.z) * t });

@@ -1,3 +1,5 @@
 node_modules
 dist
 external
+local
+.claude/settings.local.json

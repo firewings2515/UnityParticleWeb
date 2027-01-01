@@ -1,6 +1,6 @@
 import type { NoiseQuality, Vec3 } from './types';
 
-// The Noise module, worked out from Unity's own output (docs/BENCH.md): particles follow the curl of three Perlin
+// The Noise module, worked out from Unity's own output (docs/unity/): particles follow the curl of three Perlin
 // noise fields, which are 1D, 2D or 3D by quality. Where in the noise a system starts is random, as in Unity.
 
 /** Ken Perlin's published table; the signs of Unity's noise follow it exactly. */

@@ -57,7 +57,7 @@ public static class Bench
         return file;
     }
 
-    /// <summary>One round of the experiment in docs/TUNE-SPEED.md, in an editor started for it.</summary>
+    /// <summary>One round of the experiment in docs/history/TUNE-SPEED.md, in an editor started for it.</summary>
     public static void TuneOnce() { Tune(Environment.GetEnvironmentVariable("TUNE_ID")); EditorApplication.Exit(0); }
     /// <summary>Keeps the editor open: draws the case that Bench/tune/request names, and answers with Bench/tune/done.</summary>
     public static void TuneWatch()

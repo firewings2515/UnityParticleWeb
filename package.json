@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "effect": "node scripts/effect.mjs",
     "bench:export": "node scripts/export-bench.mjs",
     "bench:speed": "node scripts/compare-speed.mjs",
     "bench:trip": "node scripts/check-trip.mjs",

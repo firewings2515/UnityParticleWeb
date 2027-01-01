@@ -10,7 +10,7 @@ import { ambientColors, sceneMissing, sceneUniforms, type AnyCamera } from './sc
 import { getTexture } from './textures';
 import { lookOf } from '../core/textureRef';
 
-/** What each stream puts into the vertices, number by number (measured, docs/BENCH.md). */
+/** What each stream puts into the vertices, number by number (measured, docs/unity/). */
 const PARTS: Record<VertexStream, string[]> = {
   Position: [], Normal: [], Tangent: [], Color: [], UV: ['vUv.x', 'vUv.y'], UV2: ['vUvNext.x', 'vUvNext.y'], UV3: ['hz_third().x', 'hz_third().y'], UV4: ['hz_fourth().x', 'hz_fourth().y'],
   AnimBlend: ['vBlend'], AnimFrame: ['iLife.z'], Center: ['iPosBlend.x', 'iPosBlend.y', 'iPosBlend.z'], VertexID: ['hz_vertex()'],
@@ -122,7 +122,7 @@ function plainCube(): THREE.CubeTexture {
   return grey;
 }
 
-/** A colour of the material as the shader gets it. Above 1 Unity goes by a plain power (measured, docs/BENCH.md). */
+/** A colour of the material as the shader gets it. Above 1 Unity goes by a plain power (measured, docs/unity/). */
 export const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : v < 1 ? ((v + 0.055) / 1.055) ** 2.4 : v ** 2.2);
 
 const FACTORS: THREE.BlendingDstFactor[] = [THREE.ZeroFactor, THREE.OneFactor, THREE.DstColorFactor, THREE.SrcColorFactor, THREE.OneMinusDstColorFactor, THREE.SrcAlphaFactor, THREE.OneMinusSrcColorFactor, THREE.DstAlphaFactor, THREE.OneMinusDstAlphaFactor, THREE.SrcAlphaSaturateFactor as unknown as THREE.BlendingDstFactor, THREE.OneMinusSrcAlphaFactor];
@@ -171,7 +171,7 @@ export const wasCustom = (mat: THREE.ShaderMaterial) => !!mat.userData.made;
 /** What shaders read as _Time when an effect starts. */
 export const clock = { start: 0 };
 /** Puts the values of the material into its uniforms, and its render state in place.
- *  `sheet`, the texture of the sprites, takes the place of the main one: that marked as such, else _MainTex (measured, docs/BENCH.md). */
+ *  `sheet`, the texture of the sprites, takes the place of the main one: that marked as such, else _MainTex (measured, docs/unity/). */
 export function syncCustom(mat: THREE.ShaderMaterial, m: MaterialConfig, time: number, sheet = '') {
   time += clock.start;
   const { result, pass } = mat.userData.made as Made, shader = loaded(m.shader)?.shader, t = result.ok?.passes[pass];

@@ -1,4 +1,4 @@
-// Times Unity on the rounds of docs/TUNE-SPEED.md. First: BENCH_TUNE=1 node scripts/export-bench.mjs
+// Times Unity on the rounds of docs/history/TUNE-SPEED.md. First: BENCH_TUNE=1 node scripts/export-bench.mjs
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

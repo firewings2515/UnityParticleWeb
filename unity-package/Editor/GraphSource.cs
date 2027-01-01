@@ -23,6 +23,7 @@ namespace ParticleWeb
         public static string Text(string path, out string why, out Dictionary<string, Texture> pictures)
         {
             why = null; pictures = new Dictionary<string, Texture>();
+            Action close = null;
             try
             {
                 var lib = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "Unity.ShaderGraph.Editor");
@@ -34,6 +35,8 @@ namespace ParticleWeb
                 data.GetProperty("messageManager", All).SetValue(graph, Activator.CreateInstance(Find("MessageManager"), true));
                 var read = Find("Serialization.MultiJson").GetMethods(All).First(m => m.Name == "Deserialize" && m.IsGenericMethodDefinition).MakeGenericMethod(data);
                 read.Invoke(null, Fill(read.GetParameters(), p => p.Position == 0 ? graph : p.Position == 1 ? File.ReadAllText(Path.GetFullPath(path)) : null));
+                // It listens to the preferences from here on, which would keep it in memory.
+                close = () => data.GetMethod("OnDisable", All, null, Type.EmptyTypes, null)?.Invoke(graph, null);
                 data.GetMethod("OnEnable", All, null, Type.EmptyTypes, null).Invoke(graph, null);
                 data.GetMethod("ValidateGraph", All, null, Type.EmptyTypes, null).Invoke(graph, null);
                 var make = generator.GetConstructors(All).OrderByDescending(c => c.GetParameters().Length).First();
@@ -48,6 +51,7 @@ namespace ParticleWeb
                 return string.IsNullOrEmpty(text) ? null : text;
             }
             catch (Exception e) { while (e is TargetInvocationException && e.InnerException != null) e = e.InnerException; why = e.GetType().Name + "：" + e.Message; return null; }
+            finally { try { close?.Invoke(); } catch (Exception) { /* The text is what counts. */ } }
         }
 
         /// <summary>What an id stands for. Ids were plain numbers up to Unity 6.0.</summary>

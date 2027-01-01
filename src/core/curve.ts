@@ -61,7 +61,7 @@ export function maxOf(c: MinMaxCurve): number {
   return m;
 }
 
-/** Between two numbers in 8 bits, as Unity's renderer does it (measured, docs/BENCH.md). */
+/** Between two numbers in 8 bits, as Unity's renderer does it (measured, docs/unity/). */
 const lerp8 = (a: number, b: number, u: number) => { const from = Math.round(a * 255); return (from + Math.round((Math.round(b * 255) - from) * Math.floor(u * 255) / 256)) / 255; };
 
 /** `bytes`: with the precision that reaches the screen. */

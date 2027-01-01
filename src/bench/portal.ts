@@ -1,4 +1,4 @@
-// An experiment: a portal of sparks, made round by round from what the pictures showed (docs/TUNE-SPEED.md).
+// An experiment: a portal of sparks, made round by round from what the pictures showed (docs/history/TUNE-SPEED.md).
 import { between, constant, curve, defaultSystem, gradient, growing, key, linearKeys, over, rgba, solid } from '../core/defaults';
 import type { ParticleSystemConfig, Vec3 } from '../core/types';
 import type { BenchCase } from './cases';

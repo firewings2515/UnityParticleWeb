@@ -26,6 +26,16 @@ describe('the code that Unity writes for a Shader Graph', () => {
     expect(inner.length).toBeGreaterThan(1);
     expect(inner.some(m => m[2].includes('hz_clamp('))).toBe(true); expect(inner.some(m => !m[2].includes('hz_clamp('))).toBe(true);
   });
+  it('repeats where the sampler says so, whatever the picture does, and says what it leaves out', () => {
+    expect(pass().fragment).toMatch(/= hz_again\(\w+, /);
+    expect(pass(lit.replace(/HLSLPROGRAM/g, 'HLSLPROGRAM\n#define _CLEARCOAT 1')).notes.join()).toContain('Clear Coat'); expect(pass(lit).notes.join()).not.toContain('Clear Coat');
+    expect(pass(surface('Color = float4(UnpackNormalRGB(IN.uv0), 1);')).fragment).toContain('UnpackNormalRGB');
+  });
+  it('follows a sampler through the function that chooses it', () => {
+    const chosen = (name: string) => pass(surface('Color = SAMPLE_TEXTURE2D(_Base, Chosen(), IN.uv0.xy);', `SAMPLER(${name}); SamplerState Chosen() { return ${name}; }`)).fragment;
+    expect(chosen('SamplerState_Linear_Mirror2')).toContain('hz_mirror('); expect(chosen('SamplerState_Linear_Mirror2')).not.toMatch(/Chosen/);
+    expect(() => pass(surface('Color = SAMPLE_TEXTURE2D(_Base, Chosen(IN.uv0.x), IN.uv0.xy);', 'SAMPLER(sampler_A1); SAMPLER(sampler_B1); SamplerState Chosen(float x) { if (x > 0) return sampler_A1; return sampler_B1; }'))).toThrow('取樣器');
+  });
   it('says so where a picture is of a kind that is missing here', () => {
     expect(() => pass(surface('Pick(UnityBuildTexture2DStruct(_Base), Color);', 'void Pick(UnityTexture3D t, out float4 c) { c = 1; }'))).toThrow();
     expect(() => pass(surface('UnityTexture2D t = UnityBuildTexture2DStruct(_Base); t = UnityBuildTexture2DStruct(_Node_Texture); Color = SAMPLE_TEXTURE2D(t.tex, t.samplerstate, IN.uv0.xy);'))).toThrow('重新指定貼圖');

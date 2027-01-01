@@ -365,7 +365,9 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   add('shader-shine-gloss', G, 'UniversalFragmentBlinnPhong，光滑', [draw(shine, { _How: 1, _Smoothness: 0.9 }, ball)], [1]);
 
   const nodes = (id: string, title: string, v: Values, edit: Edit = () => {}, source = graph) => add(`shader-graph-${id}`, G, `Shader Graph 產生的程式碼，${title}`, [wall(), draw(source, { _Base: { map: LETTER, st: [1.5, 1.25, 0.1, 0.2] }, _Tint: [1.6, 1, 0.7, 0.8], ...v }, all(edit, s => { s.transform.position.z = -1.2; }))], [1]);
-  nodes('map', '貼圖經過兩層子圖', { _Mode: 0 }); nodes('clamp', '節點自己的取樣器', { _Mode: 1 }); nodes('mirror', '節點自己的取樣器，Mirror', { _Mode: 4.6 }); nodes('chosen', '在節點上選的貼圖', { _Mode: 2, _Node_Texture: BUSY }); nodes('split', 'Split Texture Transform', { _Mode: 3 });
+  nodes('map', '貼圖經過兩層子圖', { _Mode: 0 }); nodes('clamp', '節點自己的取樣器', { _Mode: 1 }); nodes('mirror', '節點自己的取樣器，Mirror', { _Mode: 4.6 });
+  nodes('repeat', '節點自己的取樣器，Repeat', { _Mode: 4.8 }); nodes('repeat-clamped', '節點自己的取樣器 Repeat，貼圖是 Clamp', { _Mode: 4.8, _Base: { map: withLook(LETTER, { wrapU: 'Clamp', wrapV: 'Clamp' }), st: [1.5, 1.25, 0.1, 0.2] } });
+  nodes('chosen', '在節點上選的貼圖', { _Mode: 2, _Node_Texture: BUSY }); nodes('split', 'Split Texture Transform', { _Mode: 3 });
   nodes('hash', '雜訊節點的亂數', { _Mode: 4 }); nodes('vertex', '頂點位移、自訂插值與正反面', { _Mode: 5, _Push: 0.2 }, ball); nodes('clip', 'Alpha Clip', { _Mode: 0 }, s => { s.renderer.material.keywords = ['_ALPHATEST_ON']; });
   for (const [id, metal, smooth] of [['lit', 0, 0.5], ['lit-metal', 0.8, 0.8]] as const) nodes(id, 'Lit，法線與發光', { _Mode: 6, _Tint: [0.8, 0.5, 0.3, 1], _Metal: metal, _Smooth: smooth, _Push: 0.1 }, ball, GRAPH_LIT);
 

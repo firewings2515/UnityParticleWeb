@@ -10,7 +10,7 @@ export type MaskInteraction = ParticleSystemConfig['renderer']['maskInteraction'
 
 /** Where something stands in the drawing order: what is smaller comes first. */
 export interface Place { layer: number; order: number; queue: number; far: number; kind: number; index: number; /** Whether it is the trails of a system. */ trail?: boolean; /** Of its material, see TieOrder.cs of unity-package. */ tie?: number }
-/** Among what is equal otherwise: Sprite Renderers, particles, Sprite Masks (measured, docs/BENCH.md). */
+/** Among what is equal otherwise: Sprite Renderers, particles, Sprite Masks (measured, docs/unity/). */
 export const Kind = { Sprite: 0, Particles: 1, Mask: 2 };
 export const comparePlaces = (a: Place, b: Place) => a.layer - b.layer || a.order - b.order || a.queue - b.queue || b.far - a.far || a.kind - b.kind || +!!a.trail - +!!b.trail || (a.tie ?? 0) - (b.tie ?? 0) || a.index - b.index;
 /** Whether only the materials and the list decide between two. */

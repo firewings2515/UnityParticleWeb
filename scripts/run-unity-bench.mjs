@@ -16,6 +16,7 @@ const exe = process.env.UNITY_EXE ?? (newest && `${hub}${newest}/Editor/Unity.ex
 if (!exe || !existsSync(exe)) { console.error('找不到 Unity 6，請用 UNITY_EXE 指定 Unity.exe'); process.exit(1); }
 const run = (cmd, args, env = {}) => spawnSync(cmd, args, { stdio: 'inherit', env: { ...process.env, ...env } }).status ?? 1;
 const own = { '--record': 'Record', '--trip': 'Trip' }[process.argv[2]], only = process.argv[own ? 3 : 2] ?? '';
+if (only.startsWith('-')) { console.error(`不認得 ${only}；可用：--record、--trip，或案例名稱的正規式`); process.exit(1); }
 if (run(process.execPath, [fileURLToPath(new URL('export-bench.mjs', import.meta.url))], { BENCH_ONLY: only })) process.exit(1);
 const unity = (method, env) => {
   const log = `${project}/Logs/${method}.log`, code = run(exe, ['-batchmode', ...(method === 'Setup' ? ['-quit'] : []), ...(process.env.UNITY_ARGS?.split(' ') ?? []), '-projectPath', project, '-executeMethod', `Bench.${method}`, '-logFile', log], env);

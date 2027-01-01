@@ -19,7 +19,7 @@ export interface BenchCase {
   /** With a `size` it is orthographic: half of what fits into the height. */
   camera: { position: Vec3; target: Vec3; size?: number };
   background: string;
-  /** Random cases are judged by their distributions; most have the very particles of Unity, see docs/BENCH.md for the others. */
+  /** Random cases are judged by their distributions; most have the very particles of Unity, see docs/DIFFERENCES.md for the others. */
   random: boolean;
   /** Share of the pixels that may differ, for what is known to be only close. */
   slack?: number;

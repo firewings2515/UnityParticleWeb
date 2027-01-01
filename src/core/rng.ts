@@ -19,7 +19,7 @@ export interface Draws { /** 0..1, both included. */ next(): number; /** All 32 
 
 const share = (bits: number) => (bits & 0x7fffff) / 0x7fffff;
 
-/** George Marsaglia's published xorshift128, with its state filled from the seed. Unity's numbers follow it bit by bit (measured, docs/BENCH.md). */
+/** George Marsaglia's published xorshift128, with its state filled from the seed. Unity's numbers follow it bit by bit (measured, docs/unity/). */
 export class Xorshift implements Draws {
   private x: number; private y: number; private z: number; private w: number;
   /** How many numbers were drawn. */

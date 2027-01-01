@@ -13,7 +13,7 @@ function distance(f: ForceField, p: Vec3): number {
 }
 
 /**
- * What a field does to a velocity in one step (measured, docs/BENCH.md): direction, gravity, rotation, then drag, each going by
+ * What a field does to a velocity in one step (measured, docs/unity/): direction, gravity, rotation, then drag, each going by
  * what the ones before made of it. `toSim` turns the world into the space of `v`; `random` gives the particle's own number per curve.
  */
 export function push(f: ForceField, world: Vec3, v: Vec3, size: number, power: number, dt: number, toSim: Mat3 | null, random: (curve: number) => number): Vec3 {

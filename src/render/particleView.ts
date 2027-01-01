@@ -285,7 +285,7 @@ const equal = (a: unknown, b: unknown): boolean => {
 const instances = (m: MaterialConfig) => isCustom(m) ? !!shaderResult(m).ok?.passes.some(p => p.instanced) : m.shader.startsWith('Universal');
 /** Mesh particles that the graphics card repeats by itself. */
 const repeats = ({ renderer: r }: ParticleSystemConfig) => r.renderMode === 'Mesh' && r.enableGPUInstancing && instances(r.material);
-/** Unity does not draw the trails of such particles if the shader of the trails could be repeated as well (measured, docs/BENCH.md). */
+/** Unity does not draw the trails of such particles if the shader of the trails could be repeated as well (measured, docs/unity/). */
 export const losesTrails = (cfg: ParticleSystemConfig) => repeats(cfg) && instances(cfg.renderer.trailMaterial);
 /** Whether Unity draws two that follow one another in one go: one material, and vertices made alike. The trails count as their system does. */
 function together(a: Place, b: Place, systems: readonly Drawn[]): boolean {
@@ -295,7 +295,7 @@ function together(a: Place, b: Place, systems: readonly Drawn[]): boolean {
     && (i >= 0 && j >= 0 ? i === j : equal(a.trail ? r.trailMaterial : r.material, b.trail ? q.trailMaterial : q.material)) && (!!a.trail || !repeats(s.cfg)) && (!!b.trail || !repeats(t.cfg));
 }
 /**
- * What is drawn, from the first to the last, as Unity does (docs/BENCH.md): Sorting Layer, Order in Layer, render queue, the furthest first;
+ * What is drawn, from the first to the last, as Unity does (docs/unity/): Sorting Layer, Order in Layer, render queue, the furthest first;
  * in a tie all particles before all trails, then by material, then the one higher in the list. Of what it draws in one go the trails come first.
  */
 function sorted(systems: readonly Drawn[], camera: Vec3, layers: readonly string[], ahead?: Vec3): Place[] {

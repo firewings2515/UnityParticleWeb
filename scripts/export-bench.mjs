@@ -25,7 +25,7 @@ try {
   setShaders(benchShaders());
   // Unity sets _Time by the clock of the editor just before it draws; Bench.cs sets this one by the step.
   const shaders = benchShaders().map(s => ({ ...s, source: s.source.replace(/\b_Time(Parameters)?\b/g, '_BenchTime$1').replace(/^([ \t]*(?:HLSL|CG)(?:PROGRAM|INCLUDE))\b/gm, '$1\n#ifndef BENCH_TIME\n#define BENCH_TIME\nfloat4 _BenchTime, _BenchTimeParameters;\n#endif') }));
-  // For the experiment in docs/TUNE-SPEED.md, its rounds and nothing else.
+  // For the experiment in docs/history/TUNE-SPEED.md, its rounds and nothing else.
   const portal = tune && await vite.ssrLoadModule('/src/bench/portal.ts');
   if (tune) shaders.length = 0;
   const cases = tune ? portal.ROUNDS.map((_, i) => portal.portalCase(i + 1)) : process.env.BENCH_TAPE ? (await vite.ssrLoadModule('/src/bench/tapeCases.ts')).tapeCases() : buildCases();

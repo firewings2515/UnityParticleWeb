@@ -1,5 +1,5 @@
 // Stands in for the .cginc files of the Built-in Render Pipeline. The names are Unity's, for compatibility; what they do
-// is written for this project. Some differ from what URP has under the same name (measured, docs/BENCH.md), so they only
+// is written for this project. Some differ from what URP has under the same name (measured, docs/unity/), so they only
 // come in with an #include, as in Unity. URP sets none of the lights that these files know of: they stay 0.
 
 const CG = /* hlsl */ `

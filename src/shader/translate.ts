@@ -112,6 +112,7 @@ function written(pass: ShaderPass, keywords: readonly string[], lost: Lost, shad
   if (pre.pragmas.some(p => /^surface\b/.test(p))) throw new ShaderError(SURFACE, 'unity');
   if (pre.pragmas.some(p => /^(?:geometry|hull|domain)\b/.test(p))) throw new ShaderError('不支援 Geometry Shader 與 Tessellation');
   if (pre.missing.size) throw new ShaderError([...pre.missing].map(([path, chain]) => absent(path, chain, lost.get(chain.at(-1) ?? shaderName))).join('；'), 'file');
+  if (pre.macros.has('_CLEARCOAT') || pre.macros.has('_CLEARCOATMAP')) notes.push('Clear Coat 沒有作用');
   const module = new Module();
   for (const [k, v] of lib.structs) module.structs.set(k, v);
   for (const [k, v] of lib.types) module.types.set(k, v);

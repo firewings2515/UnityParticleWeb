@@ -3,7 +3,7 @@ import { reciprocal } from './reciprocal';
 import { particleRandom, Salt } from './rng';
 import type { Color, ParticleSystemConfig, Vec3 } from './types';
 
-// The Trails module, worked out from the meshes Unity bakes (docs/BENCH.md).
+// The Trails module, worked out from the meshes Unity bakes (docs/unity/).
 
 /** Per recorded point: place, when it was there, and how far the particle had come. */
 const STEP = 5;

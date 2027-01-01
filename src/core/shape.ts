@@ -28,7 +28,7 @@ function inCone(angle: number, a: number, f: number): Vec3 {
 /** Which particle of its step this is, and how far the arc and the edge have come when it is born. */
 export interface Turn { index: number; of: number; arc: number; radius: number; /** Particles born before, for a mesh whose vertices take turns. */ vertex?: number }
 
-/** Place along an arc or an edge, 0..1. `phase` counts rounds. Measured, docs/BENCH.md. */
+/** Place along an arc or an edge, 0..1. `phase` counts rounds. Measured, docs/unity/. */
 export function along(mode: ParticleSystemConfig['shape']['arcMode'], spread: number, phase: number, t: Turn, closed: boolean, rng: Draws, arc = true): number {
   // Measured: in 32 bits, or whole steps would come out as one less.
   const f = Math.fround, snap = (v: number) => (spread > 0 ? Math.floor(f(f(v) / f(spread))) * spread : v);
@@ -89,7 +89,7 @@ export function pingPong(next: number, index: number, n: number): number {
 /** Samples a spawn position and direction in the emitter's local space (+Z forward). Null where the texture clips. */
 export function sampleShape(s: ParticleSystemConfig['shape'], rng: Draws, turn = ONE, surface = ownSurface(s)): Sample | null {
   if (!s.enabled) return { pos: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 1 } };
-  // u and v: place on the shape's texture (measured, docs/BENCH.md).
+  // u and v: place on the shape's texture (measured, docs/unity/).
   let pos: Vec3 = { x: 0, y: 0, z: 0 }, dir: Vec3 = { x: 0, y: 0, z: 1 }, u = 0, v = 0, own: Sample['color'];
   const round = (d: Vec3) => { const a = Math.atan2(d.y, d.x) / 2 / Math.PI; return a < 0 ? a + 1 : a; };
   // Speed counts in full circles per second, whatever the arc.

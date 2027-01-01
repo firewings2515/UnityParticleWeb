@@ -10,7 +10,7 @@ import { getTexture } from './textures';
 import { sheetSize, spriteTable } from './spriteTable';
 
 // Written from Unity's public URP "Particles Unlit" documentation and from
-// measuring its output (docs/BENCH.md), not from its shader source. Output is linear HDR; the viewport does tone mapping and sRGB.
+// measuring its output (docs/unity/), not from its shader source. Output is linear HDR; the viewport does tone mapping and sRGB.
 
 export const vertexShader = /* glsl */ `
 in vec4 iPosBlend;
@@ -68,7 +68,7 @@ vec2 tileUv(vec2 uv, float frame) {
   return vec2((col + at.x) / uTiles.x, 1.0 - (row + 1.0 - at.y) / uTiles.y);
 }
 
-// Unity scales a finished billboard along the axes of the world, wherever the camera looks (measured, docs/BENCH.md).
+// Unity scales a finished billboard along the axes of the world, wherever the camera looks (measured, docs/unity/).
 vec3 scaled(vec3 view) {
   return uScale == vec3(1.0) ? view : mat3(viewMatrix) * (uScale * (transpose(mat3(viewMatrix)) * view));
 }
@@ -78,7 +78,7 @@ bool parallel() { return projectionMatrix[3][3] == 1.0; }
 // From the axes of a mesh to the world, for places and for normals.
 mat3 grown(mat3 basis) { return uWhole ? uMatrix : basis * mat3(uScale.x, 0.0, 0.0, 0.0, uScale.y, 0.0, 0.0, 0.0, uScale.z); }
 mat3 grownNormal(mat3 basis) { return uWhole ? transpose(inverse(uMatrix)) : basis * mat3(1.0 / uScale.x, 0.0, 0.0, 0.0, 1.0 / uScale.y, 0.0, 0.0, 0.0, 1.0 / uScale.z); }
-// Axes a billboard is laid out in, by Render Alignment, in Unity's world (measured, docs/BENCH.md).
+// Axes a billboard is laid out in, by Render Alignment, in Unity's world (measured, docs/unity/).
 mat3 axes(vec3 center) {
   if (uAlign == 1) return mat3(1.0);
   if (uAlign == 2) return uTurn;
@@ -115,7 +115,7 @@ vec3 turned(vec3 v, float way) {
 
 vec3 straight(vec3 v) { float l = length(v); return l > 0.0 ? v / l : v; }
 
-// A billboard's normal, from the ways to its upper corners and to this one, mixed by Normal Direction (measured, docs/BENCH.md).
+// A billboard's normal, from the ways to its upper corners and to this one, mixed by Normal Direction (measured, docs/unity/).
 vec3 cornered(vec3 left, vec3 right, vec3 corner, float most) {
   float t = most * cos(uFlat * 1.57079633);
   return cross(normalize(left), normalize(right)) * (1.0 - t) + normalize(corner) * t;
@@ -132,7 +132,7 @@ void main() {
   vec4 cut = uCut && uMode != 4 ? texelFetch(uSprites, ivec2(int(iMisc.z), 1), 0) : vec4(1.0, 1.0, 0.0, 0.0);
   vec2 quad = position.xy * cut.xy, pin = uPivot.xy + cut.zw * cut.xy;
   float s = sin(-iMisc.y), c = cos(iMisc.y); // positive rotation is clockwise
-  // Horizontal and vertical ones: sized after turning, and the pivot follows a turn of its own (measured, docs/BENCH.md).
+  // Horizontal and vertical ones: sized after turning, and the pivot follows a turn of its own (measured, docs/unity/).
   vec2 corner = ((mat2(c, s, -s, c) * position.xy) * cut.xy * 0.70710678 + pin * vec2(cos(iMisc.y + 0.78539816), sin(iMisc.y + 0.78539816))) * size;
 
   if (uMode == 0) {
@@ -197,7 +197,7 @@ void main() {
     vAlong = normalize(uScale * vec3(over.x - left.x, 0.0, over.y - left.y));
     vNormal = cornered(uScale * vec3(left.x, 0.0, left.y), uScale * vec3(over.x, 0.0, over.y), uScale * vec3(way.x, 0.0, way.y), 1.0);
   } else {
-    // Not the camera's right: Unity's axis turns away from it as the camera pitches (measured, docs/BENCH.md).
+    // Not the camera's right: Unity's axis turns away from it as the camera pitches (measured, docs/unity/).
     // Row 2 of the view matrix is the backward direction; three.js z is Unity's -z.
     vec3 back = vec3(viewMatrix[0][2], 0.0, viewMatrix[2][2]);
     float flat_ = length(back);
@@ -217,7 +217,7 @@ void main() {
   vUv = tileUv(uv, iMisc.z);
   vUvNext = tileUv(uMode == 4 ? iSets.xy : uv, iMisc.w);
   vBlend = iPosBlend.w;
-  // Unity multiplies particle colours in gamma space, then converts to linear. Both times it keeps 8 bits (measured, docs/BENCH.md).
+  // Unity multiplies particle colours in gamma space, then converts to linear. Both times it keeps 8 bits (measured, docs/unity/).
   vec4 c8 = clamp(iColor, 0.0, 1.0);
   if (uRaw) vColor = vec4(floor(c8.rgb * 255.0 + 0.5) / 255.0, c8.a);
   else vColor = vec4(floor(mix(c8.rgb / 12.92, pow((c8.rgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, c8.rgb)) * 255.0 + 0.5) / 255.0, c8.a);
@@ -415,7 +415,7 @@ export function syncLayout(mat: THREE.ShaderMaterial, cfg: ParticleSystemConfig,
   // Align To Direction works in the system's own axes, whatever the renderer says, unless that is World.
   u.uAlign.value = ALIGNMENTS.indexOf(cfg.shape.enabled && cfg.shape.alignToDirection && r.alignment !== 'World' ? 'Local' : r.alignment);
   u.uLocal.value = cfg.main.simulationSpace === 'Local';
-  // Measured, docs/BENCH.md: only in this one combination.
+  // Measured, docs/unity/: only in this one combination.
   // Materials handed to a ParticleView may have been made before there were these two.
   if (u.uWhole) u.uWhole.value = u.uAlign.value === ALIGNMENTS.indexOf('Local') && u.uLocal.value && cfg.main.scalingMode === 'Hierarchy';
   if (u.uMatrix) u.uMatrix.value.set(...space.matrix);

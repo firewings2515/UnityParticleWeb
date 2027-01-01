@@ -1,6 +1,6 @@
 // One over a lifetime, as Unity works it out: from the estimate of the processor (RCPPS), made better twice.
 // Intel and AMD estimate differently, so that one in five lifetimes comes out one bit apart. For a particle that lives a whole
-// number of steps this decides whether it is still there in the last one (docs/BENCH.md).
+// number of steps this decides whether it is still there in the last one (docs/unity/).
 
 export type Processor = 'intel' | 'amd';
 

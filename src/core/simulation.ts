@@ -99,7 +99,7 @@ const howMany = (c: MinMaxCurve, t: number, r: Draws) => {
 const constantly = (c: MinMaxCurve) => c.mode === 'Constant' || c.mode === 'Curve';
 const constantMode = (c: MinMaxCurve) => c.mode === 'Constant' || c.mode === 'TwoConstants';
 
-/** Unity keeps the numbers of a sheet's frames just short of the end (measured, docs/BENCH.md). */
+/** Unity keeps the numbers of a sheet's frames just short of the end (measured, docs/unity/). */
 const SHORT = 0.9999, short = {} as MinMaxCurve;
 const shortOf = (c: MinMaxCurve): MinMaxCurve => (c.constantMin <= SHORT && c.constantMax <= SHORT && c.curveMultiplier <= SHORT ? c
   : Object.assign(short, c, { constantMin: Math.min(c.constantMin, SHORT), constantMax: Math.min(c.constantMax, SHORT), curveMultiplier: Math.min(c.curveMultiplier, SHORT) }));
@@ -373,7 +373,7 @@ export class ParticleSim {
   private ticks = 0;
   /** Length of the last small step. */
   private lag = 0;
-  /** Custom data as Unity has it: from where the particle was one small step ago (measured, docs/BENCH.md). */
+  /** Custom data as Unity has it: from where the particle was one small step ago (measured, docs/unity/). */
   protected custom(which: 0 | 1, i: number, t: number, out: Float32Array, at: number) {
     const seed = this.seeds[i], c = this.cfg.customData, s = which ? c.custom2 : c.custom1;
     out[at] = out[at + 1] = out[at + 2] = out[at + 3] = 0;
@@ -800,7 +800,7 @@ export class ParticleSim {
 
   /**
    * The clock is a 32-bit float that wraps every cycle, as in Unity: its rounding decides which step an event on a
-   * boundary falls in, and whether a loop restarts in this step or the next (measured, docs/BENCH.md).
+   * boundary falls in, and whether a loop restarts in this step or the next (measured, docs/unity/).
    */
   /** Measured: when a batch does not fit into a looping ring buffer, every one of it takes the next place, and who was there moves to the end. */
   private crowded = false;

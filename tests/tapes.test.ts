@@ -47,7 +47,7 @@ describe('particles as Unity counts them', () => {
 
 /** The same seed as in Unity: numbers of particles, and the first three in step 110 as [seed, x, y, z, size, rotation]. */
 const same = seeds as unknown as Record<string, Record<string, { seed: number; counts: string; at: number[][] }>>;
-/** Where rounding decides on which side of a step or of the end of an arc something falls, see docs/BENCH.md; and what is drawn anew in every step. */
+/** Where rounding decides on which side of a step or of the end of an arc something falls, see docs/DIFFERENCES.md; and what is drawn anew in every step. */
 const APART = ['Ring', 'Cone PingPong 0.2', 'Circle PingPong 0.2', 'Donut PingPong 0.2', 'Birth child', 'Force randomized'];
 describe('particles with the seed that Unity had', () => {
   for (const [id, layers] of Object.entries(same)) it(`${id} has the very same ones`, () => {

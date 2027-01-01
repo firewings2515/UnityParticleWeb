@@ -21,7 +21,7 @@ const pass = new ScenePass(), screen = new THREE.Scene(), flat = new THREE.Ortho
 screen.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), outputMaterial(hdr.texture)));
 
 /** Runs a case through this project's simulation and particle shader. */
-export async function renderCase(c: BenchCase, ranks?: readonly number[], maps?: SceneMaps, around?: Surroundings, globals?: Global[]): Promise<Shot[]> {
+export async function renderCase(c: BenchCase, ranks?: readonly number[], maps?: SceneMaps, around?: Surroundings, globals?: Global[], layers: readonly string[] = SORTING_LAYERS, seedOf: (s: ParticleSystemConfig) => number = () => SEED): Promise<Shot[]> {
   const refs = c.systems.flatMap(s => materialMaps(s));
   keepTextures(new Set(refs));
   await texturesReady(refs, c.systems.flatMap(s => [s.renderer.material, s.renderer.trailMaterial].flatMap(dataMaps)));
@@ -34,7 +34,7 @@ export async function renderCase(c: BenchCase, ranks?: readonly number[], maps?:
   const places = placeAll(c.systems);
   // Unity counts only what has particles.
   const own = c.systems.filter(s => s.particles), rankOf = (s: ParticleSystemConfig) => { const i = own.indexOf(s); return ranks?.length && i >= 0 ? [ranks[i * 2], ranks[i * 2 + 1]] as const : undefined; };
-  const running = c.systems.map((cfg, i) => { const sim = new ParticleSim(cfg, SEED, places[i]), view = new ParticleView(cfg, sim); scene.add(view.object); return { cfg, sim, view, rank: rankOf(cfg) }; });
+  const running = c.systems.map((cfg, i) => { const sim = new ParticleSim(cfg, seedOf(cfg), places[i]), view = new ParticleView(cfg, sim); scene.add(view.object); return { cfg, sim, view, rank: rankOf(cfg) }; });
   if (ParticleSim.link(c.systems, running.map(r => r.sim))) ParticleSim.seek(running.map(r => r.sim), 0);
   const length = Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z), forward = { x: (t.x - p.x) / length, y: (t.y - p.y) / length, z: (t.z - p.z) / length };
   const right = cross({ x: 0, y: 1, z: 0 }, forward), wide = Math.hypot(right.x, right.y, right.z), up = cross(forward, { x: right.x / wide, y: right.y / wide, z: right.z / wide });
@@ -47,7 +47,7 @@ export async function renderCase(c: BenchCase, ranks?: readonly number[], maps?:
       running.forEach((r, i) => { r.sim.place = { ...places[i], position: { x: places[i].position.x + by[i].x, y: places[i].position.y + by[i].y, z: places[i].position.z + by[i].z } }; });
       for (const r of running) r.sim.step();
     }
-    updateViews(running, p, forward, up, 0, SORTING_LAYERS, !!size);
+    updateViews(running, p, forward, up, 0, layers, !!size);
     pass.render(renderer, scene, camera, hdr);
     renderer.setRenderTarget(ldr);
     renderer.render(screen, flat);

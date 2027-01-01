@@ -1,0 +1,41 @@
+# 與 Unity 仍有的差異
+
+沒有列在這裡、也沒有測試案例的功能，不保證一致。還沒做的功能見 [ROADMAP.md](ROADMAP.md)。
+
+- **長 Prewarm 的步界**：最長壽命超過 10 秒、而且週期不到 1 秒左右時，出生剛好落在步界的粒子可能早或晚一步，有 9 層（其中 3 層只有同一步裡的先後不同）。另有 1 層是 Simulation Speed 3，只差 1 步；1 層是壽命 1.7 秒，也只差 1 步。
+- **極長壽命的 Prewarm**：超過 5000 個長步（通常是 5000 秒）時，網頁跳過最前面的整數個週期，免得停住；只有發射很慢、粒子數到不了上限時看得出來。
+- **其他廠牌的 CPU**：只有 Intel 與 AMD 的表。Apple 或 ARM 電腦錄的檔案以 Intel 計算，剛好活整數步的粒子可能差一步。
+- **拖尾消失的那一步**：Trails 關閉 Die with Particles 時，最後一個點剛好在步的邊界到期，會早一步或晚一步離開名單，下一步恢復。`fix-*` 有 8 層，181 步裡差 1～7 步；`odds-life-prewarm-trails` 的 150 層裡有 65 層差 1 步，另外 6 層差 12 步，是下面「拖尾的點距」那一項造成的。試過的浮點算法都不能全部對上，現在用最接近的一種。單元測試逐層寫明差幾步，多一步或少一步都會失敗。
+- **不在 Play 模式錄的 Prewarm**：Unity 的 `Simulate()` 預熱時切步和 `Play()` 不同，整體時間差最多 0.02 秒，所以粒子數偶爾差一顆，之後也不會追上。沒有 Prewarm 時兩種模式逐步相同。要逐格比對有 Prewarm 的特效，請在 Play 模式錄；網頁以 Play 模式為準。
+- **Mirror Once**：WebGL 沒有這種 Wrap，用 Clamp 代替，UV 介於 -1 與 0 時不同（`shader-look-once`、`shader-look-once-small` 未通過）。匯出工具會提醒。
+- **Prewarm 第 0 格的過期粒子**：它們看不見，但會計入粒子數。Unity 每四顆一組，整組都過期才省略，網頁也一樣，Seed 相同時數量相同。
+- **自訂 shader 不能用的**（材質顯示洋紅色，寫出原因，並分成「Unity 的 URP 也不能用」「缺少檔案」「網頁還不支援」）：Tessellation、Geometry、Built-in 管線的 Pass 與 Surface Shader、3D 貼圖與貼圖陣列、用陣列當頂點或像素函式的輸入輸出，以及不認得的函式。
+- **自訂 shader 沒有作用的**：Stencil、UsePass、GrabPass、SV_Depth（會在材質欄位提示）；霧、陰影、附加光源與 Clear Coat 當成沒有。
+- **網頁比 Unity 寬鬆**：少引用檔案的 shader，Unity 可能編譯失敗，網頁仍然能畫。
+- **內建 Sphere、Capsule、Cylinder 的第二組 UV**：網頁用第一組代替，只影響讀取 UV2 的 shader。
+- **厚度是 0 的網格**：任一軸的大小是 0 或負數（Unity 都當成 0）時，外形相同，但法線與切線只剩數值誤差，明暗不同。`shader-inside-*` 有 7 個因此未通過，都是 X 為負，或 Z 是 0 且關閉 GPU Instancing。
+- **還不知道亂數序列的設定**，只保證分布相同：Force over Lifetime 的 Randomize、Inherit Velocity 的兩個常數或曲線、Color over Trail 的兩個顏色或漸層、Renderer 的 Flip Z，以及 shader 讀到的 VaryingRandom（每一步都換）。
+- **Seed 相同仍不同的進位情況**（`seed-*` 有 5 層，另 1 層是上面的 Force Randomize）：Arc 的 Ping-Pong 剛好到達端點的那一步，Unity 給另一端（3 層）；Ring Buffer 滿了之後同一批的先後（1 層）；Birth 子發射器的 Rate 剛好在步界（1 層，181 步裡差 8 步）。
+- **Noise 的捨入**：Unity 用單精度計算，位置乘上頻率後差約 0.0003，頻率很高（例如 28）或強度很大時會逐步放大，最後軌跡不同，分布仍相同。一般設定的 `seed-noise` 逐顆相同；刻意用極端值的 15 個畫面案例不是。試過四種單精度算法，都不能完全對上。
+- **從內建 Cylinder 或 Sphere 發射**：三角形的排列順序和 Unity 不同，所以分布相同，但不是同一顆（Cylinder 4 個、Sphere 3 個案例；內建 Cube 與自訂網格逐顆相同，其他內建網格沒有量過）。`shape-mesh-cylinder-edge` 因此未通過：分布距離 0.049，上限 0.044。改用其他 60 個 Seed 都在上限內，標準沒有放寬。
+- **Unity 版本**：亂數序列在 6000.3.31f1 上量得，其他版本沒有量過。
+- **Animator 的範圍**：每個狀態只有一個轉換，由 Exit Time 觸發。沒有參數條件、多個 Layer、Avatar Mask、2D Blend Tree 與中斷過渡。
+- **比一格還短的狀態或過渡**：Unity 每格最多轉換一次，結果隨幀率改變，網頁不模擬。
+- **FBX 的 Blend Shape**：不讀檔案裡的初始權重（Unity 會讀，要在 Inspector 手動設定），也不支援一個 Blend Shape 有多個中間形狀。
+- **`weather/storm`（未通過）**：原特效 300 格，單張 4096 貼圖放不下，做成粒子系統時只保留 144 格。用同一張貼圖時，Unity 與網頁一致。
+- **Alpha Clipping 的邊緣**：最大差 83/255，約 1.6% 像素。推測是 Unity 在 MSAA 下使用 alpha-to-coverage，網頁沒有做，未證實。
+- **爆炸類 prefab**：平均差 < 0.2/255，但約 0.2% 像素差異較大，和貼圖重排、抽格有關。
+- **各向異性過濾加上壓縮貼圖**：顯示卡對 BC 格式的層與層之間有自己的捷徑，網頁用的是解開後的貼圖，所以可能用到不同的混合。刻意畫滿細紋的測試圖，正面看時有 26% 像素超過 8/255（`shader-packing-near-forced-dxt`，只在 `?trip` 比對），斜看與縮小時不到 2%；沒有壓縮時最多差 10/255。結果可能隨顯示卡不同，只在一張 AMD 上測過。
+- **貼圖的 mipMapBias、Mipmap Streaming 與畫質的 Global Mipmap Limit**：匯出工具沒有處理。
+- **Prewarm 加 Start Delay**：用腳本同時設定時，Unity 6 在實測的 300 格內完全不發射。網頁忽略 Start Delay 並正常預熱，匯入工具也把它設成 0，所以結果一致。
+- **錄製「粒子資料」會改變 Unity 的一個值**：錄製要用 `GetParticles`，Unity 之後會把非 Mesh 粒子的 MeshAxisOfRotation 從 (0,0,1) 改成 (0,1,0)。只影響讀取這個值的 shader；回放使用錄下的值，畫面仍然一致，但模擬模式會不同（`stream-axis` 差 13%）。要比對這種 shader 的模擬模式，錄製時請取消「粒子資料」。
+- **拖尾的點距剛好等於 Min Vertex Distance**：受浮點捨入影響，偶爾會早一步或晚一步加點（`sub-trails`）。粒子死亡時若剛好少加或多加最後一點，拖尾會早或晚一個點距的時間消失；例如速度 1、點距 0.2 時是 12 步，這段時間粒子數差 1。
+- **排序值完全相同、材質不同的系統**：錄製檔有記下材質的先後，比對時會採用；只有特效檔時無從得知，網頁依清單順序畫。比對頁的「圖層」會列出這些圖層，可以手動試排。要固定先後請設 Order in Layer。Sprite Renderer、遮罩與粒子之間仍依種類排，沒有依材質。
+- **沒有測的排序**：排序值完全相同的粒子。
+- **Lit 的光源**：網頁只有一盞方向光。環境光與反射在比對頁依錄製檔的數值計算，編輯器裡則是單一顏色、沒有反射。場景的 Reflection Probe、Light Probe、陰影、霧和其他光源，網頁沒有；錄製時用到的話，比對頁會提示。
+- **內建貼圖**：網頁的 Default-Particle 與 Smoke 是程式產生的替代品，不是 Unity 的素材。
+- **內建網格**：Cube、Quad、Plane、Cylinder 的形狀與 Unity 相同，Sphere 和 Capsule 只是很接近。Cylinder 端面在 Unity 的切線不規則，貼 Normal Map 時會不同。
+- **粒子剛好在 Orbital／Radial 的中心出生（`src-mr-center` 未通過）**：這時沒有方向可言。Unity 在 World 模擬時把座標換算的捨入誤差當成方向，這顆粒子會往任意方向偏一點（實測速度差 0.03），無法重現；Local 模擬時一致。
+- **Sub Emitters 的包圍盒**：網頁算出的中心會差一步，只在距離幾乎相同時影響排序。
+- **`Simulate(withChildren)`**：Unity 用它預覽 Sub Emitters 時，子系統會多走步數；網頁以 Play 模式的結果為準。
+- 案例沒有涵蓋的功能不在保證範圍。

@@ -32,7 +32,7 @@ function layers({ state, parts }: Playing, rounds: number, share: number, out: L
 }
 
 const MOST = 20000;
-/** What an Animator plays `time` seconds after it started: the first state, then wherever the transitions lead. Measured in Unity; see docs/BENCH.md. */
+/** What an Animator plays `time` seconds after it started: the first state, then wherever the transitions lead. Measured in Unity; see docs/unity/. */
 export function animate(m: ModelData, states: readonly AnimatorState[], time: number): Layer[] {
   // Next to a state without a clip the other one counts in full.
   const all = timeline(m, states, time), real = all.filter(l => l.clip && l.weight > 0), sum = real.reduce((n, l) => n + l.weight, 0);

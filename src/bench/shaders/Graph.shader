@@ -139,7 +139,7 @@ Shader "UPW/Bench/Graph"
             float4 _Base_ST, _Base_TexelSize, _Node_Texture_TexelSize, _Tint; float _Mode, _Push, _Metal, _Smooth;
             UNITY_TEXTURE_STREAMING_DEBUG_VARS;
             CBUFFER_END
-            SAMPLER(SamplerState_Linear_Clamp); SAMPLER(SamplerState_Linear_Mirror);
+            SAMPLER(SamplerState_Linear_Clamp); SAMPLER(SamplerState_Linear_Mirror); SAMPLER(SamplerState_Linear_Repeat);
             TEXTURE2D(_Base); SAMPLER(sampler_Base);
             TEXTURE2D(_Node_Texture); SAMPLER(sampler_Node_Texture);
 
@@ -195,6 +195,7 @@ Shader "UPW/Bench/Graph"
                     Color = float4(IN.uv0.x < 0.5 ? float3(One, Two) : Three, 1);
                 }
                 else if (_Mode < 4.75) SG_Outer(Base, UnityBuildSamplerStateStruct(SamplerState_Linear_Mirror), float2(-0.8, 0.7), Inner, Color);
+                else if (_Mode < 4.85) SG_Outer(Base, UnityBuildSamplerStateStruct(SamplerState_Linear_Repeat), float2(-0.8, 0.7), Inner, Color);
                 else if (_Mode < 5.5) Color = float4(IN.Custom * 0.5 + 0.5, IN.FaceSign > 0.0 ? 1.0 : 0.0, 1);
                 else { Color = float4(Tint.rgb, 1); surface.NormalTS = normalize(float3(IN.Custom.x * 0.6, 0.3, 1.0)); }
                 Color *= IN.VertexColor * (_Mode < 5.5 ? Tint : 1);
