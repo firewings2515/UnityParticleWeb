@@ -6,7 +6,9 @@ import { ShaderError } from './shaderlab';
 type Base = 'float' | 'int' | 'uint' | 'bool';
 export type Type =
   | { k: 'num'; base: Base; n: number; /** Rows of a matrix. */ rows?: number }
-  | { k: 'struct'; name: string } | { k: 'array'; of: Type; size: number } | { k: 'tex'; cube?: boolean } | { k: 'sampler' } | { k: 'void' };
+  | { k: 'struct'; name: string } | { k: 'array'; of: Type; size: number } | { k: 'tex'; cube?: boolean } | { k: 'sampler' }
+  /** UnityTexture2D and UnityTextureCube: a picture with its numbers, which GLSL cannot keep together; UnitySamplerState. */
+  | { k: 'map'; cube?: boolean } | { k: 'state' } | { k: 'void' };
 const num = (base: Base, n = 1): Type => ({ k: 'num', base, n });
 const F = num('float'), F2 = num('float', 2), F3 = num('float', 3), F4 = num('float', 4), I = num('int'), B = num('bool'), VOID: Type = { k: 'void' };
 
@@ -53,6 +55,8 @@ const CUBES = /^(?:samplerCUBE|TextureCube)(?:_float|_half)?$/;
 const TEXTURES = /^(?:sampler2D(?:_float|_half)?|sampler|Texture2D(?:_float|_half)?)$/, STATES = /^(?:SamplerState|SamplerComparisonState|sampler_state)$/;
 const UNSUPPORTED = /^(?:Texture(?:3D|1D|2DArray|2DMS|CubeArray)|sampler(?:3D|1D)|Texture2DArray|(?:RW)?(?:StructuredBuffer|Buffer|ByteAddressBuffer|Texture\w*)|AppendStructuredBuffer|InputPatch|OutputPatch|TriangleStream|LineStream|PointStream)$/;
 
+const BUNDLES: Record<string, Type> = { UnityTexture2D: { k: 'map' }, UnityTextureCube: { k: 'map', cube: true }, UnitySamplerState: { k: 'state' }, UnityTexture3D: { k: 'struct', name: '!Texture3D' }, UnityTexture2DArray: { k: 'struct', name: '!Texture2DArray' } };
+
 /** `float a[] = { 1, 2 }`: as many as are given. */
 function sized(t: Type, init?: Expr): Type {
   if (t.k !== 'array' || t.size) return t;
@@ -91,7 +95,9 @@ class Parser {
     if (STATES.test(t.v)) return { type: { k: 'sampler' }, next: i + 1 };
     if (UNSUPPORTED.test(t.v)) return { type: { k: 'struct', name: `!${t.v}` }, next: this.t[i + 1].v === '<' ? this.t.findIndex((x, k) => k > i && x.v === '>') + 1 : i + 1 };
     const own = this.types.get(t.v);
-    return own ? { type: own, next: i + 1 } : null;
+    if (own) return { type: own, next: i + 1 };
+    const of = BUNDLES[t.v];
+    return of ? { type: of, next: i + 1 } : null;
   }
   type(): Type { const f = this.typeAt(); if (!f) this.fail(`不認得的型別「${this.tok.v}」`); this.i = f.next; return f.type; }
   /** `[3]` after a name. */
@@ -287,6 +293,8 @@ export class Module {
       do { const f = p.id(), at = p.array(type); fields.push({ name: f, type: at, semantic: p.semantic(), flat }); } while (p.take(','));
       p.want(';');
     }
+    // GLSL has no empty ones.
+    if (!fields.length) fields.push({ name: 'nothing', type: F, semantic: '', flat: false });
     this.structs.set(name, fields);
     if (!p.take(';')) this.declare(p, { k: 'struct', name }, false, false);
     return true;
@@ -308,9 +316,11 @@ export class Module {
   }
 }
 
-interface Out { s: string; t: Type; /** A whole number written out, which may become any other kind. */ lit?: number }
+/** The parts of a `map`: the picture, the name of its sampler, and how large it is, where it lies and how bright, in GLSL. */
+interface Bundle { tex: string; state: string; size: string; st: string; hdr: string }
+interface Out { s: string; t: Type; map?: Bundle; /** A whole number written out, which may become any other kind. */ lit?: number }
 const isNum = (t: Type): t is Extract<Type, { k: 'num' }> => t.k === 'num';
-const same = (a: Type, b: Type): boolean => a.k === b.k && (a.k === 'tex' ? !a.cube === !(b as typeof a).cube : a.k === 'num' ? a.base === (b as typeof a).base && a.n === (b as typeof a).n && a.rows === (b as typeof a).rows : a.k === 'struct' ? a.name === (b as typeof a).name : a.k === 'array' ? a.size === (b as typeof a).size && same(a.of, (b as typeof a).of) : true);
+const same = (a: Type, b: Type): boolean => a.k === b.k && (a.k === 'tex' || a.k === 'map' ? !a.cube === !(b as typeof a).cube : a.k === 'num' ? a.base === (b as typeof a).base && a.n === (b as typeof a).n && a.rows === (b as typeof a).rows : a.k === 'struct' ? a.name === (b as typeof a).name : a.k === 'array' ? a.size === (b as typeof a).size && same(a.of, (b as typeof a).of) : true);
 const RANKS: Base[] = ['bool', 'int', 'uint', 'float'];
 const COMPONENTS = /^(?:[xyzw]{1,4}|[rgba]{1,4})$/;
 
@@ -329,13 +339,14 @@ export class Writer {
   private done = new Map<string, string>();
   private order: string[] = [];
   private busy = new Set<string>();
+  private kinds = 0;
   private structs: string[] = [];
   private seenStructs = new Set<string>();
   private constants: string[] = [];
   readonly uniforms = new Map<string, Global>();
   /** Uniforms that the code writes to, as HLSL lets it. They are copied first. */
   private written = new Set<string>();
-  private scopes: Map<string, { type: Type; s: string }>[] = [];
+  private scopes: Map<string, { type: Type; s: string; map?: Bundle }>[] = [];
   private result: Type = VOID;
   /** Samplers that ask for something else than repeating pictures. */
   readonly notes = new Set<string>();
@@ -365,16 +376,20 @@ export class Writer {
     this.structs.push(`struct ${mangle(t.name)} { ${fields.map(f => (f.type.k === 'array' ? `${glslType(f.type.of)} ${mangle(f.name)}[${f.type.size}]` : `${glslType(f.type)} ${mangle(f.name)}`)).join('; ')}; };`);
   }
 
-  use(fn: Fn): string {
-    const ready = this.done.get(fn.id);
+  /** `given`: the names of the samplers that it is called with, by number of the parameter. Every set of them has a function of its own. */
+  use(fn: Fn, given: readonly string[] = []): string {
+    const names = given.join(' ').trim(), key = names ? `${fn.id} ${given.join(' ')}` : fn.id;
+    const ready = this.done.get(key);
     if (ready) return ready;
+    const id = names ? `${fn.id}_${++this.kinds}` : fn.id;
     if (this.busy.has(fn.id)) throw new ShaderError(`函式 ${fn.name} 會呼叫自己，GLSL 不允許`);
     this.busy.add(fn.id);
     const { scopes, result } = this;
     this.scopes = [new Map()]; this.result = fn.type;
     this.useStruct(fn.type);
-    const params = fn.params.filter(p => p.type.k !== 'sampler').map(p => { this.useStruct(p.type); this.scopes[0].set(p.name, { type: p.type, s: mangle(p.name) }); return `${p.way === 'in' ? '' : `${p.way} `}${p.type.k === 'array' ? `${glslType(p.type.of)} ${mangle(p.name)}[${p.type.size}]` : `${glslType(p.type)} ${mangle(p.name)}`}`; });
-    for (const p of fn.params) if (p.type.k === 'sampler') this.scopes[0].set(p.name, { type: p.type, s: '' });
+    if (fn.type.k === 'map' || fn.type.k === 'state' || fn.params.some(p => p.way !== 'in' && (p.type.k === 'map' || p.type.k === 'state'))) throw new ShaderError(`函式 ${fn.name} 回傳貼圖，網頁不支援`);
+    const params = fn.params.filter(p => p.type.k !== 'sampler' && p.type.k !== 'state').map(p => { if (p.type.k === 'map') return this.unpack(p, given[fn.params.indexOf(p)] ?? ''); this.useStruct(p.type); this.scopes[0].set(p.name, { type: p.type, s: mangle(p.name) }); return `${p.way === 'in' ? '' : `${p.way} `}${p.type.k === 'array' ? `${glslType(p.type.of)} ${mangle(p.name)}[${p.type.size}]` : `${glslType(p.type)} ${mangle(p.name)}`}`; });
+    fn.params.forEach((p, i) => { if (p.type.k === 'sampler' || p.type.k === 'state') this.scopes[0].set(p.name, { type: p.type, s: given[i] ?? '' }); });
     const parser = new Parser(fn.tokens, fn.known);
     parser.i = fn.from;
     const body: Stmt[] = [];
@@ -384,17 +399,29 @@ export class Writer {
       text = body.map(s => this.stmt(s)).join('\n');
     } catch (e) { throw e instanceof ShaderError && !e.message.startsWith('函式') ? new ShaderError(`函式 ${fn.name}：${e.message}`) : e; }
     // Every way out of a GLSL function has to give something back.
-    this.order.push(`${glslType(fn.type)} ${fn.id}(${params.join(', ')}) {\n${fn.params.filter(p => p.way === 'out').map(p => `${mangle(p.name)} = ${zero(p.type, this.m.structs)};\n`).join('')}${text}\n}`);
+    this.order.push(`${glslType(fn.type)} ${id}(${params.join(', ')}) {\n${fn.params.filter(p => p.way === 'out').map(p => `${mangle(p.name)} = ${zero(p.type, this.m.structs)};\n`).join('')}${text}\n}`);
     this.scopes = scopes; this.result = result;
     this.busy.delete(fn.id);
-    this.done.set(fn.id, fn.id);
-    return fn.id;
+    this.done.set(key, id);
+    return id;
+  }
+  /** A picture with its numbers, as parameters of a function. */
+  private unpack(p: Param, state: string): string {
+    const s = mangle(p.name), map = { tex: s, state, size: `${s}_size`, st: `${s}_st`, hdr: `${s}_hdr` };
+    this.scopes[0].set(p.name, { type: p.type, s, map });
+    return `${p.type.k === 'map' && p.type.cube ? 'samplerCube' : 'sampler2D'} ${s}, vec4 ${map.size}, vec4 ${map.st}, vec4 ${map.hdr}`;
   }
 
   private inside<T>(f: () => T): T { this.scopes.push(new Map()); try { return f(); } finally { this.scopes.pop(); } }
   private stmt(s: Stmt): string {
     switch (s.k) {
       case 'vars': return s.vars.map(v => {
+        if (v.type.k === 'map' || v.type.k === 'state') {
+          const o = v.init && this.e(v.init);
+          if (o && !same(o.t, v.type)) throw new ShaderError(`不能把 ${show(o.t)} 當成 ${show(v.type)}`);
+          this.scopes.at(-1)!.set(v.name, { type: v.type, s: o?.s ?? '', map: o?.map });
+          return '';
+        }
         this.useStruct(v.type);
         const init = v.init ? this.init(v.init, v.type) : v.type.k === 'num' || v.type.k === 'struct' || v.type.k === 'array' ? zero(v.type, this.m.structs) : '';
         this.scopes.at(-1)!.set(v.name, { type: v.type, s: mangle(v.name) });
@@ -456,7 +483,7 @@ export class Writer {
     return `${glslType(t)}(${parts.join(', ')})`;
   }
 
-  private find(name: string): { type: Type; s: string } {
+  private find(name: string): { type: Type; s: string; map?: Bundle } {
     for (let i = this.scopes.length - 1; i >= 0; i--) { const v = this.scopes[i].get(name); if (v) return v; }
     const g = this.m.globals.get(name);
     if (!g) throw new ShaderError(`不認得變數「${name}」`);
@@ -498,7 +525,7 @@ export class Writer {
       case 'id': {
         if (e.v === 'true' || e.v === 'false') return { s: e.v, t: B };
         const v = this.find(e.v);
-        return { s: v.s, t: v.type };
+        return { s: v.s, t: v.type, map: v.map };
       }
       case 'new': return { s: this.make(e.type, e.args.map(a => this.e(a))), t: e.type };
       case 'cast': { this.useStruct(e.type); return { s: this.to(this.e(e.e), e.type), t: e.type }; }
@@ -530,6 +557,13 @@ export class Writer {
       }
       case 'dot': {
         const o = this.e(e.e);
+        if (o.t.k === 'state' && e.name === 'samplerstate') return { s: o.s, t: { k: 'sampler' } };
+        if (o.map && o.t.k === 'map') {
+          if (e.name === 'tex') return { s: o.map.tex, t: { k: 'tex', cube: o.t.cube } };
+          if (e.name === 'samplerstate') return { s: o.map.state, t: { k: 'sampler' } };
+          const v = { texelSize: o.map.size, scaleTranslate: o.map.st, hdrDecode: o.map.hdr }[e.name];
+          if (v) return { s: v, t: F4 };
+        }
         if (o.t.k === 'struct') {
           const f = this.m.structs.get(o.t.name)?.find(x => x.name === e.name);
           if (!f) throw new ShaderError(`${o.t.name} 沒有「${e.name}」`);
@@ -553,6 +587,7 @@ export class Writer {
 
   private set(e: Extract<Expr, { k: 'set' }>, alone: boolean): Out {
     const a = this.e(e.a);
+    if (a.t.k === 'map' || a.t.k === 'state') throw new ShaderError('不支援重新指定貼圖變數');
     this.write(e.a);
     if (e.op === '=') { const s = e.b.k === 'list' ? this.init(e.b, a.t) : this.to(this.e(e.b), a.t); return { s: alone ? `${a.s} = ${s}` : `(${a.s} = ${s})`, t: a.t }; }
     const r = this.join(e.op.slice(0, -1), a, this.e(e.b));
@@ -589,13 +624,19 @@ export class Writer {
   }
 
   private sampler(args: Expr[]): (uv: string, texture: string) => string {
-    const name = args[0]?.k === 'id' ? args[0].v : '';
+    const a = args[0], name = !a ? '' : a.k !== 'id' ? this.e(a).s : this.scopes.some(s => s.has(a.v)) ? this.find(a.v).s : a.v;
+    // That of a picture itself, whatever the picture is called.
+    if (/^sampler/.test(name) && this.m.globals.get(name.slice(7))?.type.k === 'tex') return uv => uv;
     if (/clamp/i.test(name)) return (uv, tex) => `hz_clamp(${tex}, ${uv})`;
+    // Unity reads the settings of such a sampler from its name, which has a filter and a wrap mode in it.
+    if (/linear|point/i.test(name) && /mirror/i.test(name)) { if (/point/i.test(name)) this.notes.add(`取樣器 ${name} 的 Point 改用貼圖自己的 Filter Mode`); return (uv, tex) => `${/mirror_?once/i.test(name) ? 'hz_once' : 'hz_mirror'}(${tex}, ${uv})`; }
     if (/point|mirror/i.test(name) && !/^sampler_?_/.test(name)) this.notes.add(`取樣器 ${name} 改用貼圖自己的設定`);
     return uv => uv;
   }
+  /** The picture itself, of whatever holds one. */
+  private picture(e: Expr): Out { const o = this.e(e); return o.map && o.t.k === 'map' ? { s: o.map.tex, t: { k: 'tex', cube: o.t.cube } } : o; }
   private sample(map: Expr, how: 'plain' | 'lod' | 'bias' | 'grad', uv: string, extra: string[]): Out {
-    const o = this.e(map);
+    const o = this.picture(map);
     if (o.t.k !== 'tex') throw new ShaderError('只支援 2D 貼圖與 Cubemap');
     // Outside of the fragment shader there is nothing to pick a mipmap by.
     if (!this.fragment && how !== 'lod') { how = 'lod'; extra = ['0.0']; }
@@ -608,7 +649,8 @@ export class Writer {
     const { f, args } = e;
     if (e.on) {
       const at = (i: number, t: Type) => { if (!args[i]) throw new ShaderError(`${f} 的參數不夠`); return this.to(this.e(args[i]), t); };
-      const tex = e.on, { s: name, t: kind } = this.e(tex), cube = kind.k === 'tex' && !!kind.cube, wrap = cube ? (uv: string) => uv : this.sampler(args), P = cube ? F3 : F2;
+      const tex = e.on, { s: name, t: kind } = this.picture(tex), cube = kind.k === 'tex' && !!kind.cube, wrap = cube ? (uv: string) => uv : this.sampler(args), P = cube ? F3 : F2;
+      if (f === 'GetTransformedUV') { const o = this.e(tex); if (o.map) return { s: `(${at(0, F2)} * ${o.map.st}.xy + ${o.map.st}.zw)`, t: F2 }; }
       if (cube && f === 'Load') throw new ShaderError('不支援 Cubemap 的 Load');
       if (f === 'Sample') return this.sample(tex, 'plain', wrap(at(1, P), name), []);
       if (f === 'SampleLevel') return this.sample(tex, 'lod', wrap(at(1, P), name), [at(2, F)]);
@@ -617,8 +659,11 @@ export class Writer {
       if (f === 'Load') { const p = at(0, num('int', 3)); const depth = tex.k === 'id' && tex.v === '_CameraDepthTexture', s = `hz_load(${name}, ${p}, vec4(${depth ? '1.0' : '0.0'}))`; return { s: depth ? `hz_depth(${s})` : s, t: F4 }; }
       throw new ShaderError(`不支援貼圖的 ${f}`);
     }
+    if (f === 'Unity_SplitTextureTransform_float' || f === 'Unity_SplitTextureTransform_half') return this.split(args);
     const own = this.m.functions.get(f);
     if (own) return this.user(f, own, args);
+    const built = /^UnityBuild(?:(Texture2D|TextureCube)|SamplerState)StructInternal$/.exec(f);
+    if (built) return this.bundle(built[1], args);
     const o = args.map(a => this.e(a)), need = (n: number) => { if (o.length !== n) throw new ShaderError(`${f} 需要 ${n} 個參數，給了 ${o.length} 個`); };
     const real = (...x: Out[]) => ({ ...this.common(...x), base: 'float' }) as Extract<Type, { k: 'num' }>;
     const plain = PLAIN[f];
@@ -660,6 +705,22 @@ export class Writer {
     throw new ShaderError(`不支援函式「${f}」`);
   }
 
+  /** The node Split Texture Transform: the only one that gives a picture back, the same without its place. */
+  private split(args: Expr[]): Out {
+    const from = this.e(args[0]).map, last = args[3];
+    if (!from || last?.k !== 'id') throw new ShaderError('Split Texture Transform 沒有貼圖');
+    this.scopes.findLast(s => s.has(last.v))!.get(last.v)!.map = { ...from, st: 'vec4(1.0, 1.0, 0.0, 0.0)' };
+    return { s: `(${this.e(args[1]).s} = ${from.st}.xy, ${this.e(args[2]).s} = ${from.st}.zw)`, t: VOID };
+  }
+  /** Puts a picture and its numbers together. Nothing is written for it: whoever asks for a part gets that. */
+  private bundle(kind: string | undefined, args: Expr[]): Out {
+    const o = args.map(a => (a.k === 'id' && /^sampler/i.test(a.v) && !this.scopes.some(s => s.has(a.v)) ? { s: a.v, t: { k: 'sampler' } } as Out : this.e(a)));
+    if (!kind) return { s: o[0]?.s ?? '', t: { k: 'state' } };
+    const cube = kind === 'TextureCube', four = (i: number, none: string) => (o[i] ? this.to(o[i], F4) : none);
+    if (o[0]?.t.k !== 'tex') throw new ShaderError('只支援 2D 貼圖與 Cubemap');
+    return { s: o[0].s, t: { k: 'map', cube }, map: { tex: o[0].s, state: o[1]?.s ?? '', size: cube ? 'vec4(1.0)' : four(2, 'vec4(1.0)'), st: cube ? 'vec4(1.0, 1.0, 0.0, 0.0)' : four(3, 'vec4(1.0, 1.0, 0.0, 0.0)'), hdr: four(cube ? 2 : 4, 'vec4(0.0)') } };
+  }
+
   private mul(a: Out, b: Out): Out {
     if (!isNum(a.t) || !isNum(b.t)) throw new ShaderError('mul 只能用在數字、向量與矩陣');
     if (a.t.rows && b.t.rows) {
@@ -684,11 +745,13 @@ export class Writer {
     const scored = fits.map(fn => ({ fn, c: o.reduce((s, x, i) => s + cost(x.t, fn.params[i].type), 0) })).sort((a, b) => a.c - b.c);
     const best = scored[0];
     if (!best || best.c === Infinity) throw new ShaderError(`函式 ${name} 的參數對不上（${o.map(x => show(x.t)).join('、')}）`);
-    const { fn } = best, id = this.use(fn), before: string[] = [], given: string[] = [];
+    const { fn } = best, id = this.use(fn, fn.params.map((p, i) => (p.type.k === 'sampler' || p.type.k === 'state' ? o[i]?.s : p.type.k === 'map' ? o[i]?.map?.state : '') ?? '')), before: string[] = [], given: string[] = [];
     fn.params.forEach((p, i) => {
-      if (p.type.k === 'sampler') return;
+      if (p.type.k === 'sampler' || p.type.k === 'state') return;
       // Its numbers are turned over where it is read by name.
       if (p.type.k === 'tex' && o[i]?.s === 'h_CameraDepthTexture') throw new ShaderError(`不支援把 _CameraDepthTexture 交給函式 ${name}`);
+      const map = o[i]?.map;
+      if (p.type.k === 'map') { if (!map) throw new ShaderError(`函式 ${name} 需要貼圖`); given.push(map.tex, map.size, map.st, map.hdr); return; }
       if (!o[i]) { given.push(this.to(this.e(p.init!), p.type)); return; }
       if (p.way !== 'in' && !same(o[i].t, p.type)) throw new ShaderError(`函式 ${name} 要把 ${show(p.type)} 寫進 ${show(o[i].t)}`);
       if (p.way !== 'in') this.write(args[i]);
@@ -699,13 +762,15 @@ export class Writer {
 }
 
 const literal = (v: number) => { const s = Number.isInteger(v) && Math.abs(v) < 1e15 ? v.toFixed(1) : String(v); return v < 0 ? `(${s})` : /^\d+e/.test(s) ? s.replace('e', '.0e') : s; };
-export const show = (t: Type): string => (t.k === 'num' ? `${t.base}${t.rows ? `${t.rows}x${t.n}` : t.n > 1 ? t.n : ''}` : t.k === 'struct' ? t.name.replace('!', '') : t.k === 'array' ? `${show(t.of)}[${t.size}]` : t.k === 'tex' ? t.cube ? 'Cubemap' : '貼圖' : t.k === 'sampler' ? '取樣器' : 'void');
+export const show = (t: Type): string => (t.k === 'num' ? `${t.base}${t.rows ? `${t.rows}x${t.n}` : t.n > 1 ? t.n : ''}` : t.k === 'struct' ? t.name.replace('!', '') : t.k === 'array' ? `${show(t.of)}[${t.size}]` : t.k === 'tex' || t.k === 'map' ? t.cube ? 'Cubemap' : '貼圖' : t.k === 'sampler' || t.k === 'state' ? '取樣器' : 'void');
 
 /** What the written code calls. */
 export const HELPERS = (fragment: boolean) => /* glsl */ `
 ${['float', 'vec2', 'vec3', 'vec4'].map(t => `${t} hz_mod(${t} a, ${t} b) { return a - b * trunc(a / b); }
 ${t} hz_smooth(${t} a, ${t} b, ${t} x) { ${t} t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }`).join('\n')}
 ${['int', 'ivec2', 'ivec3', 'ivec4'].map(t => `${t} hz_mod(${t} a, ${t} b) { return a - b * (a / b); }`).join('\n')}
+vec2 hz_mirror(sampler2D t, vec2 uv) { vec2 half_ = 0.5 / vec2(textureSize(t, 0)); return clamp(1.0 - abs(mod(uv, 2.0) - 1.0), half_, 1.0 - half_); }
+vec2 hz_once(sampler2D t, vec2 uv) { vec2 half_ = 0.5 / vec2(textureSize(t, 0)); return clamp(abs(uv), half_, 1.0 - half_); }
 vec2 hz_clamp(sampler2D t, vec2 uv) { vec2 half_ = 0.5 / vec2(textureSize(t, 0)); return clamp(uv, half_, 1.0 - half_); }
 // Outside of the picture there is nothing.
 vec4 hz_load(sampler2D t, ivec3 p, vec4 none) { return any(lessThan(p.xy, ivec2(0))) || any(greaterThanEqual(p.xy, textureSize(t, p.z))) ? none : texelFetch(t, p.xy, p.z); }

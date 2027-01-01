@@ -3,6 +3,7 @@ import { glslType, HELPERS, mangle, Module, Writer, zero, type Field, type Type 
 import { DEFINES, LATE, INSTANCED, LIBRARY } from './library';
 import { Preprocessor } from './preprocess';
 import { BUILTIN_FILES, isPartly } from './builtin';
+import { GRAPH_DEFINES, GRAPH_FILES, GRAPH_LIBRARY } from './graph';
 import { drawnPasses, legacyPass, ShaderError, stripComments, type ShaderPass, type ShaderSource } from './shaderlab';
 
 export interface Uniform { name: string; /** As the GLSL calls it. */ glsl: string; kind: 'float' | 'int' | 'bool' | 'vector' | 'matrix' | 'texture' | 'cube'; n: number }
@@ -31,8 +32,8 @@ const bases: Base[] = [];
 function base(instanced: boolean): Base {
   return bases[+instanced] ??= (() => {
     const defines = new Preprocessor(), module = new Module();
-    for (const d of instanced ? [...DEFINES, ...INSTANCED] : DEFINES) defines.define(d);
-    module.add(defines.run(LIBRARY));
+    for (const d of instanced ? [...DEFINES, ...GRAPH_DEFINES, ...INSTANCED] : [...DEFINES, ...GRAPH_DEFINES]) defines.define(d);
+    module.add(defines.run(LIBRARY + GRAPH_LIBRARY));
     return { module, defines };
   })();
 }
@@ -89,7 +90,7 @@ function absent(path: string, chain: readonly string[], noted: ShaderFile['lost'
 }
 
 function onePass(pass: ShaderPass, keywords: readonly string[], files: Map<string, string>, lost: Lost, shaderName: string): Translated {
-  const instanced = INSTANCING.test(pass.code), pre = new Preprocessor(new Map([...BUILTIN_FILES, ...files]), path => KNOWN.test(path));
+  const instanced = INSTANCING.test(pass.code), pre = new Preprocessor(new Map([...BUILTIN_FILES, ...files]), path => KNOWN.test(path), GRAPH_FILES);
   try { return written(pass, keywords, lost, shaderName, instanced, pre); } catch (e) {
     const partly = [...pre.found].filter(n => isPartly(n) && !files.has(n));
     // What is unknown may come from a file of which only a part is here.

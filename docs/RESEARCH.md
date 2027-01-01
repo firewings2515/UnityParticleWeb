@@ -133,4 +133,4 @@ Noise 的差異：quarks 是每顆粒子各自隨時間抖動 [官方原始碼]�
 
 - 環境：Unity 6、URP；shader 用 Amplify Shader Editor（ASE）或手寫。
 - 目標：仿 Unity Inspector 的可操作原型，採路線 B。階段 1 已完成，現況見 README。
-- 對階段 2 的影響 [推論]：ASE 產出的是文字格式的 `.shader`，與手寫 shader 可以走同一條路；不需要處理 Shader Graph。做法是先看你實際使用的幾個 shader，把其中的屬性與運算對應到特效 shader 範本，不足的再人工改寫成 GLSL。
+- 對階段 2 的影響 [推論]：ASE 產出的是文字格式的 `.shader`，與手寫 shader 可以走同一條路；不需要處理 Shader Graph（2027-01-01 起支援：匯出工具帶上 Unity 為它產生的 shader，走同一條路）。做法是先看你實際使用的幾個 shader，把其中的屬性與運算對應到特效 shader 範本，不足的再人工改寫成 GLSL。

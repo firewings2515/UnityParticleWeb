@@ -370,6 +370,20 @@ Trails 的 Die with Particles 關閉時：
 - 218 個樣本有 210 個一致，其中有些用預設值時兩邊都看不到，或兩邊都是洋紅色。其餘 8 個：4 個使用 GrabPass（Unity 會把背景變黑）、`soung-91` 也是同樣的現象，1 個是 NOVA 的扭曲後製（網頁都明確拒絕），2 個在 Unity 編譯失敗、網頁仍能畫。
 - 時間相關的案例，Unity 端把 `_Time` 換成測試指定的時間，才能在同一刻截圖。
 
+### Shader Graph
+
+網頁不解析節點。匯出工具取出 Unity 為 graph 產生的 ShaderLab（View Generated Shader 的內容），之後和手寫的 shader 走同一條路；產生的程式碼會引用的 Unity 檔案，由 `src/shader/graph.ts` 提供自己寫的對應版本。
+
+| 項目 | Unity 的行為 |
+|---|---|
+| 材質可以選 Surface、Blend、Alpha Clipping 的 graph | 混合係數、ZWrite 與 `_SURFACE_TYPE_TRANSPARENT` 等關鍵字，是 URP 在材質改變時依選項算出來的。匯出檔帶著算好的值；網頁上新建的材質才自己算 |
+| 自訂的材質介面 | 例如 Unity 的 Lit Full 範本，會依有沒有貼圖自動開關關鍵字。網頁不做，從 Unity 匯出的材質不受影響 |
+| 節點上選的貼圖 | 存在 graph 裡，不在材質上；材質沒有自己的值時使用它 |
+| 節點的 Sampler State | 由名稱決定。Clamp、Mirror、Mirror Once 和 Unity 相同；Point 仍用貼圖自己的 Filter |
+| 不透明的 graph 讀場景深度或顏色 | 它比擷取更早畫，所以 Unity 裡讀不到；網頁讀得到 |
+
+比對結果：自己寫的 `shader-graph-*` 全部一致。另外把 Unity 附的範例與每種節點接到輸出，各畫一次（只在本機，不進版控）：182 個範例有 180 個一致，302 個節點有 298 個一致。範例沒過的 2 個：一個是上面的 Lit Full，走匯出再讀回時一致；一個把粒子顏色當編號，測試值剛好在進位邊界。節點沒過的 4 個：Mirror 已修正並重測通過；兩個是不透明材質讀場景（其中一個還用到沒有初始值的變數）；一個是對接近 0 的法線取正負號，只有數值誤差。
+
 ## 仍有的差異
 
 - **長 Prewarm 的步界**：最長壽命超過 10 秒、而且週期不到 1 秒左右時，出生剛好落在步界的粒子可能早或晚一步，有 9 層（其中 3 層只有同一步裡的先後不同）。另有 1 層是 Simulation Speed 3，只差 1 步；1 層是壽命 1.7 秒，也只差 1 步。
@@ -379,7 +393,7 @@ Trails 的 Die with Particles 關閉時：
 - **不在 Play 模式錄的 Prewarm**：Unity 的 `Simulate()` 預熱時切步和 `Play()` 不同，整體時間差最多 0.02 秒，所以粒子數偶爾差一顆，之後也不會追上。沒有 Prewarm 時兩種模式逐步相同。要逐格比對有 Prewarm 的特效，請在 Play 模式錄；網頁以 Play 模式為準。
 - **Mirror Once**：WebGL 沒有這種 Wrap，用 Clamp 代替，UV 介於 -1 與 0 時不同（`shader-look-once`、`shader-look-once-small` 未通過）。匯出工具會提醒。
 - **Prewarm 第 0 格的過期粒子**：它們看不見，但會計入粒子數。Unity 每四顆一組，整組都過期才省略，網頁也一樣，Seed 相同時數量相同。
-- **自訂 shader 不能用的**（材質顯示洋紅色，寫出原因，並分成「Unity 的 URP 也不能用」「缺少檔案」「網頁還不支援」）：Tessellation、Geometry、Built-in 管線的 Pass 與 Surface Shader、Shader Graph、3D 貼圖與貼圖陣列、用陣列當頂點或像素函式的輸入輸出，以及不認得的函式。
+- **自訂 shader 不能用的**（材質顯示洋紅色，寫出原因，並分成「Unity 的 URP 也不能用」「缺少檔案」「網頁還不支援」）：Tessellation、Geometry、Built-in 管線的 Pass 與 Surface Shader、3D 貼圖與貼圖陣列、用陣列當頂點或像素函式的輸入輸出，以及不認得的函式。
 - **自訂 shader 沒有作用的**：Stencil、UsePass、GrabPass、SV_Depth（會在材質欄位提示）；霧、陰影、附加光源與 Clear Coat 當成沒有。
 - **網頁比 Unity 寬鬆**：少引用檔案的 shader，Unity 可能編譯失敗，網頁仍然能畫。
 - **內建 Sphere、Capsule、Cylinder 的第二組 UV**：網頁用第一組代替，只影響讀取 UV2 的 shader。

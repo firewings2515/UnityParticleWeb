@@ -101,7 +101,7 @@ npm run dev
 - 外觀：Color／Size／Rotation 的 over Lifetime 與 by Speed、Texture Sheet Animation（Grid 與 Sprites）、Trails、Sub Emitters
 - Renderer：四種 Billboard、Mesh（內建網格或上傳 OBJ，最多 4 個，可設比重）、Render Alignment、Pivot、Flip、Allow Roll、Normal Direction、排序、Masking（Sprite Mask）
 - 材質：URP Particles 的 Unlit、Simple Lit、Lit；混合模式、Color Mode、Alpha Clipping、Emission（HDR）、Normal／Metallic／Specular Map、Flip-Book Blending、Soft Particles、Camera Fading、Distortion
-- 自訂 shader：上傳 `.shader`（含它引用的 `.hlsl`），欄位依 Properties 產生；多個 Pass、Shader Keywords、GPU Instancing、Custom Data、Custom Vertex Streams 與 Custom Trail Vertex Streams
+- 自訂 shader：上傳 `.shader`（含它引用的 `.hlsl`），或從 Unity 匯出 Shader Graph，欄位依 Properties 產生；多個 Pass、Shader Keywords、GPU Instancing、Custom Data、Custom Vertex Streams 與 Custom Trail Vertex Streams
 - 預覽：透視或正交相機（Size、Field of View、位置、旋轉，數值與 Unity 相同）、移動發射器、地面、方向光與環境光（只用來預覽，不會存進檔案）
 - 節點層級：父子關係、空物件、Scale 與三種 Scaling Mode。在 Hierarchy 拖曳，或用 Alt＋方向鍵調整
 - 渲染順序：Sorting Layer、Order in Layer、Sorting Priority、Sorting Fudge、離相機的距離
@@ -134,7 +134,7 @@ shader 不能用時，粒子顯示洋紅色，原因寫在材質欄位，並標�
 |---|---|
 | Unity 的 URP 也不能用 | Built-in 管線的 Pass 或 Surface Shader，Unity 裡也是洋紅色 |
 | 缺少檔案 | 少了引用的檔案。會寫出第幾層、從哪個檔案引用，以及是 Unity 專案裡就沒有、匯出時漏掉，還是特效檔裡沒有 |
-| 網頁還不支援 | Shader Graph、3D 貼圖，或 Unity 自己檔案裡的函式 |
+| 網頁還不支援 | 3D 貼圖、貼圖陣列，或 Unity 自己檔案裡的函式 |
 
 shader 會存進特效檔，也會隨「匯出 Unity」交出去；分享檔案前請確認你有權散布它。
 
@@ -159,5 +159,6 @@ shader 會存進特效檔，也會隨「匯出 Unity」交出去；分享檔案�
 - 亂數：Seed 相同時，粒子和 Unity 逐顆相同（在 6000.3 上量得）。例外是 Force over Lifetime 的 Randomize、Inherit Velocity、Color over Trail 與 Flip Z 的隨機值，以及 shader 的 VaryingRandom，只有分布相同；從內建 Cylinder、Sphere 表面發射，或頻率與強度很極端的 Noise 也是。Unity 開著 Auto Random Seed 時每次播放都換 Seed，要和錄製檔比才會相同。
 - 已與 Unity 6000.3 並排比對，剩餘差異見 [docs/BENCH.md](docs/BENCH.md)。
 - Lit 材質只有一盞方向光，沒有陰影。編輯器裡的環境光是單一顏色、沒有反射；比對頁會用錄製檔記下的環境光（天空盒、漸層等）與反射。
-- 還沒有：Shader Graph、Lights、World Collision。原因見 [docs/ROADMAP.md](docs/ROADMAP.md)。
+- Shader Graph 要從 Unity 匯出：匯出工具會帶上 Unity 產生的程式碼。直接上傳 `.shadergraph` 檔不行，網頁也不能編輯節點。
+- 還沒有：Lights、World Collision。原因見 [docs/ROADMAP.md](docs/ROADMAP.md)。
 - 內建貼圖是程式產生的替代品，不是 Unity 的素材。

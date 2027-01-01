@@ -86,6 +86,8 @@ namespace ParticleWeb
         readonly List<Transform> nodes = new List<Transform>(); readonly Dictionary<Transform, string> names = new Dictionary<Transform, string>();
         readonly Dictionary<string, string> pictures = new Dictionary<string, string>(); readonly Dictionary<Mesh, string> meshes = new Dictionary<Mesh, string>();
         readonly Dictionary<string, ShaderFile> shaders = new Dictionary<string, ShaderFile>();
+        /// <summary>By shader made in Shader Graph: the pictures that are chosen on its nodes.</summary>
+        readonly Dictionary<string, Dictionary<string, Texture>> onNodes = new Dictionary<string, Dictionary<string, Texture>>();
         /// <summary>What an included file is called on the web, by where it is on the disk.</summary>
         readonly Dictionary<string, string> files = new Dictionary<string, string>();
         Exporter(GameObject effect) { top = effect; }
@@ -491,7 +493,8 @@ namespace ParticleWeb
                 if (type == ShaderPropertyType.Color || type == ShaderPropertyType.Vector) { var v = type == ShaderPropertyType.Color ? (Vector4)m.GetColor(name) : m.GetVector(name); p.value = new[] { v.x, v.y, v.z, v.w }; }
                 else if (type == ShaderPropertyType.Texture)
                 {
-                    var t = m.GetTexture(name); var at = m.GetTextureScale(name); var by = m.GetTextureOffset(name);
+                    var t = m.GetTexture(name); if (!t && onNodes.TryGetValue(shader.name, out var chosen)) chosen.TryGetValue(name, out t);
+                    var at = m.GetTextureScale(name); var by = m.GetTextureOffset(name);
                     p.value = new[] { at.x, at.y, by.x, by.y };
                     if (t)
                     {
@@ -528,8 +531,15 @@ namespace ParticleWeb
             string path = AssetDatabase.GetAssetPath(shader);
             if (!path.EndsWith(".shader", StringComparison.OrdinalIgnoreCase) || !File.Exists(Path.GetFullPath(path)))
             {
-                bool graph = path.EndsWith("graph", StringComparison.OrdinalIgnoreCase);
-                Note("shader「" + shader.name + "」" + (graph ? "是 Shader Graph，網頁還不支援" : "是 Unity 內建或已編譯的，沒有原始碼可以匯出") + "，網頁會以洋紅色顯示。");
+                bool graph = path.EndsWith("graph", StringComparison.OrdinalIgnoreCase); string why = null;
+                if (graph && GraphSource.Text(path, out why, out var pictures) is string made)
+                {
+                    var one = shaders[shader.name] = new ShaderFile { name = shader.name }; onNodes[shader.name] = pictures;
+                    // Unity puts them into a menu of their own when it reads the graph.
+                    one.source = Includes(new Regex(@"^(\s*Shader\s*)""[^""]*""").Replace(made, x => x.Groups[1].Value + "\"" + shader.name + "\"", 1), new[] { Folder(path) }, one);
+                    return;
+                }
+                Note("shader「" + shader.name + "」" + (graph ? "是 Shader Graph，拿不到 Unity 為它產生的程式碼（" + why + "）" : "是 Unity 內建或已編譯的，沒有原始碼可以匯出") + "，網頁會以洋紅色顯示。");
                 shaders[shader.name] = new ShaderFile { name = shader.name, source = "", kind = graph ? "graph" : "none", lost = new Lost[0] };
                 return;
             }

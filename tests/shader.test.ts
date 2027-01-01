@@ -345,7 +345,7 @@ describe('What shaders include', () => {
     expect(many(1100)).toBe(1024); expect(loadProblems()[0]).toContain('1101');
   });
   it('tells whose limit it is', () => {
-    expect(said([{ name: 'Test/One', source: '', kind: 'graph' }])).toMatch(/網頁還不支援.*Shader Graph/); expect(said([{ name: 'Test/One', source: '', kind: 'none' }])).toMatch(/網頁還不支援.*拿不到原始碼/);
+    expect(said([{ name: 'Test/One', source: '', kind: 'graph' }])).toMatch(/缺少檔案.*Shader Graph.*重新匯出/); expect(said([{ name: 'Test/One', source: '', kind: 'none' }])).toMatch(/網頁還不支援.*拿不到原始碼/);
     expect(said([{ name: 'Test/One', source: shader('return 1;').replace('Pass {', 'Pass { Tags { "LightMode"="ForwardBase" }') }])).toMatch(/URP 也不能用.*ForwardBase/);
     expect(said([{ name: 'Test/One', source: shader('return 1;').replace('vertex vert', 'vertex NotThere') }])).toMatch(/網頁還不支援.*找不到頂點函式 NotThere/);
   });

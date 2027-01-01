@@ -19,6 +19,7 @@ import dissolve from './shaders/Dissolve.shader?raw';
 import face from './shaders/Face.shader?raw';
 import facePasses from './shaders/FacePasses.shader?raw';
 import language from './shaders/Language.shader?raw';
+import graph from './shaders/Graph.shader?raw';
 import instanced from './shaders/Instanced.shader?raw';
 import rim from './shaders/Rim.shader?raw';
 import passes from './shaders/Passes.shader?raw';
@@ -88,8 +89,9 @@ const STREAMS_MANY = streams.replace('Bench/Streams', 'Bench/Streams-Many').repl
 const STREAMS_PARITY = streams.replace('Bench/Streams', 'Bench/Streams-Parity').replace('i.uv0, i.uv1', 'float4(unity_WorldTransformParams.w * 0.3 + 0.5, GetOddNegativeScale() * 0.3 + 0.5, 0, 1), i.uv1');
 /** Switched off in the code instead of by a keyword. */
 const SHINE_DULL = shine.replace('Bench/Shine', 'Bench/Shine-Dull').replace('HLSLPROGRAM', 'HLSLPROGRAM\n            #define _ENVIRONMENTREFLECTIONS_OFF');
+const GRAPH_LIT = graph.replace('Bench/Graph', 'Bench/Graph-Lit').replace('GRAPH_KIND 0', 'GRAPH_KIND 1');
 const PACKED_ADD = packed.replace('Bench/Packed', 'Bench/Packed-Add').replace('multi_compile_fwdbasealpha noshadow', 'multi_compile_fwdadd');
-export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, STREAMS_MANY, STREAMS_PARITY, rim, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, expanded, EXPANDED_3, clock, packed, PACKED_ADD, sceneDepth, SHINE_DULL, aroundShader, globalShader, edges, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
+export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), streams, STREAMS_MANY, STREAMS_PARITY, rim, dissolve, cubeShader, face, facePasses, shield, language, instanced, passes, coords, classic, builtins, BUILTINS_3, expanded, EXPANDED_3, clock, packed, PACKED_ADD, sceneDepth, SHINE_DULL, aroundShader, globalShader, edges, graph, GRAPH_LIT, shine, sheetShader, UNMARKED, rampShader, blockShader, ...local.values()].map(source => ({ name: nameOf(source), source })), ...samples, ...includes];
 
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
@@ -361,6 +363,11 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   add('shader-shine-metal', G, 'UniversalFragmentPBR，金屬', [draw(shine, { _How: 0, _Metallic: 0.8, _Smoothness: 0.7 }, ball)], [1]);
   add('shader-shine-rough', G, 'UniversalFragmentPBR，粗糙、半透明、發光', [wall(), draw(shine, { _How: 0, _Smoothness: 0.1, _BaseColor: [0.3, 0.5, 0.9, 0.5], _Glow: [0.3, 0.1, 0, 1] }, all(ball, s => { s.transform.position.z = -1.2; s.main.startSize = constant(1.8); }))], [1]);
   add('shader-shine-gloss', G, 'UniversalFragmentBlinnPhong，光滑', [draw(shine, { _How: 1, _Smoothness: 0.9 }, ball)], [1]);
+
+  const nodes = (id: string, title: string, v: Values, edit: Edit = () => {}, source = graph) => add(`shader-graph-${id}`, G, `Shader Graph 產生的程式碼，${title}`, [wall(), draw(source, { _Base: { map: LETTER, st: [1.5, 1.25, 0.1, 0.2] }, _Tint: [1.6, 1, 0.7, 0.8], ...v }, all(edit, s => { s.transform.position.z = -1.2; }))], [1]);
+  nodes('map', '貼圖經過兩層子圖', { _Mode: 0 }); nodes('clamp', '節點自己的取樣器', { _Mode: 1 }); nodes('mirror', '節點自己的取樣器，Mirror', { _Mode: 4.6 }); nodes('chosen', '在節點上選的貼圖', { _Mode: 2, _Node_Texture: BUSY }); nodes('split', 'Split Texture Transform', { _Mode: 3 });
+  nodes('hash', '雜訊節點的亂數', { _Mode: 4 }); nodes('vertex', '頂點位移、自訂插值與正反面', { _Mode: 5, _Push: 0.2 }, ball); nodes('clip', 'Alpha Clip', { _Mode: 0 }, s => { s.renderer.material.keywords = ['_ALPHATEST_ON']; });
+  for (const [id, metal, smooth] of [['lit', 0, 0.5], ['lit-metal', 0.8, 0.8]] as const) nodes(id, 'Lit，法線與發光', { _Mode: 6, _Tint: [0.8, 0.5, 0.3, 1], _Metal: metal, _Smooth: smooth, _Push: 0.1 }, ball, GRAPH_LIT);
 
   for (const [id, source, name] of [['', packed, '主要 Pass'], ['-add', PACKED_ADD, '加光 Pass']] as const) for (const [on, edit] of [['', () => {}], ['-ball', ball]] as [string, Edit][])
     add(`shader-packed${id}${on}`, G, `展開後的 Surface Shader，${name}${on && '，球'}`, [draw(source, { _BumpMap: { map: BUMPS, linear: true } }, all(edit, s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Tangent', 'Color', 'UV']; }))], [1]);

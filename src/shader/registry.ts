@@ -15,7 +15,7 @@ export type Result = { ok: Translation; error?: undefined } | { ok?: undefined; 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const blameOf = (e: unknown): Blame => (e instanceof ShaderError ? e.blame : 'web');
 export const isInclude = (f: { name: string }) => /\.(?:hlsl|cginc|glslinc|cg|hlslinc|inc)$/i.test(f.name);
-const NONE = { graph: '這是 Shader Graph，網頁還讀不了它的節點', none: '這個 shader 是 Unity 內建或已編譯的，匯出時拿不到原始碼' };
+const NONE = { graph: '這是 Shader Graph，設定檔裡沒有 Unity 為它產生的程式碼；請更新匯出工具後重新匯出', none: '這個 shader 是 Unity 內建或已編譯的，匯出時拿不到原始碼' };
 /** Why a shader cannot be used, with whose limit that is. */
 export const reason = (r: { error: string; blame: Blame }) => `【${BLAMES[r.blame]}】${r.error}`;
 
@@ -25,7 +25,7 @@ export function setShaders(list: readonly ShaderFile[]) {
   const next = new Map<string, Loaded>();
   for (const f of list) {
     if (isInclude(f)) continue;
-    if (f.kind) { next.set(f.name, { source: f.source, error: NONE[f.kind], blame: 'web' }); continue; }
+    if (f.kind) { next.set(f.name, { source: f.source, error: NONE[f.kind], blame: f.kind === 'graph' ? 'file' : 'web' }); continue; }
     const old = known.get(f.name);
     if (old?.source === f.source && f.source) { next.set(f.name, old); continue; }
     try { next.set(f.name, { source: f.source, shader: parseShader(f.source) }); } catch (e) { next.set(f.name, { source: f.source, error: message(e), blame: blameOf(e) }); }
@@ -42,8 +42,26 @@ export const isCustom = (m: MaterialConfig) => !(SHADERS as readonly string[]).i
 export function propertyDefault(p: ShaderProp): MaterialProperty {
   return { name: p.name, value: isTexture(p) ? [1, 1, 0, 0] : Array.isArray(p.value) ? [...p.value] : [typeof p.value === 'number' ? p.value : 0], texture: '', linear: p.attributes.includes('Normal') || p.value === 'bump' };
 }
+/**
+ * A Shader Graph whose material may choose its surface keeps the choice and what follows from it side by side. Unity works out the latter whenever a material changes;
+ * here that is done for one that says nothing of its blending, such as a new one. Null for all others.
+ */
+function surfaceOf(m: MaterialConfig): { values: Record<string, number>; keywords: string[] } | null {
+  const props = known.get(m.shader)?.shader?.props;
+  if (!props || !['_Surface', '_SrcBlend', '_QueueControl'].every(n => props.some(p => p.name === n)) || m.properties.some(p => p.name === '_SrcBlend')) return null;
+  const at = (name: string) => m.properties.find(p => p.name === name)?.value[0] ?? Number(props.find(p => p.name === name)?.value ?? 0);
+  // Alpha, Premultiply, Additive, Multiply: factors by number, of the colour and of alpha.
+  const see = at('_Surface') > 0.5, kind = at('_Blend'), clip = at('_AlphaClip') >= 0.5, write = at('_ZWriteControl'), f = !see ? [1, 0, 1, 0] : [[5, 10, 1, 10], [1, 10, 1, 10], [5, 1, 1, 1], [2, 0, 0, 1]][kind] ?? [5, 10, 1, 10];
+  const keep = see && at('_BlendModePreserveSpecular') > 0 && kind !== 1 && kind !== 3;
+  return {
+    values: { _SrcBlend: keep ? 1 : f[0], _DstBlend: f[1], _SrcBlendAlpha: f[2], _DstBlendAlpha: f[3], _ZWrite: +(write === 1 || (write !== 2 && !see)), _AlphaToMask: +(clip && !see) },
+    keywords: [see && '_SURFACE_TYPE_TRANSPARENT', clip && '_ALPHATEST_ON', keep && '_ALPHAPREMULTIPLY_ON', see && kind === 3 && '_ALPHAMODULATE_ON'].filter(k => k !== false),
+  };
+}
+const SETTLED = new Set(['_SrcBlend', '_DstBlend', '_SrcBlendAlpha', '_DstBlendAlpha', '_ZWrite', '_AlphaToMask']);
 export function propertyOf(m: MaterialConfig, p: ShaderProp): MaterialProperty {
   const own = m.properties.find(x => x.name === p.name), first = propertyDefault(p);
+  if (!own && SETTLED.has(p.name)) { const v = surfaceOf(m)?.values[p.name]; if (v !== undefined) first.value = [v]; }
   // A place for a normal map never takes colours.
   return !own ? first : first.linear && !own.linear ? { ...own, linear: true } : own;
 }
@@ -55,7 +73,7 @@ export function propertiesOf(m: MaterialConfig): { prop: ShaderProp; at: Materia
 }
 export function keywords(m: MaterialConfig): string[] {
   const s = known.get(m.shader)?.shader;
-  return s ? [...new Set([...keywordsOf(s.props, p => propertyOf(m, p).value[0]), ...m.keywords])] : [];
+  return s ? [...new Set([...keywordsOf(s.props, p => propertyOf(m, p).value[0]), ...surfaceOf(m)?.keywords ?? [], ...m.keywords])] : [];
 }
 export function shaderResult(m: MaterialConfig): Result {
   const l = known.get(m.shader);

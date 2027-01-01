@@ -29,7 +29,8 @@ List<string> notes = ParticleWeb.Exporter.Export(gameObject, "C:/fire.json");
 - 傳回值和 Console 會列出網頁做不到的設定，檔案裡也有一份，網頁開啟時會顯示。
 - 貼圖讀的是 Unity 匯入後的結果，不是原始檔案，所以 Alpha From Gray Scale、壓縮、Max Size、sRGB、Normal Map 都和 Unity 畫面用的相同；Wrap、Filter、Mipmap 與 Aniso Level 一起帶過去，壓縮貼圖也帶每一層 Mipmap。Aniso Level 會算進匯出當下的畫質等級，所以匯出與錄製請用同一個畫質等級。
 - 自訂 shader 會連同它引用的檔案寫進 JSON（不含 Unity 自己的套件）。**檔案含有專案的 shader、貼圖和網格，請留在自己的電腦，不要放進版控。**
-- 不匯出：角色模型與動畫、腳本、Lights、World 碰撞、Material Property Block、Shader Graph、Cubemap 等 2D 以外的貼圖、第五組以後的網格 UV。
+- 不匯出：角色模型與動畫、腳本、Lights、World 碰撞、Material Property Block、3D 貼圖與貼圖陣列、第五組以後的網格 UV。
+- **Shader Graph** 會匯出 Unity 為它產生的程式碼（和 Inspector 的 View Generated Shader 相同），包含節點上選的貼圖。改過 graph 之後要重新匯出。匯回 Unity 時，專案裡有同名的 graph 就直接使用；沒有時，會寫成一個 `.shader`，不能再用節點編輯。
 - 網格的法線、切線、頂點色與第二到第四組 UV 存在特效檔裡。用舊版匯出的檔案沒有這些資料，要重新匯出，只重新錄製不夠。
 - 緊密外框的 Sprite 寫出它實際畫的矩形，Renderer 的每個 Mesh 與比重都會寫出，Transform 另外寫出 Quaternion。較舊的匯出工具沒有這三項，用到的特效要重新匯出。
 - 「粒子資料」記下每顆粒子用哪一個 Mesh。舊的錄製檔沒有記，網頁依粒子的 Seed 推算。

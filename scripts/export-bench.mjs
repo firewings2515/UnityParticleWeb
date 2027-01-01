@@ -19,7 +19,7 @@ try {
   const { loadCharacters } = await vite.ssrLoadModule('/src/bench/models.ts');
   const local = async path => { const at = new URL('../' + path, import.meta.url); if (!existsSync(at)) return null; const b = readFileSync(at); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
   await loadCharacters(local);
-  const { benchShaders, loadSamples, loadShaders } = await vite.ssrLoadModule('/src/bench/shaderCases.ts'), { setShaders } = await vite.ssrLoadModule('/src/shader/registry.ts');
+  const { benchShaders, loadSamples, loadShaders } = await vite.ssrLoadModule('/src/bench/shaderCases.ts'), { isInclude, setShaders } = await vite.ssrLoadModule('/src/shader/registry.ts');
   await loadShaders(local);
   if (process.env.BENCH_SAMPLES) await loadSamples(local);
   setShaders(benchShaders());
@@ -33,6 +33,9 @@ try {
   // Only what this run asks for: all of them at once may be longer than a string can be.
   const only = new RegExp(process.env.BENCH_ONLY || '.');
   if (!tune) cases.splice(0, cases.length, ...cases.filter(c => only.test(c.id)));
+  // Unity compiles every shader it is given, which takes far longer than drawing: none that no case uses.
+  const used = new Set(cases.flatMap(c => c.systems.flatMap(s => [s.renderer.material.shader, s.renderer.trailMaterial.shader])));
+  shaders.splice(0, shaders.length, ...shaders.filter(s => isInclude(s) || used.has(s.name)));
   const files = new Map();
   for (const c of cases) for (const s of c.systems) for (const ref of [s.renderer.material, s.renderer.trailMaterial].flatMap(m => [m.baseMap, m.emissionMap, m.normalMap, m.specularMap, ...m.properties.map(p => p.texture)]).concat(s.shape.texture, s.shape.sprite, s.textureSheetAnimation.spriteSheet, s.source.kind === 'None' ? [] : [s.source.baseMap, s.source.sprite])) {
     if (!ref) continue;

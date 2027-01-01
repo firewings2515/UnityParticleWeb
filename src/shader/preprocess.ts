@@ -17,7 +17,7 @@ export class Preprocessor {
   /** Letters read so far. Macros and files may double themselves over and over. */
   private read = 0;
 
-  constructor(private files: Map<string, string> = new Map(), private known: (path: string) => boolean = () => false) {}
+  constructor(private files: Map<string, string> = new Map(), private known: (path: string) => boolean = () => false, /** Those of Unity's own that are read all the same, by their whole path. */ private own: ReadonlyMap<string, string> = new Map()) {}
 
   private spend(n: number) { if ((this.read += n + 1) > 1e7) throw new ShaderError('巨集或 #include 展開後太長'); }
 
@@ -54,6 +54,8 @@ export class Preprocessor {
         else if (word === 'include' || word === 'include_with_pragmas') {
           const path = /["<]([^">]+)[">]/.exec(rest)?.[1] ?? rest, name = path.split(/[\\/]/).at(-1)!, text = this.files.get(name);
           // A path into Unity's packages never means a file of one's own that is called the same.
+          const stands = this.own.get(path);
+          if (stands !== undefined) { out.push(this.run(stands, [...chain, name])); continue; }
           if (this.known(path)) { this.skipped.push(path); continue; }
           if (text !== undefined) { this.found.add(name); if (!this.seen.has(name)) { if (/#\s*pragma\s+once/.test(text)) this.seen.add(name); out.push(this.run(text, [...chain, name])); } }
           else if (!this.missing.has(path)) this.missing.set(path, chain);
