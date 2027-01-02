@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultSystem, loadProblems, makeEffect, parseEffect } from '../src/core/defaults';
 import { getMesh } from '../src/core/meshes';
 import { IMAGE_REF, lookOf, withLook } from '../src/core/textureRef';
-import { hasMips } from '../src/render/textures';
+import { halved, hasMips, levelsOf } from '../src/render/textures';
 
 const PNG = 'data:image/png;base64,AAAA';
 describe('Texture settings in a reference', () => {
@@ -59,4 +59,20 @@ it('carries the Aniso Level that counts, from 1 to 16', () => {
 it('tells a PNG that brings its smaller sizes', () => {
   const png = (type: string) => `data:image/png;aniso=9;base64,${btoa(`\x89PNG\r\n\x1a\n\0\0\0\rIHDR${'\0'.repeat(17)}\0\0\0\0${type}\0\0\0\0\0\0\0\0`)}`;
   expect(hasMips(png('miPs'))).toBe(true); expect(hasMips(png('IDAT'))).toBe(false); expect(hasMips('builtin:Ring')).toBe(false); expect(hasMips(PNG)).toBe(false);
+});
+it('halves plain numbers as Unity does: halves go up, and each size comes from what the one before it was ahead of rounding', () => {
+  // 1, 2, 1, 2 is 1.5 and shows as 2; four of those are 1.5 again, where rounded ones would make 2 of 1.5 and 1.25.
+  const red = [1, 2, 1, 1, 1, 2, 1, 2, 0, 0, 1, 1, 0, 1, 1, 1], all = halved(Uint8Array.from(red.flatMap(r => [r, 255, 0, 10])), 4, 4);
+  expect(all.map(l => [l.width, l.height])).toEqual([[4, 4], [2, 2], [1, 1]]);
+  expect([...all[1].data].filter((_, i) => i % 4 === 0)).toEqual([2, 1, 0, 1]);
+  // (1.5 + 1.25 + 0.25 + 1) / 4 = 1
+  expect([...all[2].data]).toEqual([1, 255, 0, 10]);
+  expect(halved(new Uint8Array(16).fill(7), 4, 1).map(l => [l.width, l.height, l.data[0]])).toEqual([[4, 1, 7], [2, 1, 7], [1, 1, 7]]);
+});
+it('finds every level of a packed texture, where nothing is smaller than a block', () => {
+  const bytes = (w: number, h: number) => Math.ceil(w / 4) * Math.ceil(h / 4) * 16, size = bytes(8, 4) + bytes(4, 2) + bytes(2, 1) + bytes(1, 1);
+  const sides = levelsOf(Uint8Array.from({ length: size * 6 }, (_, i) => Math.floor(i / size)), 8, 4, 16, 6, 4);
+  expect(sides.map(s => s.map(l => l.data.length))).toEqual(Array(6).fill([32, 16, 16, 16])); expect(sides.map(s => s[3].data[0])).toEqual([0, 1, 2, 3, 4, 5]);
+  expect(sides[0].map(l => [l.width, l.height])).toEqual([[8, 4], [4, 2], [2, 1], [1, 1]]);
+  expect(() => levelsOf(new Uint8Array(size), 8, 4, 16, 6, 4)).toThrow();
 });

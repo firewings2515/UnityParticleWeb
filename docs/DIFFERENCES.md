@@ -25,7 +25,7 @@
 - **`weather/storm`（未通過）**：原特效 300 格，單張 4096 貼圖放不下，做成粒子系統時只保留 144 格。用同一張貼圖時，Unity 與網頁一致。
 - **Alpha Clipping 的邊緣**：最大差 83/255，約 1.6% 像素。推測是 Unity 在 MSAA 下使用 alpha-to-coverage，網頁沒有做，未證實。
 - **爆炸類 prefab**：平均差 < 0.2/255，但約 0.2% 像素差異較大，和貼圖重排、抽格有關。
-- **各向異性過濾加上壓縮貼圖**：顯示卡對 BC 格式的層與層之間有自己的捷徑，網頁用的是解開後的貼圖，所以可能用到不同的混合。刻意畫滿細紋的測試圖，正面看時有 26% 像素超過 8/255（`shader-packing-near-forced-dxt`，只在 `?trip` 比對），斜看與縮小時不到 2%；沒有壓縮時最多差 10/255。結果可能隨顯示卡不同，只在一張 AMD 上測過。
+- **各向異性過濾依顯示卡不同**：在 AMD Radeon VII 上，兩級 Mipmap 之間的過渡在瀏覽器比在 Unity 窄，Unity 用 D3D11 或 D3D12 都一樣。平常看不出來；每一級顏色都不同的測試圖有 10% 到 38% 像素超過 8/255（`shader-levels-*-forced-baked`，只在 `?trip` 比對），細紋的 Cubemap 2.4%（`shader-cube-aniso-*`），法線貼圖加上沒有 Mipmap 的 Cubemap 7% 到 11%（`shader-packing-bumps-flat-forced*`），細紋的壓縮貼圖 26%（`shader-packing-near-forced-dxt`）。兩邊都改用微軟的軟體繪圖器 WARP 時，這些案例全部一致，所以不是資料或 shader 的差異。沒有在 Intel 與 NVIDIA 上量過。
 - **貼圖的 mipMapBias、Mipmap Streaming 與畫質的 Global Mipmap Limit**：匯出工具沒有處理。
 - **Prewarm 加 Start Delay**：用腳本同時設定時，Unity 6 在實測的 300 格內完全不發射。網頁忽略 Start Delay 並正常預熱，匯入工具也把它設成 0，所以結果一致。
 - **錄製「粒子資料」會改變 Unity 的一個值**：錄製要用 `GetParticles`，Unity 之後會把非 Mesh 粒子的 MeshAxisOfRotation 從 (0,0,1) 改成 (0,1,0)。只影響讀取這個值的 shader；回放使用錄下的值，畫面仍然一致，但模擬模式會不同（`stream-axis` 差 13%）。要比對這種 shader 的模擬模式，錄製時請取消「粒子資料」。

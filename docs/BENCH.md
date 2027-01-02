@@ -2,7 +2,7 @@
 
 同一份特效設定、同一個相機、同一個時間點，分別由真正的 Unity 和網頁渲染，再比對畫面與每顆粒子的數值。
 
-目前結果（2027-01-01，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**2543 個案例中 2531 個一致**，其餘 12 個見 [DIFFERENCES.md](DIFFERENCES.md)。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過（網格頂點資料與邊緣光的八百多個案例另用 `UNITY_ARGS=-force-d3d11` 比對過 D3D11），2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
+目前結果（2027-01-01，Unity **6000.3.31f1**、URP 17.3、Linear、HDR、4x MSAA、D3D12）：**2583 個案例中 2566 個一致**，其餘 17 個見 [DIFFERENCES.md](DIFFERENCES.md)，其中 5 個是 AMD 顯示卡上的各向異性過濾，兩邊都用 WARP 時一致。最初 94 個案例也在 Unity 2022.3.62f1（D3D11）跑過，粒子數值與 Unity 6 完全相同；之後新增的只在 Unity 6 比對過（網格頂點資料與邊緣光的八百多個案例另用 `UNITY_ARGS=-force-d3d11` 比對過 D3D11），2022.3 只確認匯入工具能正常建立 prefab。Unity 端的特效由 `unity-package/` 的匯入工具產生 prefab，所以比對的就是實際匯出的結果。
 
 ## 執行
 
@@ -21,6 +21,15 @@ npm run bench:unity
 
 有 Prewarm 或 Simulation Speed 不是 1 的案例在 Unity 的 Play 模式裡執行，其他案例用 `ParticleSystem.Simulate()`。兩者的粒子數值比對過，只有 Prewarm 和高速（10 倍）時不同，以 Play 模式為準。
 
+`npm run bench:web -- <案例>` 不開視窗就跑完網頁端的比對，印出不一致的案例；加 `--trip` 用匯出的檔案。需要先啟動開發伺服器，網址不是 5173 時設定 `WEB_URL`。
+
+差異可能來自顯示卡時，讓兩邊都用微軟的軟體繪圖器 WARP 再比一次。這樣就一致的話，不是程式的問題：
+
+```powershell
+$env:UNITY_ARGS='-force-driver-type-warp'; npm run bench:unity -- '^shader-cube'; $env:UNITY_ARGS=''
+npm run bench:web -- --warp '^shader-cube'
+```
+
 `npm run check:package` 不啟動 Unity，用電腦上每個版本的編譯器編譯 `unity-package`，避免用到舊版沒有的 API。
 
 `npm run bench:unity -- --record <案例>` 改為測試 `unity-package` 的錄製工具，結果在 `unity-bench/Bench/record/`，用 `compare.html` 載入。實測時，沒有亂數的案例在 Play 模式無失真錄製下，熱圖是 0.0%，每層粒子數也相同。
@@ -32,7 +41,7 @@ npm run bench:unity -- --trip .
 npm run bench:trip
 ```
 
-第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 2448 個案例有 2436 個一致；另外 12 個裡，11 個直接用原設定畫也不一致，1 個是 `shader-packing-near-forced-dxt`。
+第一行把每個案例在 Unity 建成 prefab，再用 `unity-package` 的匯出工具存回 JSON（`unity-bench/Bench/trip/`）；第二行逐欄比對設定。接著開 `/bench.html?trip`，用匯出的檔案畫圖，和同一份 Unity 結果比，標準不變。角色（Skinned Mesh、動畫）不匯出，其餘 2518 個案例有 2496 個一致；另外 22 個裡，11 個是直接用原設定畫也不一致的舊案例，11 個是強制各向異性過濾的貼圖案例，兩邊都用 WARP 時一致。
 
 ## 逐步比對粒子數
 

@@ -89,7 +89,8 @@ Trails 的 Die with Particles 關閉時：
 | Apply Active Color Space | 開啟（預設）時，粒子顏色先從 sRGB 轉成 Linear 再交給 shader；關閉時原樣交給 shader，所以較亮。粒子、Mesh 與拖尾都受影響，Custom Data 的 Color 不受影響 |
 | 貼圖 | 匯入預設值是 Repeat、Bilinear（mipmap 之間不內插）。Wrap U／V、Filter、Mipmap、Aniso Level 可以改，寫在貼圖的 `data:` 網址裡，例如 `data:image/png;wrapu=clamp;filter=point;mips=0;base64,…` |
 | 各向異性過濾 | 專案畫質（Quality > Anisotropic Textures）設為 Forced On 時，每張貼圖至少是 9，更高的保留；Point 不受影響（`shader-aniso-*`）。這是新專案最高畫質等級的預設，匯出工具寫出實際生效的等級，例如 `;aniso=9` |
-| 縮小版（Mipmap） | 壓縮貼圖的每一層各自壓縮，和拿最大的一層再縮小不同。匯出工具把每一層都帶過來，放在 PNG 檔頭後的 `miPs` 區塊，其他程式會略過。沒有壓縮、而且用預設方式產生的貼圖不帶（`shader-packing-*`） |
+| 縮小版（Mipmap） | 沒有壓縮的顏色貼圖由瀏覽器縮小。數值貼圖（法線、遮罩）照 Unity 的規則縮小：取四點平均、剛好 .5 進位、下一級從進位前的值算起；反射會放大誤差，縮小版差 1/255 就能讓小網格上的反射有 31% 像素不同（`shader-cube-tiny-*`）。匯入設定特殊、由程式產生或邊長不是 2 的次方時，匯出工具把每一級放在 PNG 檔頭後的 `miPs` 區塊，其他程式會略過（`shader-levels-*`） |
+| 壓縮貼圖 | DXT1、DXT5、BC4、BC5、BC6H、BC7 的壓縮區塊原樣放在 `bcTx` 區塊，由顯示卡解開。不能先解開：解 DXT5 的精度依硬體不同，AMD 是 8 位元，WARP 更細，先轉成 8 位元的 PNG 時，小網格上經過法線貼圖的反射在 WARP 有 20% 像素不同（`shader-packing-bumps-*-dxt`）。瀏覽器不支援時改用 PNG，所以其他程式也能開 |
 
 ## URP 材質
 

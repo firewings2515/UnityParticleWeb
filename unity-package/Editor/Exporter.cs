@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -675,11 +676,11 @@ namespace ParticleWeb
             finally { if (level > 0) t.filterMode = filter; GL.sRGBWrite = write; RenderTexture.active = active; RenderTexture.ReleaseTemporary(rt); }
         }
 
-        /// <summary>Whether the smaller sizes are not what comes of halving the largest: packing changes each of them by itself, and an importer has other ways to make them.</summary>
+        /// <summary>Whether the smaller sizes are not what comes of halving the largest: packing changes each of them by itself, an importer has other ways to make them, and a script may have painted them.</summary>
         static bool OwnMips(Texture2D t)
         {
             if (GraphicsFormatUtility.IsCompressedFormat(t.graphicsFormat)) return true;
-            return AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(t)) is TextureImporter how && (how.mipmapFilter != TextureImporterMipFilter.BoxFilter || how.fadeout || how.mipMapsPreserveCoverage);
+            return !(AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(t)) is TextureImporter how) || (how.mipmapFilter != TextureImporterMipFilter.BoxFilter || how.fadeout || how.mipMapsPreserveCoverage);
         }
 
         /// <summary>All smaller sizes side by side, along the upper edge.</summary>
@@ -700,18 +701,71 @@ namespace ParticleWeb
         }
 
         /// <summary>A PNG with another one in a chunk of its own behind the header, which programs that do not know it skip.</summary>
-        static byte[] With(byte[] png, byte[] inside)
+        static byte[] With(byte[] png, byte[] inside, string name = "miPs")
         {
             const int Header = 33;
             var chunk = new byte[inside.Length + 12];
             void Put(int at, uint v) { for (int i = 0; i < 4; i++) chunk[at + i] = (byte)(v >> (24 - 8 * i)); }
             Put(0, (uint)inside.Length);
-            Encoding.ASCII.GetBytes("miPs").CopyTo(chunk, 4);
+            Encoding.ASCII.GetBytes(name).CopyTo(chunk, 4);
             inside.CopyTo(chunk, 8);
             uint crc = 0xffffffff;
             for (int i = 4; i < inside.Length + 8; i++) { crc ^= chunk[i]; for (int k = 0; k < 8; k++) crc = (crc & 1) != 0 ? crc >> 1 ^ 0xedb88320 : crc >> 1; }
             Put(inside.Length + 8, ~crc);
             return png.Take(Header).Concat(chunk).Concat(png.Skip(Header)).ToArray();
+        }
+
+        static readonly Dictionary<TextureFormat, byte> Packings = new Dictionary<TextureFormat, byte> { { TextureFormat.DXT1, 1 }, { TextureFormat.DXT1Crunched, 1 }, { TextureFormat.DXT5, 3 }, { TextureFormat.DXT5Crunched, 3 }, { TextureFormat.BC4, 4 }, { TextureFormat.BC5, 5 }, { TextureFormat.BC6H, 6 }, { TextureFormat.BC7, 7 } };
+        const string Unpack = @"Shader ""Hidden/ParticleWeb/Blocks"" { SubShader { Pass { Cull Off ZWrite Off ZTest Always
+HLSLPROGRAM
+#pragma target 4.5
+#pragma vertex vert
+#pragma fragment frag
+Texture2D<uint4> _Blocks; float _Words;
+float4 vert(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0.5, 1); }
+float4 frag(float4 p : SV_Position) : SV_Target { uint n = (uint)_Words; uint2 q = (uint2)p.xy; uint v = _Blocks.Load(int3(q.x / n, q.y, 0))[q.x % n]; return float4(v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24) / 255.0; }
+ENDHLSL } } }";
+        /// <summary>
+        /// The blocks of a packed texture as they are, or null. What comes out of them depends on the graphics card: some keep more than 8 bits, and some blend levels in their own way.
+        /// First the packing, the number of sides and that of levels, then side by side and level by level, deflated.
+        /// </summary>
+        byte[] Blocks(Texture t, TextureFormat format, string kind)
+        {
+            if (!Packings.TryGetValue(format, out byte packing) || (t.width | t.height) % 4 != 0 || SystemInfo.graphicsShaderLevel < 45 || (SystemInfo.copyTextureSupport & CopyTextureSupport.DifferentTypes) == 0) return null;
+            if (packing != 6 && GraphicsFormatUtility.IsSRGBFormat(t.graphicsFormat) != (kind == "")) return null;
+            int words = packing == 1 || packing == 4 ? 2 : 4, sides = t is Cubemap ? 6 : 1;
+            var active = RenderTexture.active; var shader = ShaderUtil.CreateShaderAsset(Unpack, false); var mat = new Material(shader);
+            try
+            {
+                using (var all = new MemoryStream())
+                {
+                    all.WriteByte(packing); all.WriteByte((byte)sides); all.WriteByte((byte)t.mipmapCount);
+                    using (var small = new DeflateStream(all, global::System.IO.Compression.CompressionLevel.Optimal, true))
+                        for (int side = 0; side < sides; side++) for (int k = 0; k < t.mipmapCount; k++)
+                        {
+                            int w = Mathf.Max(1, t.width >> k), h = Mathf.Max(1, t.height >> k), wide = (w + 3) / 4, high = (h + 3) / 4;
+                            // A block is as large as one of these pixels.
+                            var raw = new RenderTexture(wide, high, 0, words == 4 ? GraphicsFormat.R32G32B32A32_UInt : GraphicsFormat.R32G32_UInt);
+                            var bytes = new RenderTexture(wide * words, high, 0, GraphicsFormat.R8G8B8A8_UNorm);
+                            var copy = new Texture2D(wide * words, high, TextureFormat.RGBA32, false, true);
+                            try
+                            {
+                                if (!raw.Create() || !bytes.Create()) return null;
+                                Graphics.CopyTexture(t, side, k, 0, 0, w, h, raw, 0, 0, 0, 0);
+                                mat.SetTexture("_Blocks", raw); mat.SetFloat("_Words", words);
+                                RenderTexture.active = bytes;
+                                if (!mat.SetPass(0)) return null;
+                                Graphics.DrawProceduralNow(MeshTopology.Triangles, 3);
+                                copy.ReadPixels(new Rect(0, 0, wide * words, high), 0, 0);
+                                var row = copy.GetRawTextureData();
+                                small.Write(row, 0, row.Length);
+                            }
+                            finally { RenderTexture.active = active; foreach (var o in new UnityEngine.Object[] { raw, bytes, copy }) UnityEngine.Object.DestroyImmediate(o); }
+                        }
+                    return all.ToArray();
+                }
+            }
+            finally { RenderTexture.active = active; UnityEngine.Object.DestroyImmediate(mat); UnityEngine.Object.DestroyImmediate(shader); }
         }
 
         /// <summary>The Aniso Level that counts. The quality level of the project may switch it off, or force it: then every texture gets at least 9 (measured).</summary>
@@ -731,7 +785,8 @@ namespace ParticleWeb
             if (!(t is Texture2D flat)) { Note("貼圖「" + t.name + "」是 " + t.GetType().Name + "，網頁只支援 2D 貼圖與 Cubemap。"); return ""; }
             string key = t.GetInstanceID() + kind + part;
             if (pictures.TryGetValue(key, out var known)) return known;
-            if (GraphicsFormatUtility.IsHDRFormat(t.graphicsFormat)) Note("貼圖「" + t.name + "」是 HDR，超過 1 的亮度會被截掉。");
+            var blocks = part == null ? Blocks(flat, flat.format, kind) : null;
+            if (blocks == null && GraphicsFormatUtility.IsHDRFormat(t.graphicsFormat)) Note("貼圖「" + t.name + "」是 HDR，超過 1 的亮度會被截掉。");
             var from = part ?? new RectInt(0, 0, t.width, t.height);
             var filter = t.filterMode;
             Texture2D copy = null, smaller = null;
@@ -744,9 +799,10 @@ namespace ParticleWeb
                 if (t.wrapModeV != TextureWrapMode.Repeat) look.Append(";wrapv=" + t.wrapModeV.ToString().ToLowerInvariant());
                 if (filter != FilterMode.Bilinear) look.Append(";filter=" + filter.ToString().ToLowerInvariant());
                 if (flat.mipmapCount <= 1) look.Append(";mips=0");
-                if (part == null && filter != FilterMode.Point && flat.mipmapCount > 1 && OwnMips(flat)) smaller = Smaller(flat, kind);
+                // The web halves plain numbers as Unity does, but only where that goes without a rest.
+                if (blocks == null && part == null && filter != FilterMode.Point && flat.mipmapCount > 1 && (OwnMips(flat) || kind != "" && !(Mathf.IsPowerOfTwo(t.width) && Mathf.IsPowerOfTwo(t.height)))) smaller = Smaller(flat, kind);
                 if (Aniso(t) > 1) look.Append(";aniso=" + Aniso(t));
-                return pictures[key] = look + ";base64," + Convert.ToBase64String(smaller ? With(copy.EncodeToPNG(), smaller.EncodeToPNG()) : copy.EncodeToPNG());
+                return pictures[key] = look + ";base64," + Convert.ToBase64String(blocks != null ? With(copy.EncodeToPNG(), blocks, "bcTx") : smaller ? With(copy.EncodeToPNG(), smaller.EncodeToPNG()) : copy.EncodeToPNG());
             }
             finally { UnityEngine.Object.DestroyImmediate(copy); UnityEngine.Object.DestroyImmediate(smaller); }
         }
@@ -756,11 +812,15 @@ namespace ParticleWeb
         {
             string key = t.GetInstanceID() + kind;
             if (pictures.TryGetValue(key, out var known)) return known;
-            if (GraphicsFormatUtility.IsHDRFormat(t.graphicsFormat)) Note("Cubemap「" + t.name + "」是 HDR，超過 1 的亮度會被截掉。");
+            var blocks = Blocks(t, t.format, kind);
+            if (blocks == null && GraphicsFormatUtility.IsHDRFormat(t.graphicsFormat)) Note("Cubemap「" + t.name + "」是 HDR，超過 1 的亮度會被截掉。");
             int n = t.width; bool colours = kind == "";
             var side = new Texture2D(n, n, t.format, t.mipmapCount, !GraphicsFormatUtility.IsSRGBFormat(t.graphicsFormat));
-            var rt = RenderTexture.GetTemporary(n, n, 0, RenderTextureFormat.ARGB32, colours ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
             var row = new Texture2D(n * 6, n, TextureFormat.RGBA32, false, !colours);
+            // The smaller levels always come along: whoever made the cube may have blurred them more with each level, which halving does not.
+            int wide = 0; for (int k = 1; k < t.mipmapCount; k++) wide += Mathf.Max(1, n >> k) * 6;
+            var smaller = wide > 0 && blocks == null ? new Texture2D(wide, Mathf.Max(1, n >> 1), TextureFormat.RGBA32, false, !colours) : null;
+            if (smaller) smaller.SetPixels32(new Color32[smaller.width * smaller.height]);
             var active = RenderTexture.active; bool write = GL.sRGBWrite;
             try
             {
@@ -769,15 +829,22 @@ namespace ParticleWeb
                 for (int i = 0; i < 6; i++)
                 {
                     for (int k = 0; k < t.mipmapCount; k++) Graphics.CopyTexture(t, i, k, side, 0, k);
-                    // A side begins at its top, a flat texture at its bottom.
-                    Graphics.Blit(side, rt, new Vector2(1, -1), new Vector2(0, 1));
-                    RenderTexture.active = rt;
-                    row.ReadPixels(new Rect(0, 0, n, n), n * i, 0);
+                    for (int k = 0, x = 0; k < t.mipmapCount; k++)
+                    {
+                        int size = Mathf.Max(1, n >> k);
+                        var rt = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32, colours ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
+                        // A side begins at its top, a flat texture at its bottom. Drawn at its own size, each level is the one that gets read.
+                        Graphics.Blit(side, rt, new Vector2(1, -1), new Vector2(0, 1));
+                        RenderTexture.active = rt;
+                        if (k == 0) row.ReadPixels(new Rect(0, 0, n, n), n * i, 0);
+                        else if (smaller) { smaller.ReadPixels(new Rect(0, 0, size, size), x + size * i, smaller.height - size); x += size * 6; }
+                        RenderTexture.active = active; RenderTexture.ReleaseTemporary(rt);
+                    }
                 }
-                var look = "data:image/png" + (t.filterMode == FilterMode.Bilinear ? "" : ";filter=" + t.filterMode.ToString().ToLowerInvariant()) + (t.mipmapCount <= 1 ? ";mips=0" : "") + ";cube=1";
-                return pictures[key] = look + ";base64," + Convert.ToBase64String(row.EncodeToPNG());
+                var look = "data:image/png" + (t.filterMode == FilterMode.Bilinear ? "" : ";filter=" + t.filterMode.ToString().ToLowerInvariant()) + (t.mipmapCount <= 1 ? ";mips=0" : "") + (Aniso(t) > 1 ? ";aniso=" + Aniso(t) : "") + ";cube=1";
+                return pictures[key] = look + ";base64," + Convert.ToBase64String(blocks != null ? With(row.EncodeToPNG(), blocks, "bcTx") : smaller ? With(row.EncodeToPNG(), smaller.EncodeToPNG()) : row.EncodeToPNG());
             }
-            finally { GL.sRGBWrite = write; RenderTexture.active = active; RenderTexture.ReleaseTemporary(rt); UnityEngine.Object.DestroyImmediate(side); UnityEngine.Object.DestroyImmediate(row); }
+            finally { GL.sRGBWrite = write; RenderTexture.active = active; UnityEngine.Object.DestroyImmediate(side); UnityEngine.Object.DestroyImmediate(row); UnityEngine.Object.DestroyImmediate(smaller); }
         }
 
         static readonly string[] Builtin = { "Cube", "Sphere", "Capsule", "Cylinder", "Quad", "Plane" };

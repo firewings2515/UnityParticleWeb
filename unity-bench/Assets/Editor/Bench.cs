@@ -323,6 +323,7 @@ public static class Bench
     {
         bool forced = c.id.Contains("-forced"), packed = c.id.EndsWith("-dxt"), packing = c.id.StartsWith("shader-packing-");
         QualitySettings.anisotropicFiltering = forced ? AnisotropicFiltering.ForceEnable : AnisotropicFiltering.Enable;
+        if (c.id.StartsWith("shader-levels-")) foreach (var m in top.GetComponentsInChildren<ParticleSystemRenderer>(true).Select(r => r.sharedMaterial).Where(m => m)) foreach (var name in m.GetTexturePropertyNames()) if (m.GetTexture(name) is Texture t) m.SetTexture(name, Painted(t, c.id));
         if (!forced && !packing) return;
         foreach (var t in top.GetComponentsInChildren<ParticleSystemRenderer>(true).Where(r => r.sharedMaterial).SelectMany(r => r.sharedMaterial.GetTexturePropertyNames().Select(r.sharedMaterial.GetTexture)).Where(t => t).Distinct())
         {
@@ -330,6 +331,24 @@ public static class Bench
             if (packing && AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(t)) is TextureImporter how) { how.textureCompression = packed ? TextureImporterCompression.Compressed : TextureImporterCompression.Uncompressed; how.anisoLevel = 1; how.SaveAndReimport(); }
             if (forced) t.anisoLevel = 1;
         }
+    }
+    /// <summary>A texture made by a script: every level has a colour of its own, and in a cube every side has too.</summary>
+    static Texture Painted(Texture t, string id)
+    {
+        Color At(int side, int level, float u, float v) => new Color(0.15f + 0.13f * level, side / 5f * (0.4f + 0.6f * u), (level % 2 == 0 ? 0.8f : 0.3f) * (0.4f + 0.6f * v));
+        Color[] Paint(int side, int level, int n) => Enumerable.Range(0, n * n).Select(i => At(side, level, (i % n + 0.5f) / n, (i / n + 0.5f) / n)).ToArray();
+        var format = id.Contains("-packed") ? TextureFormat.DXT1 : id.Contains("-bright") ? TextureFormat.BC6H : TextureFormat.RGBA32; var filter = id.Contains("-point") ? FilterMode.Point : FilterMode.Bilinear;
+        if (!(t is Cubemap)) { var flat = new Texture2D(64, 64, TextureFormat.RGBA32, true) { name = "Painted", filterMode = filter, anisoLevel = 1 }; for (int k = 0; k < 7; k++) flat.SetPixels(Paint(3, k, 64 >> k), k); flat.Apply(false); return flat; }
+        var cube = new Cubemap(64, format, true) { name = "Painted", filterMode = filter, anisoLevel = 1 };
+        for (int side = 0; side < 6; side++)
+        {
+            bool bright = format == TextureFormat.BC6H; var one = new Texture2D(64, 64, bright ? TextureFormat.RGBAHalf : TextureFormat.RGBA32, true);
+            for (int k = 0; k < 7; k++) one.SetPixels(Paint(side, k, 64 >> k).Select(v => bright ? v * 1.6f : v).ToArray(), k);
+            one.Apply(false);
+            if (format != TextureFormat.RGBA32) EditorUtility.CompressTexture(one, format, TextureCompressionQuality.Normal);
+            for (int k = 0; k < 7; k++) Graphics.CopyTexture(one, 0, k, cube, side, k);
+        }
+        return cube;
     }
     static void Seal(Case c, GameObject top)
     {

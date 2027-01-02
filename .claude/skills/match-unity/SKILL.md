@@ -21,6 +21,7 @@ Unity 的規則常和直覺或文件不同，所以先量再寫。已經量過�
 |---|---|
 | 沒弄壞其他東西 | `npm test`、`npm run typecheck` |
 | Unity 工具在各版本都能編譯（不啟動 Unity） | `npm run check:package` |
+| 不開視窗跑 `/bench.html`；分辨是不是顯示卡造成的 | `npm run bench:web -- 正規式`；兩邊都用 WARP，見 [docs/BENCH.md](../../../docs/BENCH.md) |
 | 匯出到 Unity 再讀回來 | `npm run bench:unity -- --trip 正規式`，再 `npm run bench:trip` 與 `/bench.html?trip` |
 | 每一步的粒子數與逐顆數值 | [docs/BENCH.md](../../../docs/BENCH.md) 的「逐步比對粒子數」 |
 | 速度 | `npm run bench:speed -- <比較的版本>` |

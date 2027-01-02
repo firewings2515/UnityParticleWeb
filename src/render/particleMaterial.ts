@@ -6,7 +6,7 @@ import type { Space } from '../core/hierarchy';
 import { turnScale, type Quat } from '../core/math';
 import { getMesh, meshesOf, meshSize } from '../core/meshes';
 import { sceneUniforms } from './scenePass';
-import { getTexture } from './textures';
+import { getTexture, hasBlocks } from './textures';
 import { sheetSize, spriteTable } from './spriteTable';
 
 // Written from Unity's public URP "Particles Unlit" documentation and from
@@ -263,6 +263,8 @@ uniform int uLit; // 0 no, 1 Simple Lit, 2 Lit
 uniform bool uSoftOn, uFadeOn, uDistort, uHasNormal, uHasSpecular, uHighlights, uPreserve;
 uniform vec2 uSoft, uFade, uDistortion; // near and far; strength and blend
 uniform float uNormalScale, uMetallic, uSmoothness;
+/** Unity packs x into alpha. */
+uniform bool uPacked;
 uniform vec3 uSpecularColor;
 uniform sampler2D uNormalMap, uSpecularMap, uSceneDepth, uSceneColor;
 uniform vec2 uScreen, uNearFar;
@@ -357,7 +359,7 @@ void main() {
   if (uClip && c.a < uCutoff) discard;
   if (uModulate) c.rgb = mix(vec3(1.0), c.rgb, c.a);
   vec3 bump = vec3(0.0, 0.0, 1.0);
-  if (uHasNormal) { bump.xy = sampleSheet(uNormalMap).xy * 2.0 - 1.0; bump.z = sqrt(1.0 - clamp(dot(bump.xy, bump.xy), 0.0, 1.0)); if (uLit == 2) bump.xy *= uNormalScale; }
+  if (uHasNormal) { vec4 packed_ = sampleSheet(uNormalMap); bump.xy = vec2(packed_.x * (uPacked ? packed_.w : 1.0), packed_.y) * 2.0 - 1.0; bump.z = sqrt(1.0 - clamp(dot(bump.xy, bump.xy), 0.0, 1.0)); if (uLit == 2) bump.xy *= uNormalScale; }
   float fade = 1.0;
   vec2 screen = gl_FragCoord.xy / uScreen;
   if (uSoftOn) {
@@ -398,7 +400,7 @@ export function createParticleMaterial(trail = false): THREE.ShaderMaterial {
       uModulate: { value: false }, uOpaque: { value: false },
       uFlat: { value: 1 }, uLit: { value: 0 }, uSoftOn: { value: false }, uFadeOn: { value: false }, uDistort: { value: false }, uHasNormal: { value: false }, uHasSpecular: { value: false }, uHighlights: { value: true }, uPreserve: { value: false },
       uSoft: { value: new THREE.Vector2() }, uFade: { value: new THREE.Vector2() }, uDistortion: { value: new THREE.Vector2() }, uNormalScale: { value: 1 }, uMetallic: { value: 0 }, uSmoothness: { value: 0.5 },
-      uSpecularColor: { value: new THREE.Vector3(1, 1, 1) }, uNormalMap: { value: null }, uSpecularMap: { value: null }, ...sceneUniforms,
+      uSpecularColor: { value: new THREE.Vector3(1, 1, 1) }, uNormalMap: { value: null }, uPacked: { value: false }, uSpecularMap: { value: null }, ...sceneUniforms,
       uSprite: { value: false }, uHueShift: { value: 0 }, uIntensity: { value: 1 },
     },
     blending: THREE.CustomBlending,
@@ -469,7 +471,7 @@ export function syncMaterial(mat: THREE.ShaderMaterial, m: MaterialConfig, sheet
   u.uSoftOn.value = scene && m.softParticles; u.uFadeOn.value = scene && m.cameraFading; u.uDistort.value = scene && m.distortion;
   u.uSoft.value.set(m.softNear, m.softFar); u.uFade.value.set(m.cameraNear, m.cameraFar); u.uDistortion.value.set(m.distortionStrength, m.distortionBlend);
   mat.userData.needsScene = u.uSoftOn.value || u.uDistort.value;
-  u.uHasNormal.value = !!m.normalMap && (lit > 0 || u.uDistort.value); u.uNormalMap.value = getTexture(m.normalMap, true); u.uNormalScale.value = m.normalScale;
+  u.uHasNormal.value = !!m.normalMap && (lit > 0 || u.uDistort.value); u.uNormalMap.value = getTexture(m.normalMap, true); u.uPacked.value = hasBlocks(m.normalMap); u.uNormalScale.value = m.normalScale;
   u.uHasSpecular.value = !!m.specularMap && lit > 0; u.uSpecularMap.value = getTexture(m.specularMap, true);
   color.setRGB(m.specularColor.r, m.specularColor.g, m.specularColor.b, THREE.SRGBColorSpace);
   u.uSpecularColor.value.set(color.r, color.g, color.b);

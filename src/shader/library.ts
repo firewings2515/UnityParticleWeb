@@ -285,7 +285,7 @@ float3 SHEvalLinearL2(float4 n) { float4 b = n.xyzz * n.yzzx; return float3(dot(
 float3 SampleSH(float3 n) { return SHEvalLinearL0L1(float4(n, 1.0)) + SHEvalLinearL2(float4(n, 1.0)); }
 float3 LightingLambert(float3 c, float3 l, float3 n) { return c * saturate(dot(n, l)); }
 
-float3 UnpackNormal(float4 c) { float3 n; n.xy = c.xy * 2.0 - 1.0; n.z = max(1.0e-16, sqrt(1.0 - saturate(dot(n.xy, n.xy)))); return n; }
+float3 UnpackNormal(float4 c) { float3 n; n.xy = float2(c.x * c.w, c.y) * 2.0 - 1.0; n.z = max(1.0e-16, sqrt(1.0 - saturate(dot(n.xy, n.xy)))); return n; }
 float3 UnpackNormalRGB(float4 c, float s = 1.0) { float3 n = c.rgb * 2.0 - 1.0; n.xy *= s; return n; }
 float3 UnpackNormalScale(float4 c, float s) { float3 n = UnpackNormal(c); n.xy *= s; return n; }
 float3 UnpackNormalmapRGorAG(float4 c, float s = 1.0) { return UnpackNormalScale(c, s); }

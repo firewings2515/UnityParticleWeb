@@ -111,24 +111,98 @@ interface Shown { complete?: boolean; width?: number }
 /** The sides of a cube from the picture that holds them in a row. Until that is read there are none, which shows as black. */
 function cubeOf(ref: string): THREE.CubeTexture {
   const tex = new THREE.CubeTexture();
-  fetch(ref).then(r => r.blob()).then(async blob => {
-    const how = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } as const, all = await createImageBitmap(blob, how), n = all.height;
+  const own = lookOf(ref).mips && hasMips(ref);
+  fetch(ref).then(r => r.arrayBuffer()).then(async bytes => {
+    const how = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } as const, read = (part: ArrayBuffer) => createImageBitmap(new Blob([part]), how), all = await read(bytes), n = all.height;
     if (all.width !== n * 6) throw new Error(`Cubemap 要六個面橫排成一張（寬是高的 6 倍），這張是 ${all.width} × ${n}`);
-    tex.image = await Promise.all([0, 1, 2, 3, 4, 5].map(i => createImageBitmap(all, i * n, 0, n, n, how)));
+    const sides = (from: ImageBitmap, x: number, size: number) => Promise.all([0, 1, 2, 3, 4, 5].map(i => createImageBitmap(from, x + i * size, 0, size, size, how)));
+    if (own) {
+      const rest = await read(inner(bytes)), levels: { image: ImageBitmap[] }[] = [];
+      for (let k = 1, x = 0; x < rest.width; k++) { const size = Math.max(1, n >> k); levels.push({ image: await sides(rest, x, size) }); x += size * 6; }
+      tex.mipmaps = levels as unknown as THREE.CubeTexture['mipmaps'];
+    }
+    tex.image = await sides(all, 0, n);
     tex.needsUpdate = true;
   }).catch(e => { tex.image = Array.from({ length: 6 }, () => new ImageData(1, 1)); tex.needsUpdate = true; onError(`貼圖載入失敗：${e.message}`); });
   return tex;
 }
 
+const behindHeader = (ref: string) => ref.startsWith('data:image/png') ? atob(ref.slice(ref.indexOf(',') + 1).slice(0, 56)).slice(37) : '';
 /** Where the exporter of Unity keeps the smaller sizes of a PNG: another PNG in the chunk behind the header, all of them side by side. */
-export const hasMips = (ref: string) => ref.startsWith('data:image/png') && atob(ref.slice(ref.indexOf(',') + 1).slice(0, 56)).slice(37, 41) === 'miPs';
+export const hasMips = (ref: string) => behindHeader(ref).startsWith('miPs');
+/** In the same place, the blocks of a packed texture as Unity has them: what comes out of them depends on the graphics card, so it should do that by itself. */
+const PACKINGS: Record<number, { format: THREE.CompressedPixelFormat; size: number; needs: string[] }> = {
+  1: { format: THREE.RGBA_S3TC_DXT1_Format, size: 8, needs: ['WEBGL_compressed_texture_s3tc', 'WEBGL_compressed_texture_s3tc_srgb'] }, 3: { format: THREE.RGBA_S3TC_DXT5_Format, size: 16, needs: ['WEBGL_compressed_texture_s3tc', 'WEBGL_compressed_texture_s3tc_srgb'] },
+  4: { format: THREE.RED_RGTC1_Format, size: 8, needs: ['EXT_texture_compression_rgtc'] }, 5: { format: THREE.RED_GREEN_RGTC2_Format, size: 16, needs: ['EXT_texture_compression_rgtc'] },
+  6: { format: THREE.RGB_BPTC_UNSIGNED_Format, size: 16, needs: ['EXT_texture_compression_bptc'] }, 7: { format: THREE.RGBA_BPTC_Format, size: 16, needs: ['EXT_texture_compression_bptc'] },
+};
+let extensions: string[] | undefined;
+/** Whether the blocks are there and this computer can read them. Otherwise the PNG does. */
+export function hasBlocks(ref: string): boolean {
+  const head = behindHeader(ref), packing = head.startsWith('bcTx') ? PACKINGS[head.charCodeAt(4)] : undefined;
+  if (!packing) return false;
+  if (!extensions) { const gl = new OffscreenCanvas(1, 1).getContext('webgl2'); extensions = gl?.getSupportedExtensions() ?? []; gl?.getExtension('WEBGL_lose_context')?.loseContext(); }
+  return packing.needs.every(n => extensions!.includes(n));
+}
+interface Level { data: Uint8Array; width: number; height: number }
+/** Every level of every side. Unity keeps the rows in the order of GL. */
+export function levelsOf(all: Uint8Array, width: number, height: number, size: number, sides: number, count: number): Level[][] {
+  let from = 0;
+  const out = Array.from({ length: sides }, () => Array.from({ length: count }, (_, k): Level => {
+    const w = Math.max(1, width >> k), h = Math.max(1, height >> k), n = Math.ceil(w / 4) * Math.ceil(h / 4) * size;
+    return { data: all.subarray(from, from += n), width: w, height: h };
+  }));
+  if (from !== all.length) throw new Error('壓縮貼圖的長度不對');
+  return out;
+}
+function blocksOf(ref: string): THREE.Texture {
+  const cube = lookOf(ref).cube, packing = PACKINGS[behindHeader(ref).charCodeAt(4)], none = { width: 0, height: 0 };
+  const tex = cube ? new THREE.CompressedCubeTexture([none as unknown as THREE.CompressedTexture], packing.format) : new THREE.CompressedTexture([], 0, 0, packing.format);
+  tex.image = (cube ? [] : none) as typeof tex.image;
+  fetch(ref).then(r => r.arrayBuffer()).then(async bytes => {
+    const part = inner(bytes), [, sides, count] = new Uint8Array(part), view = new DataView(bytes), height = view.getUint32(20), width = cube ? height : view.getUint32(16);
+    const all = new Uint8Array(await new Response(new Blob([part.slice(3)]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    const levels = levelsOf(all, width, height, packing.size, sides, count);
+    if (cube) tex.image = levels.map(mipmaps => ({ width, height, mipmaps })) as unknown as typeof tex.image;
+    else { tex.mipmaps = levels[0] as unknown as typeof tex.mipmaps; tex.image = { width, height } as typeof tex.image; }
+    tex.needsUpdate = true;
+  }).catch(e => onError(`貼圖載入失敗：${e.message}`));
+  return tex;
+}
+
+/** The smaller sizes of plain numbers as Unity makes them: each from what the one before it was ahead of rounding, and halves go up (measured). Only where every size halves without a rest. */
+export function halved(data: Uint8Array, width: number, height: number): Level[] {
+  const out: Level[] = [{ data, width, height }];
+  let from: ArrayLike<number> = data, w = width, h = height;
+  while (w > 1 || h > 1) {
+    const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1), dx = w > 1 ? 4 : 0, dy = h > 1 ? w * 4 : 0, sx = w > 1 ? 2 : 1, sy = h > 1 ? 2 : 1, to = new Float64Array(nw * nh * 4), rounded = new Uint8Array(to.length);
+    for (let y = 0, o = 0; y < nh; y++) for (let x = 0; x < nw; x++) for (let k = 0; k < 4; k++, o++) {
+      const at = (y * sy * w + x * sx) * 4 + k, v = (from[at] + from[at + dx] + from[at + dy] + from[at + dx + dy]) / 4;
+      to[o] = v; rounded[o] = Math.floor(v + 0.5);
+    }
+    out.push({ data: rounded, width: nw, height: nh }); from = to; w = nw; h = nh;
+  }
+  return out;
+}
+const whole = (n: number) => n > 0 && (n & (n - 1)) === 0;
+/** A picture that holds numbers, such as a normal map: what is mirrored goes far astray for the least that is wrong in them. */
+function numbersOf(ref: string): THREE.Texture {
+  const tex = new THREE.DataTexture(null, 0, 0);
+  fetch(ref).then(r => r.blob()).then(async blob => {
+    const { data, width, height } = await (async () => { const i = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none', imageOrientation: 'flipY' }); return { data: unpack(i), width: i.width, height: i.height }; })();
+    if (whole(width) && whole(height)) tex.mipmaps = halved(data, width, height) as unknown as typeof tex.mipmaps; else tex.generateMipmaps = true;
+    tex.image = { data, width, height }; tex.needsUpdate = true;
+  }).catch(e => onError(`貼圖載入失敗：${e.message}`));
+  return tex;
+}
+const inner = (bytes: ArrayBuffer) => bytes.slice(41, 41 + new DataView(bytes).getUint32(33));
 /** A texture with its own smaller sizes. Until they are read there is none. */
 function chainOf(ref: string): THREE.Texture {
   const tex = new THREE.Texture();
   tex.flipY = false;
   fetch(ref).then(r => r.arrayBuffer()).then(async bytes => {
-    const how = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } as const, up = { ...how, imageOrientation: 'flipY' } as const, size = new DataView(bytes).getUint32(33);
-    const [first, rest] = await Promise.all([createImageBitmap(new Blob([bytes], { type: 'image/png' }), up), createImageBitmap(new Blob([bytes.slice(41, 41 + size)], { type: 'image/png' }), how)]);
+    const how = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } as const, up = { ...how, imageOrientation: 'flipY' } as const;
+    const [first, rest] = await Promise.all([createImageBitmap(new Blob([bytes], { type: 'image/png' }), up), createImageBitmap(new Blob([inner(bytes)], { type: 'image/png' }), how)]);
     const sizes: Promise<ImageBitmap>[] = [];
     for (let k = 1, x = 0; x < rest.width; k++) { const w = Math.max(1, first.width >> k), h = Math.max(1, first.height >> k); sizes.push(createImageBitmap(rest, x, 0, w, h, up)); x += w; }
     tex.mipmaps = [first, ...await Promise.all(sizes)] as unknown as THREE.Texture['mipmaps'];
@@ -185,7 +259,8 @@ export function getTexture(ref: string, data = false): THREE.Texture {
   if (hit) return hit;
   if (ref.startsWith(PIXELFX)) return pixelfx(ref);
   let tex: THREE.Texture, own = false;
-  if (lookOf(ref).cube) tex = cubeOf(ref);
+  if (hasBlocks(ref)) { tex = blocksOf(ref); own = true; }
+  else if (lookOf(ref).cube) { tex = cubeOf(ref); own = hasMips(ref); }
   else if (lookOf(ref).mips && lookOf(ref).filter !== 'Point' && hasMips(ref)) { tex = chainOf(ref); own = true; }
   else if (ref.startsWith('builtin:')) {
     const p = builtin(ref.slice(8));
@@ -195,7 +270,8 @@ export function getTexture(ref: string, data = false): THREE.Texture {
     for (let y = 0; y < p.size; y++) flipped.set(p.data.subarray(y * row, (y + 1) * row), (p.size - 1 - y) * row);
     tex = new THREE.DataTexture(flipped, p.size, p.size);
     tex.needsUpdate = true;
-  } else tex = new THREE.TextureLoader().load(ref);
+  } else if (data && lookOf(ref).mips) { tex = numbersOf(ref); own = true; }
+  else tex = new THREE.TextureLoader().load(ref);
   tex.colorSpace = data ? THREE.NoColorSpace : THREE.SRGBColorSpace;
   // Repeat, which is Unity's default, shows as the opposite edge bleeding in along the border.
   const look = lookOf(ref), point = look.filter === 'Point';

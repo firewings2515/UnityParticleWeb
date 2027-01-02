@@ -65,7 +65,7 @@
 | 函式在範圍邊緣的結果 | `shader-edges` 用 64 格測 0、負數、無限大與 NaN 代入各函式，網頁都相同。沒有列入的：Unity 編譯器會把 `x / x` 直接當成 1（x 是 0 也一樣），`atan2(x, x)` 同理；NaN 經過 `saturate` 有時是 1、有時仍是 NaN |
 | Built-in 的光源變數 | `_LightColor0`、`_WorldSpaceLightPos0`、`UNITY_LIGHTMODEL_AMBIENT` 都是 0；`UNITY_LIGHTMODEL_AMBIENT` 在漸層、天空盒時也是 0；`ShadeSH9` 是環境光 |
 | 正反面 | `VFACE`、`SV_IsFrontFace`、`FRONT_FACE_SEMANTIC` 都以網格的繞序為準，Cull Front 時看到的是背面。負縮放、鏡像父物件、Flip 與 Billboard 都和 Unity 比對過（`shader-face-*`） |
-| Cubemap | 六個面依 +X、-X、+Y、-Y、+Z、-Z 橫排成一張圖，方向、接縫、Mipmap、sRGB 與反射向量都和 Unity 相同（`shader-cube-*`）；沒有指定時一律是灰色，不管 shader 寫的預設是什麼。HDR 會截到 1 |
+| Cubemap | 六個面依 +X、-X、+Y、-Y、+Z、-Z 橫排成一張圖，方向、接縫、Mipmap、sRGB 與反射向量都和 Unity 相同（`shader-cube-*`）；沒有指定時一律是灰色，不管 shader 寫的預設是什麼。每一級 Mipmap 都從 Unity 帶過來，因為反射用的 Cubemap 常常越小越模糊，自己縮小做不出來；Aniso Level 也要帶，只在有 Mipmap 時有作用（`shader-levels-cube-*`、`shader-cube-aniso-*`）。HDR 壓縮成 BC6H 時保留超過 1 的亮度，其他 HDR 格式會截到 1 |
 | `#include` 的路徑 | Unity 從目前檔案的資料夾找起，再往外找每一層引用者的資料夾，最後是專案根目錄；反斜線與開頭的 `/` 也接受 |
 
 ## Shader Graph

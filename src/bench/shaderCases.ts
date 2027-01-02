@@ -96,8 +96,8 @@ export const benchShaders = (): ShaderFile[] => [...[...PLAINS.map(cubeFor), str
 const values = (v: Values): MaterialProperty[] => Object.entries(v).map(([name, x]) => (typeof x === 'number' ? { name, value: [x], texture: '', linear: false } : Array.isArray(x) ? { name, value: x, texture: '', linear: false }
   : typeof x === 'string' ? { name, value: [1, 1, 0, 0], texture: x, linear: false } : { name, value: x.st ?? [1, 1, 0, 0], texture: x.map, linear: !!x.linear }));
 
-export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig, wall: () => ParticleSystemConfig, maps: { LETTER: string; BUSY: string; RAMP: string; BUMPS: string; NOISE: string; SIX: string }, oblique: BenchCase['camera'], roll: BenchCase['camera']) {
-  const G = '自訂 Shader', { LETTER, BUSY, RAMP, BUMPS, NOISE, SIX } = maps;
+export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig, wall: () => ParticleSystemConfig, maps: { LETTER: string; BUSY: string; FINE: string; RAMP: string; BUMPS: string; NOISE: string; SIX: string }, oblique: BenchCase['camera'], roll: BenchCase['camera']) {
+  const G = '自訂 Shader', { LETTER, BUSY, RAMP, BUMPS, NOISE, SIX, FINE } = maps;
   const look = (m: MaterialConfig, source: string, v: Values) => { m.shader = nameOf(source); m.properties = values(v); };
   const draw = (source: string, v: Values, edit: Edit = () => {}) => one(s => { look(s.renderer.material, source, v); edit(s); });
   const send = (...list: VertexStream[]): Edit => s => { s.renderer.customStreams = true; s.renderer.vertexStreams = ['Position', 'Normal', 'Color', 'UV', ...list]; };
@@ -331,6 +331,21 @@ export function shaderCases(add: Add, one: (edit: Edit) => ParticleSystemConfig,
   add('shader-cube-linear', G, 'Cubemap，存的是數值', [draw(cubeShader, { _How: 0, _Sky: { map: SIX, linear: true } }, ball)], [1]);
   add('shader-cube-point', G, 'Cubemap，Point', [draw(cubeShader, { _How: 0, _Sky: withLook(SIX, { filter: 'Point' }) }, ball)], [1]);
   add('shader-cube-none', G, 'Cubemap，沒有指定', [draw(cubeShader, { _How: 0 }, ball)], [1]);
+
+  // Its levels: read from the side, and where they are not what comes of halving the largest (Bench.cs makes those, so only what Unity exports knows them).
+  for (const filter of ['Bilinear', 'Trilinear', 'Point'] as const) for (const mips of [true, false]) for (const [aniso, forced] of [[1, false], [4, false], [16, false], [9, true]] as const)
+    add(`shader-cube-aniso-${filter.toLowerCase()}${mips ? '' : '-flat'}-${aniso}${forced ? '-forced' : ''}`, G, `Cubemap，Aniso Level ${aniso}，${filter}${mips ? '' : '，沒有 Mipmap'}${forced ? '，畫質強制開啟' : ''}`, [draw(cubeShader, { _How: 1, _Sky: withLook(FINE, { filter, mips, aniso }) }, ball)], [1], { camera: oblique });
+  for (const [id, title, v] of [['plain', '反射', { _How: 1 }], ['lod', 'Lod 1.5', { _How: 2, _Lod: 1.5 }], ['last', 'Lod 6', { _How: 2, _Lod: 6 }]] as [string, string, Values][]) for (const how of ['painted', 'packed', 'bright', 'point'] as const) for (const forced of [false, true])
+    add(`shader-levels-cube-${id}-${how}${forced ? '-forced' : ''}-baked`, G, `Cubemap 自己的縮小版，${title}，${how}${forced ? '，畫質強制開啟' : ''}`, [draw(cubeShader, { ...v, _Sky: FINE }, ball)], [1], { camera: oblique });
+  for (const forced of [false, true]) add(`shader-levels-flat-painted${forced ? '-forced' : ''}-baked`, G, `程式產生的貼圖，自己的縮小版${forced ? '，畫質強制開啟' : ''}`, [draw(sheetShader, { _MainTex: { map: LETTER, st: [9, 9, 0, 0] } }, s => { Object.assign(s.renderer, { renderMode: 'Mesh', mesh: 'builtin:Quad' }); Object.assign(s.main, { startSpeed: constant(0), startSize: constant(7), startRotation3D: true, startRotationX: constant(70), startRotationY: constant(0), startRotation: constant(20) }); })], [1]);
+  // Many that are only some pixels wide, where a pixel takes in much of a side: the least that is wrong in a normal map shows.
+  const tiny = (mesh: string): Edit => s => {
+    Object.assign(s.renderer, { renderMode: 'Mesh', mesh }); s.emission.bursts[0].count = constant(40); Object.assign(s.shape, { enabled: true, shapeType: 'Sphere', radius: 1.8 }); Object.assign(s.main, { startSize: between(0.2, 0.5), startRotation3D: true, startRotationX: between(0, 6), startRotationY: between(0, 6), startRotation: between(0, 6) });
+  };
+  for (const [id, title, v] of [['mirror', '反射', { _How: 1 }], ['bumpy', '反射，法線貼圖', { _How: 5 }], ['smooth', '反射，法線貼圖強度 0', { _How: 5, _Strength: 0 }]] as [string, string, Values][]) for (const mips of [true, false]) for (const [name, mesh] of [['ball', BALL], ['odd', ODD.painted]] as const)
+    add(`shader-cube-tiny-${id}-${name}${mips ? '' : '-flat'}`, G, `Cubemap，許多小網格，${title}，${name}${mips ? '' : '，沒有 Mipmap'}`, [draw(cubeShader, { ...v, _Sky: withLook(FINE, { mips }), _Bumps: { map: BUMPS, linear: true } }, tiny(mesh))], [1], { camera: oblique });
+  for (const mips of [true, false]) for (const forced of [false, true]) for (const packed of [true, false])
+    add(`shader-packing-bumps${mips ? '' : '-flat'}${forced ? '-forced' : ''}${packed ? '-dxt' : ''}`, G, `${packed ? '壓縮' : '沒有壓縮'}的法線貼圖，小網格反射 Cubemap${mips ? '' : '，Cubemap 沒有 Mipmap'}${forced ? '，畫質強制開啟' : ''}`, [draw(cubeShader, { _How: 5, _Sky: withLook(FINE, { mips, aniso: forced ? 9 : 1 }), _Bumps: withLook(BUMPS, { aniso: forced ? 9 : 1 }) }, tiny(ODD.painted))], [1], { camera: oblique });
 
   for (const plain of PLAINS) add(`shader-cube-none-${plain}`, G, `Cubemap，沒有指定，預設「${plain}」`, [draw(cubeFor(plain), { _How: 0 }, ball)], [1]);
 
